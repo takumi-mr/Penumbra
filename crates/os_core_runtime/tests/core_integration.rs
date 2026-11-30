@@ -11,6 +11,7 @@ use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
 use os_core_runtime::gpu_compositor::{CompositorError, GpuCompositor};
 use os_core_runtime::layout_engine::RetainedLayoutEngine;
 use os_core_runtime::mcp_router::{JsonRpcRequest, McpRouter};
+use os_core_runtime::mini_app::{MiniAppCommand, MiniAppRuntime};
 use os_core_runtime::risk::{RiskFactor, RiskPolicy};
 use os_core_runtime::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
 use os_core_runtime::scene_ir::{QUAD_FLAG_HATCH_PATTERN, QUAD_INSTANCE_BYTE_SIZE, SceneIrBuilder};
@@ -1734,5 +1735,232 @@ async fn ui_component_macro_end_to_end_with_store_mcp_rebase_and_scene_ir() {
     );
 
     store.shutdown().await;
+    let _ = store_handle.await;
+}
+
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "requires wgpu GPU/software adapter and tokio runtime unsupported under Miri"
+)]
+async fn compositor_mini_app_full_lifecycle_click_hatching_and_secure_chrome_approval() {
+    let mut compositor = match GpuCompositor::new_headless().await {
+        Ok(c) => c,
+        Err(CompositorError::NoAdapterAvailable) => {
+            eprintln!("skipping mini-app headless GPU test: no wgpu adapter available");
+            return;
+        }
+        Err(err) => panic!("unexpected compositor init failure: {err}"),
+    };
+
+    let (mut runtime, store_handle) = MiniAppRuntime::spawn_demo();
+    let read_view = runtime.read_view();
+    let mut events = runtime.store().subscribe_events();
+
+    // 1. Frame 0 (Main UI) と Clean Frame スキップ
+    let f0 = compositor
+        .render_from_read_view(&read_view, 800, 600, false)
+        .await
+        .unwrap()
+        .expect("initial mini-app frame must render");
+    assert!(!f0.secure_chrome_active);
+    assert!(
+        compositor
+            .render_from_read_view(&read_view, 800, 600, false)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    // 2. Main UI ボタンをクリック (btn:workspace.add_task) -> Main タスク追加 & Frame 1 描画
+    let add_rect = compositor
+        .layout_engine()
+        .node_rect("btn:workspace.add_task")
+        .unwrap()
+        .rect;
+    let (cmd_add, _) = runtime
+        .handle_pointer_click(
+            compositor.layout_engine(),
+            add_rect.x + add_rect.width * 0.5,
+            add_rect.y + add_rect.height * 0.5,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        cmd_add,
+        MiniAppCommand::HumanAction(WorkspaceAction::AddTask { .. })
+    ));
+    assert_eq!(read_view.snapshot().main_state.tasks.len(), 2);
+
+    let f1 = compositor
+        .render_from_read_view(&read_view, 800, 600, false)
+        .await
+        .unwrap()
+        .expect("human click must dirty frame");
+    assert!(!f1.secure_chrome_active);
+
+    // 3. AI ドラフト発火 -> Layer 1 Shadow Diff 描画 & Shadow プレビューボタンクリックは無視
+    runtime
+        .execute_command(MiniAppCommand::TriggerAiDraft)
+        .await
+        .unwrap();
+    let f2 = compositor
+        .render_from_read_view(&read_view, 800, 600, false)
+        .await
+        .unwrap()
+        .expect("AI shadow draft must dirty frame");
+    assert!(!f2.secure_chrome_active);
+    assert!(f2.instance_count > f1.instance_count);
+
+    let shadow_btn_rect = compositor
+        .layout_engine()
+        .node_rect("shadow:btn:workspace.publish_release")
+        .unwrap()
+        .rect;
+    let (cmd_shadow, _) = runtime
+        .handle_pointer_click(
+            compositor.layout_engine(),
+            shadow_btn_rect.x + shadow_btn_rect.width * 0.5,
+            shadow_btn_rect.y + shadow_btn_rect.height * 0.5,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        cmd_shadow,
+        MiniAppCommand::IgnoredShadowPreview { .. }
+    ));
+
+    // 4. AI プレビュー中に人間が Main 側 AddTask をクリック -> 自動リベース
+    let add_rect2 = compositor
+        .layout_engine()
+        .node_rect("btn:workspace.add_task")
+        .unwrap()
+        .rect;
+    let (cmd_concurrent, _) = runtime
+        .handle_pointer_click(
+            compositor.layout_engine(),
+            add_rect2.x + add_rect2.width * 0.5,
+            add_rect2.y + add_rect2.height * 0.5,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        cmd_concurrent,
+        MiniAppCommand::HumanAction(WorkspaceAction::AddTask { .. })
+    ));
+    let snap_rebased = read_view.snapshot();
+    assert_eq!(snap_rebased.main_state.tasks.len(), 3);
+    assert_eq!(snap_rebased.shadow_branches.len(), 1);
+    assert_eq!(
+        snap_rebased.primary_shadow().unwrap().base_revision,
+        snap_rebased.revision
+    );
+
+    // 5. AI Publish 発火 -> Secure Chrome 武装 (Frame 3 赤枠) & Layer 0 クリック遮断
+    runtime
+        .execute_command(MiniAppCommand::TriggerAiPublish)
+        .await
+        .unwrap();
+    let f3 = compositor
+        .render_from_read_view(&read_view, 800, 600, false)
+        .await
+        .unwrap()
+        .expect("Secure Chrome activation must dirty frame");
+    assert!(f3.secure_chrome_active);
+    let corner3 = f3.pixel_at(2, 2).unwrap();
+    assert!(
+        corner3[0] > 180 && corner3[0] > corner3[1].saturating_add(80),
+        "expected red Secure Chrome perimeter at (2, 2), got {corner3:?}"
+    );
+
+    let (cmd_blocked, _) = runtime
+        .handle_pointer_click(
+            compositor.layout_engine(),
+            add_rect2.x + add_rect2.width * 0.5,
+            add_rect2.y + add_rect2.height * 0.5,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        cmd_blocked,
+        MiniAppCommand::BlockedBySecureChrome { .. }
+    ));
+    assert_eq!(read_view.snapshot().main_state.tasks.len(), 3);
+
+    // 6. Secure Chrome Approve ボタンをクリック -> Effect 完了 & 枠解除 (Frame 4)
+    let approve_rect = compositor
+        .layout_engine()
+        .node_rect("kernel:btn_approve")
+        .unwrap()
+        .rect;
+    let (cmd_approve, _) = runtime
+        .handle_pointer_click(
+            compositor.layout_engine(),
+            approve_rect.x + approve_rect.width * 0.5,
+            approve_rect.y + approve_rect.height * 0.5,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(cmd_approve, MiniAppCommand::ApproveBranch(_)));
+
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if let Ok(StoreEvent::EffectCompleted { .. }) = events.recv().await {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("approved release effect must complete");
+
+    assert_eq!(read_view.snapshot().main_state.published_releases.len(), 1);
+    let f4 = compositor
+        .render_from_read_view(&read_view, 800, 600, false)
+        .await
+        .unwrap()
+        .expect("post-approval state change must trigger render");
+    assert!(!f4.secure_chrome_active);
+    let corner4 = f4.pixel_at(2, 2).unwrap();
+    assert!(
+        corner4[0] < 90,
+        "expected dark perimeter after approval, got {corner4:?}"
+    );
+
+    // 7. 2巡目 AI Draft + Publish -> Secure Chrome Reject クリックでゼロコストロールバック
+    runtime
+        .execute_command(MiniAppCommand::TriggerAiDraft)
+        .await
+        .unwrap();
+    runtime
+        .execute_command(MiniAppCommand::TriggerAiPublish)
+        .await
+        .unwrap();
+    let f5 = compositor
+        .render_from_read_view(&read_view, 800, 600, false)
+        .await
+        .unwrap()
+        .expect("second Secure Chrome frame must render");
+    assert!(f5.secure_chrome_active);
+
+    let reject_rect = compositor
+        .layout_engine()
+        .node_rect("kernel:btn_reject")
+        .unwrap()
+        .rect;
+    let (cmd_reject, _) = runtime
+        .handle_pointer_click(
+            compositor.layout_engine(),
+            reject_rect.x + reject_rect.width * 0.5,
+            reject_rect.y + reject_rect.height * 0.5,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(cmd_reject, MiniAppCommand::RejectBranch(_)));
+
+    let post_reject = read_view.snapshot();
+    assert_eq!(post_reject.shadow_branches.len(), 0);
+    assert_eq!(post_reject.main_state.published_releases.len(), 1);
+
+    runtime.shutdown().await;
     let _ = store_handle.await;
 }
