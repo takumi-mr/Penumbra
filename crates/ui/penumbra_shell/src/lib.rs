@@ -1,12 +1,12 @@
-use crate::capability::{
+use penumbra_capability::{
     CapabilityAuthority, CapabilityManifest, CapabilityToken, SideEffectLevel,
 };
-use crate::demo_domain::{WorkspaceAction, WorkspaceDomain};
-use crate::gpu_compositor::{CompositorError, GpuCompositor};
-use crate::layout_engine::{HitTestResult, RetainedLayoutEngine};
-use crate::runtime_model::{BranchId, BranchStatus, DispatchOutcome, Snapshot, StoreError};
-use crate::store::{OsCoreStore, StoreHandle};
-use crate::workers::McpReadView;
+use penumbra_compositor::gpu_compositor::{CompositorError, GpuCompositor};
+use penumbra_core::runtime_model::{BranchId, BranchStatus, DispatchOutcome, Snapshot, StoreError};
+use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
+use penumbra_scene::layout_engine::{HitTestResult, RetainedLayoutEngine};
+use penumbra_store::workers::McpReadView;
+use penumbra_store::{OsCoreStore, StoreHandle};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

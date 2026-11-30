@@ -1,0 +1,26 @@
+[package]
+name = "penumbra_shell"
+description = "winit window shell: interactive mini-app with Secure Chrome click approval."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_core = { path = "../../core/penumbra_core" }
+penumbra_store = { path = "../../runtime/penumbra_store" }
+penumbra_scene = { path = "../penumbra_scene" }
+penumbra_compositor = { path = "../penumbra_compositor" }
+penumbra_demo = { path = "../../domains/penumbra_demo" }
+tokio.workspace = true
+tracing.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+
+[dev-dependencies]
+imbl.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

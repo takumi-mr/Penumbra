@@ -19,6 +19,9 @@ ai-native-os/
 │   ├── runtime/penumbra_store/     # 単一イベントループ(OsCoreStore), Envelope, EffectExecutor, 自動リベース, Tokio Effect委譲, Rayon並列評価・MCPロックフリー読取(workers)
 │   ├── domains/penumbra_vfs/       # VFS CoW オーバーレイ（VfsDomain）
 │   ├── domains/penumbra_demo/      # リファレンスドメイン（WorkspaceDomain）
+│   ├── ui/penumbra_scene/          # Taffy Retained Tree, Flexbox解決, ヒットテスト逆変換 (layout_engine), Main/Shadow差分抽出・QuadInstance・Secure Chrome強制注入 (scene_ir)
+│   ├── ui/penumbra_compositor/     # wgpu HAL初期化, 120Hz Dirty-Rect描画ループ (gpu_compositor), 確定UI・AI差分ハッチング・カーネル保護枠シェーダ (compositor.wgsl), frame_snapshot
+│   ├── ui/penumbra_shell/          # winit ウィンドウシェル（ミニアプリ）
 │   ├── sandbox/penumbra_wasm/      # Wasmtime AOTエンジン, Capability注入ホスト関数, Fuel制限, Component Model（wit/penumbra-os.wit）
 │   ├── mcp/penumbra_mcp/           # JSON-RPC 2.0 MCP ルーター, 動的ツールフィルタリング
 │   │
@@ -36,10 +39,6 @@ ai-native-os/
 │       ├── Cargo.toml
 │       └── src/
 │           ├── main.rs             # ブートシーケンス（Store / Compositor / Wasm / Sync起動）
-│           ├── layout_engine.rs    # Taffy Retained Tree, Flexbox解決, ヒットテスト逆変換
-│           ├── scene_ir.rs         # Main/Shadow差分抽出, QuadInstance, Secure Chrome強制注入
-│           ├── gpu_compositor.rs   # wgpu HAL初期化, 120Hz Dirty-Rect描画ループ
-│           ├── compositor.wgsl     # 確定UI・AI差分ハッチング・カーネル保護枠シェーダ
 │           └── net_sync.rs         # quinn(QUIC) + tonic(gRPC) 双方向ActionDelta同期・L7ゲートウェイ
 
 ```

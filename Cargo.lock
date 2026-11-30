@@ -1764,9 +1764,12 @@ dependencies = [
  "imbl",
  "os_ui_macros",
  "penumbra_capability",
+ "penumbra_compositor",
  "penumbra_core",
  "penumbra_demo",
  "penumbra_mcp",
+ "penumbra_scene",
+ "penumbra_shell",
  "penumbra_store",
  "penumbra_vfs",
  "penumbra_wasm",
@@ -1774,7 +1777,6 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "taffy",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -1783,8 +1785,6 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "wasmtime",
- "wgpu",
- "winit",
 ]
 
 [[package]]
@@ -1858,6 +1858,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "penumbra_compositor"
+version = "0.1.0"
+dependencies = [
+ "penumbra_core",
+ "penumbra_scene",
+ "penumbra_store",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "wgpu",
+]
+
+[[package]]
 name = "penumbra_core"
 version = "0.1.0"
 dependencies = [
@@ -1895,6 +1908,39 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "penumbra_scene"
+version = "0.1.0"
+dependencies = [
+ "os_ui_macros",
+ "penumbra_capability",
+ "penumbra_core",
+ "penumbra_demo",
+ "penumbra_store",
+ "serde",
+ "serde_json",
+ "taffy",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "penumbra_shell"
+version = "0.1.0"
+dependencies = [
+ "imbl",
+ "penumbra_capability",
+ "penumbra_compositor",
+ "penumbra_core",
+ "penumbra_demo",
+ "penumbra_scene",
+ "penumbra_store",
+ "tokio",
+ "tracing",
+ "uuid",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

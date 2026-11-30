@@ -155,6 +155,9 @@ fn miri_risk_evaluator_escalation_and_hard_deny() {
     assert_eq!(denied.effective_score, 100);
 }
 
+/// 回帰テスト：永続データ構造（`imbl`）の中間挿入・削除・ノード分割・構造共有下の変更が
+/// Stacked Borrows 違反（UB）を起こさないことを Miri で検証する。
+/// 旧依存の `im 15.1`（`sized-chunks 0.6.5`）では `Chunk::insert` のシフト処理で UB が発生していた。
 #[test]
 fn miri_persistent_collections_shift_split_and_structural_sharing() {
     // 逆順＋交互挿入で既存要素のシフトを強制し、チャンク容量（64）超えでノード分割も発生させる
