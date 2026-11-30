@@ -1,5 +1,5 @@
-use os_core_runtime::capability::{CapabilityAuthority, CapabilityError, Caveat, SideEffectLevel};
-use os_core_runtime::l7_gateway::{
+use penumbra_capability::{CapabilityAuthority, CapabilityError, Caveat, SideEffectLevel};
+use penumbra_net::{
     ArgConstraint, GatewayError, L7CheckRequest, L7PolicyEngine, L7Protocol, MethodPolicy,
     ProtoParseError, ProtoRegistry, WireError, decode_grpc_frame, decode_protobuf_to_json,
     encode_grpc_frame, encode_json_to_protobuf, generate_mcp_tools, parse_proto,

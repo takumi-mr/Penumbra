@@ -1,10 +1,9 @@
-//! Semantic L7 Gateway (ADR-0031).
+//! Semantic L7 Gateway（ADR-0031 / ADR-0036）。
 //!
-//! Structured to align with ADR-0030's layered crate split:
-//! - Pure modules (`proto`, `wire`, `policy`, `mcp_gen`) depend only on `capability` and
-//!   `McpToolSpec` and are verified under Miri.
-//! - The async I/O module (`gateway`) terminates TLS (`rustls` + `tokio-rustls`) and proxies
-//!   authorized HTTP/1.1 and HTTP/2 (gRPC) traffic via `hyper`.
+//! - 純粋モジュール（`proto` / `wire` / `policy` / `mcp_gen`）は `penumbra_capability` と
+//!   `McpToolSpec` のみに依存し、Miri で検証される。
+//! - 非同期 I/O モジュール（`gateway`）は TLS 終端（`rustls` + `tokio-rustls`）を行い、
+//!   認可済みの HTTP/1.1・HTTP/2（gRPC）通信を `hyper` で中継する。
 
 pub mod gateway;
 pub mod mcp_gen;

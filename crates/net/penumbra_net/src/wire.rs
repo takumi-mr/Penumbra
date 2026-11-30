@@ -1,4 +1,4 @@
-use crate::l7_gateway::proto::{FieldLabel, ProtoFieldType, ProtoRegistry};
+use crate::proto::{FieldLabel, ProtoFieldType, ProtoRegistry};
 use serde_json::{Map, Number, Value};
 use thiserror::Error;
 

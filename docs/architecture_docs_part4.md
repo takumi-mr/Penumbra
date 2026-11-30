@@ -19,6 +19,8 @@ ai-native-os/
 │   ├── runtime/penumbra_store/     # 単一イベントループ(OsCoreStore), Envelope, EffectExecutor, 自動リベース, Tokio Effect委譲, Rayon並列評価・MCPロックフリー読取(workers)
 │   ├── domains/penumbra_vfs/       # VFS CoW オーバーレイ（VfsDomain）
 │   ├── domains/penumbra_demo/      # リファレンスドメイン（WorkspaceDomain）
+│   ├── net/penumbra_net/           # Semantic L7 Gateway（TLS終端, gRPC/HTTPメソッド・引数単位のCapability検証, .proto→MCP）
+│   ├── console/penumbra_console/   # ループバック限定の承認コンソール
 │   ├── ui/penumbra_scene/          # Taffy Retained Tree, Flexbox解決, ヒットテスト逆変換 (layout_engine), Main/Shadow差分抽出・QuadInstance・Secure Chrome強制注入 (scene_ir)
 │   ├── ui/penumbra_compositor/     # wgpu HAL初期化, 120Hz Dirty-Rect描画ループ (gpu_compositor), 確定UI・AI差分ハッチング・カーネル保護枠シェーダ (compositor.wgsl), frame_snapshot
 │   ├── ui/penumbra_shell/          # winit ウィンドウシェル（ミニアプリ）

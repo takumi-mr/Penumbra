@@ -1753,37 +1753,25 @@ dependencies = [
 name = "os_core_runtime"
 version = "0.1.0"
 dependencies = [
- "arc-swap",
- "base64",
- "bytes",
- "hex",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "imbl",
  "os_ui_macros",
  "penumbra_capability",
  "penumbra_compositor",
+ "penumbra_console",
  "penumbra_core",
  "penumbra_demo",
  "penumbra_mcp",
+ "penumbra_net",
  "penumbra_scene",
  "penumbra_shell",
  "penumbra_store",
  "penumbra_vfs",
  "penumbra_wasm",
- "rcgen",
- "rustls",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
  "tokio-util",
  "tracing",
  "tracing-subscriber",
- "uuid",
  "wasmtime",
 ]
 
@@ -1871,6 +1859,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "penumbra_console"
+version = "0.1.0"
+dependencies = [
+ "imbl",
+ "penumbra_capability",
+ "penumbra_core",
+ "penumbra_demo",
+ "penumbra_store",
+ "serde",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "penumbra_core"
 version = "0.1.0"
 dependencies = [
@@ -1908,6 +1912,30 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "penumbra_net"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "hex",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "penumbra_capability",
+ "penumbra_core",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "uuid",
 ]
 
 [[package]]

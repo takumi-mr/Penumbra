@@ -1,7 +1,7 @@
-use crate::capability::{CapabilityToken, SideEffectLevel};
-use crate::core_types::McpToolSpec;
-use crate::l7_gateway::policy::{ArgConstraint, L7PolicyEngine, L7Protocol, MethodPolicy};
-use crate::l7_gateway::proto::{FieldLabel, ProtoFieldType, ProtoMessage, ProtoRegistry};
+use crate::policy::{ArgConstraint, L7PolicyEngine, L7Protocol, MethodPolicy};
+use crate::proto::{FieldLabel, ProtoFieldType, ProtoMessage, ProtoRegistry};
+use penumbra_capability::{CapabilityToken, SideEffectLevel};
+use penumbra_core::core_types::McpToolSpec;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 

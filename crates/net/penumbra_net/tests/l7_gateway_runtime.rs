@@ -5,8 +5,8 @@ use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as AutoServerBuilder;
-use os_core_runtime::capability::{CapabilityAuthority, CapabilityManifest, SideEffectLevel};
-use os_core_runtime::l7_gateway::{
+use penumbra_capability::{CapabilityAuthority, CapabilityManifest, SideEffectLevel};
+use penumbra_net::{
     ArgConstraint, GatewayConfig, HEADER_CALLER_SUBJECT, HEADER_CAPABILITY_TOKEN, L7PolicyEngine,
     L7Protocol, MethodPolicy, ProtoRegistry, SemanticL7Gateway, build_tls_server_config,
     encode_capability_header, encode_grpc_frame, encode_json_to_protobuf,

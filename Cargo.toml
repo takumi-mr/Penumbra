@@ -6,6 +6,8 @@ members = [
     "crates/runtime/penumbra_store",
     "crates/domains/penumbra_vfs",
     "crates/domains/penumbra_demo",
+    "crates/net/penumbra_net",
+    "crates/console/penumbra_console",
     "crates/ui/penumbra_scene",
     "crates/ui/penumbra_compositor",
     "crates/ui/penumbra_shell",

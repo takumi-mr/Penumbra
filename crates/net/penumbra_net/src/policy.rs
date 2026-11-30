@@ -1,4 +1,4 @@
-use crate::capability::{
+use penumbra_capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityError, CapabilityToken, SideEffectLevel,
 };
 use serde::{Deserialize, Serialize};
