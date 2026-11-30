@@ -1,0 +1,28 @@
+# Architecture Decision Records
+
+This directory records Penumbra's architecturally significant decisions. See [ADR-0000](0000-record-architecture-decisions.md) for the process, and copy [`template.md`](template.md) to write a new ADR.
+
+Rules: ADRs are written in **English**, one decision per file, with the sections Status / Context / Decision / Consequences, kept concise. An accepted ADR is not rewritten; it is superseded by a new one. CI enforces this ([ADR-0018](0018-enforce-adr-immutability-in-ci.md)): only the Status line of an accepted ADR may change, to `Deprecated` or `Superseded by ADR-XXXX`. Typo and link fixes require the `adr-amend` PR label. Run `task adr-check` locally.
+
+| ADR | Title | Status |
+| :-- | :---- | :----- |
+| [0000](0000-record-architecture-decisions.md) | Record architecture decisions | Accepted |
+| [0001](0001-object-capability-security-with-macaroon-tokens.md) | Object-capability security with HMAC-chained (macaroon) tokens | Accepted |
+| [0002](0002-side-effect-levels-and-human-approval-gate.md) | Three side-effect levels and a human approval gate | Accepted |
+| [0003](0003-single-writer-store-with-lock-free-snapshots.md) | Single-writer `OsCoreStore` with lock-free snapshot publication (CQRS) | Accepted |
+| [0004](0004-pure-transitions-and-effects-as-data.md) | Pure transitions; side effects returned as data | Accepted |
+| [0005](0005-shadow-branches-with-auto-rebase.md) | Copy-on-write `ShadowBranch` isolation with auto-rebase | Accepted |
+| [0006](0006-dual-projection-from-a-single-guard-expression.md) | Dual Projection generated from a single guard expression | Accepted |
+| [0007](0007-wasmtime-sandbox-with-host-held-capabilities.md) | Wasmtime sandbox with fuel limits and host-held capabilities | Accepted |
+| [0008](0008-mcp-router-pinned-meta-tools-and-dynamic-filtering.md) | MCP router with pinned meta-tools and dynamic tool filtering | Accepted |
+| [0009](0009-dynamic-risk-escalation-policy.md) | Dynamic risk escalation policy | Accepted |
+| [0010](0010-loopback-approval-console.md) | Loopback-only interactive approval console | Accepted |
+| [0011](0011-taffy-retained-layout-engine.md) | Taffy retained layout engine with enforced Secure Chrome Z-order | Accepted |
+| [0012](0012-staged-roadmap-linux-first-microkernel-last.md) | Staged roadmap: user space on Linux first, microkernel last | Accepted |
+| [0013](0013-forbid-unsafe-and-verify-with-miri.md) | Forbid `unsafe` code and verify core logic with Miri | Accepted |
+| [0014](0014-development-workflow-and-release-automation.md) | Development workflow, CI gating and release automation | Accepted |
+| [0015](0015-replace-im-with-imbl.md) | Replace `im` with `imbl` for persistent data structures | Accepted |
+| [0016](0016-edge-cloud-sync-and-semantic-l7-gateway.md) | Edge–cloud sync over QUIC/gRPC and a Semantic L7 gateway | Proposed |
+| [0017](0017-wgpu-three-layer-compositor.md) | `wgpu` three-layer instanced compositor | Proposed |
+| [0018](0018-enforce-adr-immutability-in-ci.md) | Enforce ADR immutability in CI | Accepted |
+| [0019](0019-scene-ir-builder-with-spoof-rejection.md) | Scene IR builder with Secure Chrome spoof rejection and safe instance encoding | Accepted |
