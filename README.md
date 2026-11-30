@@ -36,24 +36,24 @@ Penumbra/
 │   ├── ci.yml                         # Format / Clippy / Test & Build / Miri UB Check
 │   └── release-please.yml             # 自動SemVer & CHANGELOG・Release PR生成
 ├── architecture_docs_part1..4.md      # 総合アーキテクチャ設計書 (v1.0)
-└── crates/
-    ├── core/                          # 純粋コア（tokio・I/O・描画系に非依存、ADR-0030）
-    │   ├── penumbra_capability/       # Macaroon CapabilityToken・縮小委譲・Manifest
-    │   └── penumbra_core/             # StateDomain trait・HLC・ShadowBranch・Snapshot・RiskPolicy
-    ├── runtime/penumbra_store/        # 単一イベントループ OsCoreStore・EffectExecutor・自動リベース・Rayon/ArcSwap workers
-    ├── domains/penumbra_vfs/          # VFS CoW オーバーレイ（VfsDomain・3方向マージ）
-    ├── domains/penumbra_demo/         # リファレンスドメイン (WorkspaceDomain)・純粋コアのテストの土台
-    ├── sandbox/penumbra_wasm/         # Wasmtime Fuel制限・Capabilityホスト封じ込め・Component Model（wit/）
-    ├── mcp/penumbra_mcp/              # JSON-RPC 2.0 MCPルーター・動的ツールフィルタリング
-    ├── net/penumbra_net/              # Semantic L7 Gateway（TLS 終端・メソッド/引数単位の Capability 検証・.proto → MCP）
-    ├── console/penumbra_console/      # ループバック限定の対話型承認コンソール
-    ├── ui/penumbra_scene/             # Taffy レイアウト・ヒットテスト・Scene IR（GPU 非依存）
-    ├── ui/penumbra_compositor/        # wgpu 3 レイヤーコンポジタ・WGSL・フレームスナップショット
-    ├── ui/penumbra_shell/             # winit ウィンドウシェル（ミニアプリ・Secure Chrome クリック承認）
-    ├── os_ui_macros/                  # Dual Projection Procedural Macro
-    └── os_core_runtime/               # 統合バイナリ（分離済みクレートを再エクスポートする移行用ファサードを含む）
-        ├── src/
-        │   └── main.rs                # ブートデモ & --mcp-stdio サーバー
+├── crates/
+│   ├── core/                          # 純粋コア（tokio・I/O・描画系に非依存、ADR-0030）
+│   │   ├── penumbra_capability/       # Macaroon CapabilityToken・縮小委譲・Manifest
+│   │   └── penumbra_core/             # StateDomain trait・HLC・ShadowBranch・Snapshot・RiskPolicy
+│   ├── runtime/penumbra_store/        # 単一イベントループ OsCoreStore・EffectExecutor・自動リベース・Rayon/ArcSwap workers
+│   ├── domains/penumbra_vfs/          # VFS CoW オーバーレイ（VfsDomain・3方向マージ）
+│   ├── domains/penumbra_demo/         # リファレンスドメイン (WorkspaceDomain)・純粋コアのテストの土台
+│   ├── sandbox/penumbra_wasm/         # Wasmtime Fuel制限・Capabilityホスト封じ込め・Component Model（wit/）
+│   ├── mcp/penumbra_mcp/              # JSON-RPC 2.0 MCPルーター・動的ツールフィルタリング
+│   ├── net/penumbra_net/              # Semantic L7 Gateway（TLS 終端・メソッド/引数単位の Capability 検証・.proto → MCP）
+│   ├── console/penumbra_console/      # ループバック限定の対話型承認コンソール
+│   ├── ui/penumbra_scene/             # Taffy レイアウト・ヒットテスト・Scene IR（GPU 非依存）
+│   ├── ui/penumbra_compositor/        # wgpu 3 レイヤーコンポジタ・WGSL・フレームスナップショット
+│   ├── ui/penumbra_shell/             # winit ウィンドウシェル（ミニアプリ・Secure Chrome クリック承認）
+│   └── os_ui_macros/                  # Dual Projection Procedural Macro
+└── bins/
+    └── penumbrad/                     # 統合バイナリ（ブートデモ・--mcp-stdio・承認コンソール・ミニアプリ）
+        ├── src/main.rs
         └── tests/it/                  # クロスクレート統合テスト（単一バイナリ。純粋テストは各クレートの tests/ に配置）
 ```
 
@@ -76,7 +76,7 @@ rustup +nightly component add miri rust-src
 
 ```bash
 task demo
-# または: cargo run -p os_core_runtime
+# または: cargo run -p penumbrad
 ```
 
 Capability 承認 → 縮小委譲 → Wasm サンドボックス隔離実行 → 人間並行操作＆自動リベース → `Secure Chrome` 凍結 → 承認＆非同期 `Effect` 完了 → 無限ループ Wasm DoS の Fuel 遮断までを一気通貫で確認できます。
@@ -85,7 +85,7 @@ Capability 承認 → 縮小委譲 → Wasm サンドボックス隔離実行 �
 
 ```bash
 task mcp
-# または: cargo run -p os_core_runtime -- --mcp-stdio
+# または: cargo run -p penumbrad -- --mcp-stdio
 ```
 
 JSON-RPC 2.0（NDJSON）で `initialize` / `tools/list` / `tools/call` / `resources/list` / `resources/read` を受け付けます。

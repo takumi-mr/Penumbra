@@ -1,17 +1,18 @@
 //! `OsCoreStore` / `McpRouter` / `WasmSandboxEngine` の異常系・境界条件の統合テスト。
 //! tokio マルチスレッドランタイムおよび Cranelift JIT を使用するため Miri では実行しない。
 
-use os_core_runtime::capability::{CapabilityAuthority, CapabilityManifest, SideEffectLevel};
-use os_core_runtime::core_types::Revision;
-use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
-use os_core_runtime::mcp_router::{JsonRpcRequest, JsonRpcResponse, McpRouter};
-use os_core_runtime::runtime_model::{BranchId, DispatchOutcome, Origin, StoreError, StoreEvent};
-use os_core_runtime::store::{OsCoreStore, StoreHandle};
-use os_core_runtime::wasm_sandbox::{
+use penumbra_capability::CapabilityToken;
+use penumbra_capability::{CapabilityAuthority, CapabilityManifest, SideEffectLevel};
+use penumbra_core::EffectId;
+use penumbra_core::core_types::Revision;
+use penumbra_core::runtime_model::{BranchId, DispatchOutcome, Origin, StoreError, StoreEvent};
+use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
+use penumbra_mcp::{JsonRpcRequest, JsonRpcResponse, McpRouter};
+use penumbra_store::{OsCoreStore, StoreHandle};
+use penumbra_wasm::sandbox::{
     GuestRunConfig, HOST_RC_GUARD_FAILED, HOST_RC_INTERNAL_ERROR, HOST_RC_MEMORY_OOB, HOST_RC_OK,
     HOST_RC_PARSE_ERROR, WasmRunReport, WasmSandboxEngine, WasmSandboxError,
 };
-use os_core_runtime::{CapabilityToken, EffectId};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::broadcast;

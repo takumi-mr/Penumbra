@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Verify the crate dependency layering (ADR-0030, ADR-0033, ADR-0035, ADR-0036).
 #
-#   penumbra_capability <- penumbra_core <- penumbra_store <- {penumbra_demo, penumbra_vfs, penumbra_wasm, penumbra_mcp} <- os_core_runtime
-#   penumbra_core <- penumbra_scene <- penumbra_compositor <- penumbra_shell <- os_core_runtime
-#   penumbra_capability <- penumbra_net <- os_core_runtime
-#   penumbra_store <- penumbra_console <- os_core_runtime
+#   penumbra_capability <- penumbra_core <- penumbra_store <- {penumbra_demo, penumbra_vfs, penumbra_wasm, penumbra_mcp} <- penumbrad
+#   penumbra_core <- penumbra_scene <- penumbra_compositor <- penumbra_shell <- penumbrad
+#   penumbra_capability <- penumbra_net <- penumbrad
+#   penumbra_store <- penumbra_console <- penumbrad
 #
 # - Pure core crates must not (transitively) depend on async runtimes,
 #   parallel runtimes or rendering stacks.
@@ -16,12 +16,12 @@
 set -euo pipefail
 
 PURE_FORBIDDEN="tokio tokio-util rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber"
-UPPER_LAYERS="penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console os_core_runtime"
-RUNTIME_FORBIDDEN="wgpu winit taffy hyper rustls tracing-subscriber penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console os_core_runtime"
-SCENE_FORBIDDEN="tokio tokio-util rayon arc-swap wasmtime wgpu winit hyper rustls tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_compositor penumbra_shell penumbra_net penumbra_console os_core_runtime"
-UI_FORBIDDEN="wasmtime hyper rustls tracing-subscriber penumbra_vfs penumbra_wasm penumbra_mcp penumbra_net penumbra_console os_core_runtime"
-NET_FORBIDDEN="rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_console os_core_runtime"
-CONSOLE_FORBIDDEN="wasmtime wgpu winit taffy hyper rustls tracing-subscriber penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net os_core_runtime"
+UPPER_LAYERS="penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+RUNTIME_FORBIDDEN="wgpu winit taffy hyper rustls tracing-subscriber penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+SCENE_FORBIDDEN="tokio tokio-util rayon arc-swap wasmtime wgpu winit hyper rustls tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+UI_FORBIDDEN="wasmtime hyper rustls tracing-subscriber penumbra_vfs penumbra_wasm penumbra_mcp penumbra_net penumbra_console penumbrad"
+NET_FORBIDDEN="rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_console penumbrad"
+CONSOLE_FORBIDDEN="wasmtime wgpu winit taffy hyper rustls tracing-subscriber penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbrad"
 
 # crate|space-separated forbidden packages
 RULES=(

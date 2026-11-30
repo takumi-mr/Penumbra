@@ -14,7 +14,7 @@ members = [
     "crates/sandbox/penumbra_wasm",
     "crates/mcp/penumbra_mcp",
     "crates/os_ui_macros",
-    "crates/os_core_runtime",
+    "bins/penumbrad",
 ]
 
 [workspace.package]

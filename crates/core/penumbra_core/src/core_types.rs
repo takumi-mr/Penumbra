@@ -155,7 +155,7 @@ impl<D: StateDomain + ?Sized> Clone for TransitionOutput<D> {
 /// 永続データ構造（`imbl`）・純粋遷移・並列 `Computed`・隔離 `Effect`・Dual Projection を統一する。
 ///
 /// このトレイトは純粋な部分のみを定義する。承認済み `Effect` の非同期実行は
-/// ランタイム側の `EffectExecutor` トレイト（`os_core_runtime::store`）が担う（ADR-0030）。
+/// ランタイム側の `EffectExecutor` トレイト（`penumbra_store`）が担う（ADR-0030）。
 pub trait StateDomain: Send + Sync + 'static {
     type State: Clone + Send + Sync + Debug + Serialize + 'static;
     type Computed: Clone + Send + Sync + Debug + Serialize + 'static;
