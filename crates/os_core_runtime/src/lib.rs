@@ -2,6 +2,7 @@ pub mod approval_console;
 pub mod capability;
 pub mod core_types;
 pub mod demo_domain;
+pub mod gpu_compositor;
 pub mod layout_engine;
 pub mod mcp_router;
 pub mod risk;
@@ -23,6 +24,9 @@ pub use capability::{
 pub use core_types::{
     ActionMeta, DiffEntry, DiffKind, HlcTimestamp, McpToolSpec, Revision, StateDiff, StateDomain,
     TransitionOutput, ViewNodeIr,
+};
+pub use gpu_compositor::{
+    CompositorError, CompositorStats, DirtyFrameTracker, GpuCompositor, RenderedFrame,
 };
 pub use layout_engine::{
     ComputedNodeRect, HitTestResult, LayoutError, LayoutRect, LayoutSyncStats, RetainedLayoutEngine,

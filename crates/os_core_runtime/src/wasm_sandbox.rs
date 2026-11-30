@@ -104,7 +104,7 @@ impl WasmSandboxEngine {
     pub fn new() -> Result<Self, WasmSandboxError> {
         let mut config = Config::new();
         config.consume_fuel(true);
-        // コアモジュール（`run_guest`）と Component（`run_component_guest`）の両方を同一 Engine で扱う（ADR-0023）。
+        // コアモジュール（`run_guest`）と Component（`run_component_guest`）の両方を同一 Engine で扱う（ADR-0024）。
         config.wasm_component_model(true);
         let engine =
             Engine::new(&config).map_err(|e| WasmSandboxError::EngineInit(e.to_string()))?;

@@ -4,6 +4,7 @@ use os_core_runtime::capability::{
     SideEffectLevel, current_time_ms,
 };
 use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
+use os_core_runtime::gpu_compositor::{CompositorError, GpuCompositor};
 use os_core_runtime::layout_engine::RetainedLayoutEngine;
 use os_core_runtime::mcp_router::{JsonRpcRequest, McpRouter};
 use os_core_runtime::risk::{RiskFactor, RiskPolicy};
@@ -1131,6 +1132,129 @@ async fn scene_ir_pipeline_end_to_end_from_store_to_gpu_instance_bytes() {
         .unwrap();
     assert!(!post_frame.diff_summary.secure_chrome_injected);
     assert_eq!(post_frame.buckets.secure_chrome_layer.len(), 0);
+
+    store.shutdown().await;
+    let _ = store_handle.await;
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires wgpu GPU/driver unsupported under Miri")]
+async fn wgpu_headless_compositor_renders_3_layers_and_secure_chrome_border() {
+    let mut compositor = match GpuCompositor::new_headless().await {
+        Ok(c) => c,
+        Err(CompositorError::NoAdapterAvailable) => return,
+        Err(err) => panic!("unexpected wgpu headless initialization error: {err}"),
+    };
+
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let (store, store_handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let mut events = store.subscribe_events();
+    let read_view = store.read_view();
+
+    // 1. Frame 1 (Main のみ, 640x360): 外周ピクセルは暗背景色
+    let f1 = compositor
+        .render_from_read_view(&read_view, 640, 360, false)
+        .await
+        .unwrap()
+        .expect("initial frame must render");
+    assert_eq!(f1.rgba_pixels.len(), 640 * 360 * 4);
+    assert!(!f1.secure_chrome_active);
+    let corner1 = f1.pixel_at(2, 2).unwrap();
+    assert!(
+        corner1[0] < 90,
+        "expected dark perimeter before Secure Chrome, got {corner1:?}"
+    );
+
+    // 2. Frame 2 (状態変化なし): DirtyFrameTracker が描画をスキップする
+    let f2 = compositor
+        .render_from_read_view(&read_view, 640, 360, false)
+        .await
+        .unwrap();
+    assert!(f2.is_none());
+    assert_eq!(compositor.stats().frames_skipped_clean, 1);
+
+    // 3. AI が Reversible + Irreversible を実行 -> Secure Chrome 凍結
+    let token = auth.approve_manifest(&full_workspace_manifest("ai-gpu"));
+    let out1 = store
+        .dispatch_agent(
+            "ai-gpu",
+            token.clone(),
+            None,
+            WorkspaceAction::SetReleaseNote {
+                note: "GPU rendered release".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    let DispatchOutcome::IsolatedInShadow { branch_id, .. } = out1 else {
+        panic!("expected IsolatedInShadow");
+    };
+    store
+        .dispatch_agent(
+            "ai-gpu",
+            token,
+            Some(branch_id),
+            WorkspaceAction::PublishRelease {
+                version: "2.3.0".to_string(),
+                target_endpoint: "https://gpu.local".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+
+    // Frame 3 (Layer 0 + Layer 1 + Layer 2 Secure Chrome): 外周に赤色の警告枠が描画される
+    let f3 = compositor
+        .render_from_read_view(&read_view, 640, 360, false)
+        .await
+        .unwrap()
+        .expect("Secure Chrome state change must trigger render");
+    assert!(f3.secure_chrome_active);
+    let corner3 = f3.pixel_at(2, 2).unwrap();
+    assert!(
+        corner3[0] > 180 && corner3[0] > corner3[1].saturating_add(80),
+        "expected red Secure Chrome perimeter warning pixel at (2, 2), got {corner3:?}"
+    );
+
+    // 4. Secure Chrome の Approve ボタンをクリックし、承認完了後は警告枠が消える
+    let approve_rect = compositor
+        .layout_engine()
+        .node_rect("kernel:btn_approve")
+        .unwrap()
+        .rect;
+    let hit = compositor
+        .hit_test_interactive(
+            approve_rect.x + approve_rect.width * 0.5,
+            approve_rect.y + approve_rect.height * 0.5,
+        )
+        .expect("kernel:btn_approve must be clickable");
+    assert_eq!(hit.node_id, "kernel:btn_approve");
+
+    store
+        .approve_branch("takumi", branch_id, None)
+        .await
+        .unwrap();
+
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if let Ok(StoreEvent::EffectCompleted { .. }) = events.recv().await {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("effect should complete");
+
+    let f4 = compositor
+        .render_from_read_view(&read_view, 640, 360, false)
+        .await
+        .unwrap()
+        .expect("post-approval state change must trigger render");
+    assert!(!f4.secure_chrome_active);
+    let corner4 = f4.pixel_at(2, 2).unwrap();
+    assert!(
+        corner4[0] < 90,
+        "expected dark perimeter after approval, got {corner4:?}"
+    );
 
     store.shutdown().await;
     let _ = store_handle.await;

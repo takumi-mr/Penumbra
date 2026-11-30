@@ -1,4 +1,4 @@
-//! Wasm Component Model（WIT）によるゲスト実行経路（ADR-0023）。
+//! Wasm Component Model（WIT）によるゲスト実行経路（ADR-0024）。
 //!
 //! ゲストは `wit/penumbra-os.wit` の `agent` ワールドに対してビルドされた Component であり、
 //! ホストとのデータ授受は Canonical ABI（wasmtime）が境界検査付きで行う。

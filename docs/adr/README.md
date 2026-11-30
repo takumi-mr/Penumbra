@@ -29,4 +29,5 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0020](0020-run-adr-guard-from-base-via-pull-request-target.md) | Run ADR Guard from the base branch via `pull_request_target` | Accepted |
 | [0021](0021-claude-md-as-symlink-to-agents-md.md) | `CLAUDE.md` as a symlink to `AGENTS.md` | Accepted |
 | [0022](0022-criteria-for-writing-an-adr.md) | Criteria for writing an ADR | Accepted |
-| [0023](0023-wasm-component-model-without-bindgen.md) | Wasm Component Model guests via a WIT world, bound without `bindgen!` | Accepted |
+| [0023](0023-headless-wgpu-compositor-and-wgsl-shader.md) | Headless `wgpu` three-layer compositor and WGSL hatching shader | Accepted |
+| [0024](0024-wasm-component-model-without-bindgen.md) | Wasm Component Model guests via a WIT world, bound without `bindgen!` | Accepted |

@@ -1,4 +1,4 @@
-//! Wasm Component Model（WIT `penumbra:os/agent`）ゲスト実行の統合テスト（ADR-0023）。
+//! Wasm Component Model（WIT `penumbra:os/agent`）ゲスト実行の統合テスト（ADR-0024）。
 //! Cranelift JIT / tokio ランタイムを使用するため Miri では実行しない。
 //!
 //! ゲスト Component は WAT で手書きする。構成は次のとおり。

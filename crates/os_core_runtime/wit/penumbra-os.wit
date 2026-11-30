@@ -3,7 +3,7 @@
 /// Guests (AI tools / plugins) are built against the `agent` world, for example with
 /// `wit-bindgen` / `cargo component`, and are executed by `WasmSandboxEngine::run_component_guest`.
 ///
-/// Constraints (ADR-0023):
+/// Constraints (ADR-0024):
 /// - Only structural, built-in canonical types are used (string, bool, s32, tuple, result).
 ///   Nominal types (record / variant / enum / flags / resource) would require derive-generated
 ///   `unsafe impl`s on the host, which `unsafe_code = "forbid"` does not allow.

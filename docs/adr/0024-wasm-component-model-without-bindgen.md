@@ -1,4 +1,4 @@
-# ADR-0023: Wasm Component Model guests via a WIT world, bound without `bindgen!`
+# ADR-0024: Wasm Component Model guests via a WIT world, bound without `bindgen!`
 
 - **Status:** Accepted
 - **Date:** 2026-11-30
