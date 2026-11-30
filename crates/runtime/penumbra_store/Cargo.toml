@@ -18,5 +18,10 @@ serde_json.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+penumbra_demo = { path = "../../domains/penumbra_demo" }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+futures.workspace = true
+
 [lints]
 workspace = true

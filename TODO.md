@@ -28,9 +28,13 @@
   - 解消済み: 残っていた 7 件の Miri テストも `penumbra_net` / `penumbra_console` / `penumbra_capability` へ移り、Miri が実行する 55 件はすべて `task miri` の対象になった
 - [x] `refactor/remove-runtime-facade`: `os_core_runtime` の再エクスポート用ファサードを廃止し、`bins/penumbrad` へ置換（[ADR-0037](docs/adr/0037-replace-runtime-facade-with-penumbrad-binary.md)）
 
----
+## マルチユーザーサポート（[ADR-0039](docs/adr/0039-tenant-registry-for-per-user-store-isolation.md)）
 
-## Milestone 0：開発基盤・安全Lint・CI / Release 自動化
+> **Goal**: 各ユーザーが独立した `OsCoreStore` を持つマルチテナント型の分離を実現する。
+
+- [x] `feat/tenant-registry`: `TenantRegistry<D>` — ユーザーごとの `OsCoreStore` ライフサイクル管理（`get_or_create` / `remove` / `shutdown_all`）
+
+---
 
 - [x] Rust ワークスペース構築（`os_ui_macros` / `os_core_runtime`。後に複数クレートへ分割し、`penumbrad` に置換）
 - [x] 厳格 Lint / Format 設定（`unsafe_code = "forbid"`, `clippy::pedantic`, `rustfmt.toml`, `clippy.toml`）

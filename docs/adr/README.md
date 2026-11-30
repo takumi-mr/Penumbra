@@ -44,3 +44,5 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0035](0035-extract-ui-layer-crates.md) | Extract the UI-layer crates | Accepted |
 | [0036](0036-extract-net-and-console-crates.md) | Extract the network gateway and approval console crates | Accepted |
 | [0037](0037-replace-runtime-facade-with-penumbrad-binary.md) | Replace the `os_core_runtime` facade with the `penumbrad` binary | Accepted |
+| [0038](0038-single-miri-tier.md) | Run Miri as one tier on every crate except `penumbrad` | Accepted |
+| [0039](0039-tenant-registry-for-per-user-store-isolation.md) | Per-user store isolation via `TenantRegistry` | Accepted |
