@@ -54,7 +54,7 @@
 - [ ] `feat/wasm-component-wit`: Wasmtime Component Model / WIT インターフェース定義のサポート
 - [ ] `feat/vfs-cow-overlay`: VFS インメモリ CoW オーバーレイ（ファイル操作の `ShadowBranch` トランザクション隔離と Tree-sitter AST 意味単位マージ）
 - [ ] `feat/multi-domain-saga`: 複数 `OsCoreStore` ドメイン間の補償トランザクション（Saga パターン）調停
-- [ ] `feat/risk-escalation`: 未知外部宛先・異常値検知に基づく動的リスクエスカレーションと自動承認ポリシー
+- [x] `feat/risk-escalation`: 未知外部宛先・異常値検知に基づく動的リスクエスカレーションと自動承認ポリシー
 
 ---
 

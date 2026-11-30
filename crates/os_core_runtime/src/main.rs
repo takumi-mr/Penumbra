@@ -173,13 +173,15 @@ async fn run_core_boot_demo() -> Result<(), Box<dyn std::error::Error>> {
     if let DispatchOutcome::AwaitingApproval {
         effect_id,
         risk_score,
+        risk_factors,
         summary,
         ..
     } = outcome
     {
         println!(
-            "[5] Irreversible action frozen at Secure Chrome Gate: effect={:?}, risk={}, summary={}",
-            effect_id.0, risk_score, summary
+            "[5] Irreversible action frozen at Secure Chrome Gate: effect={:?}, risk={risk_score} ({} factors), summary={summary}",
+            effect_id.map(|id| id.0),
+            risk_factors.len()
         );
     }
 

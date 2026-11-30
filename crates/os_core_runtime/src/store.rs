@@ -2,6 +2,7 @@ use crate::capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityToken, SideEffectLevel, current_time_ms,
 };
 use crate::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
+use crate::risk::{RiskDecision, RiskEvalContext, RiskEvaluator, RiskPolicy};
 use crate::runtime_model::{
     BranchId, BranchStatus, DispatchOutcome, EffectId, Envelope, Origin, PendingEffect,
     ShadowBranch, Snapshot, StoreError, StoreEvent,
@@ -176,9 +177,11 @@ pub struct OsCoreStore<D: StateDomain> {
     hlc: HlcTimestamp,
     main_state: D::State,
     main_computed: D::Computed,
-    shadow_branches: im::OrdMap<BranchId, ShadowBranch<D>>,
+    shadow_branches: im::OrdMap<BranchId, Box<ShadowBranch<D>>>,
     /// トークンIDごとの累計消費済み副作用予算。
     token_budget_used: HashMap<Uuid, u32>,
+    /// 動的リスクエスカレーション＆承認ポリシー。
+    risk_policy: RiskPolicy,
     /// 実行中の非同期 Effect タスクに対するキャンセルトークン。
     running_effects: HashMap<EffectId, CancellationToken>,
     /// 統一 MPSC チャネル受信側。
@@ -202,11 +205,21 @@ impl<D: StateDomain> std::fmt::Debug for OsCoreStore<D> {
 }
 
 impl<D: StateDomain> OsCoreStore<D> {
-    /// 新しい `OsCoreStore` を起動し、ハンドルとバックグラウンド実行タスクを返す。
+    /// デフォルトの `RiskPolicy` で新しい `OsCoreStore` を起動し、ハンドルとバックグラウンド実行タスクを返す。
     pub fn spawn(
         authority: Arc<CapabilityAuthority>,
         node_id: u32,
         queue_capacity: usize,
+    ) -> (StoreHandle<D>, JoinHandle<()>) {
+        Self::spawn_with_policy(authority, node_id, queue_capacity, RiskPolicy::default())
+    }
+
+    /// 指定した `RiskPolicy` を適用して新しい `OsCoreStore` を起動する。
+    pub fn spawn_with_policy(
+        authority: Arc<CapabilityAuthority>,
+        node_id: u32,
+        queue_capacity: usize,
+        risk_policy: RiskPolicy,
     ) -> (StoreHandle<D>, JoinHandle<()>) {
         let (tx, rx) = mpsc::channel(queue_capacity.max(64));
         let (events_tx, _) = broadcast::channel(256);
@@ -239,6 +252,7 @@ impl<D: StateDomain> OsCoreStore<D> {
             main_computed,
             shadow_branches: im::OrdMap::new(),
             token_budget_used: HashMap::new(),
+            risk_policy,
             running_effects: HashMap::new(),
             rx,
             self_tx: tx,
@@ -391,7 +405,7 @@ impl<D: StateDomain> OsCoreStore<D> {
             used_budget,
             now_ms: current_time_ms(),
         };
-        self.authority.verify(token, &req)?;
+        let grant = self.authority.verify(token, &req)?;
 
         // 2. ReadOnly 操作は状態変更・分岐作成なしで即座に実行
         if meta.side_effect == SideEffectLevel::ReadOnly {
@@ -420,7 +434,7 @@ impl<D: StateDomain> OsCoreStore<D> {
             }
             existing
         } else {
-            ShadowBranch {
+            Box::new(ShadowBranch {
                 branch_id: BranchId::new(),
                 agent_id: agent_id.clone(),
                 base_revision: self.revision,
@@ -428,9 +442,10 @@ impl<D: StateDomain> OsCoreStore<D> {
                 draft_computed: self.main_computed.clone(),
                 action_log: Vec::new(),
                 pending_effect: None,
+                escalation: None,
                 diff: StateDiff::default(),
                 status: BranchStatus::Active,
-            }
+            })
         };
 
         // 4. `#[guard]` 条件を現在の draft 状態で検証
@@ -443,8 +458,44 @@ impl<D: StateDomain> OsCoreStore<D> {
         branch.draft_computed = D::compute(&branch.draft_state);
         branch.diff = D::diff_states(&self.main_state, &branch.draft_state);
 
+        // 6. 動的リスクエスカレーション評価（未知宛先・異常金額・予算消費率・大量差分・機密パス）
+        let used_budget_after = used_budget.saturating_add(meta.cost);
+        let assessment = RiskEvaluator::evaluate(
+            &self.risk_policy,
+            &RiskEvalContext {
+                action_name: &meta.name,
+                resource: &meta.resource,
+                side_effect: meta.side_effect,
+                base_risk_score: meta.risk_score,
+                external_destination: meta.external_destination.as_deref(),
+                monetary_amount: meta.monetary_amount,
+                used_budget_after,
+                max_effect_budget: grant.max_effect_budget,
+                diff_entry_count: branch.diff.entries.len(),
+            },
+        );
+
+        if assessment.decision == RiskDecision::Deny {
+            warn!(
+                agent = %agent_id,
+                action = %meta.name,
+                score = assessment.effective_score,
+                "Action denied by dynamic risk policy"
+            );
+            let _ = self.events_tx.send(StoreEvent::RiskDenied {
+                agent_id,
+                action_name: meta.name,
+                risk_score: assessment.effective_score,
+                reason: assessment.summary.clone(),
+            });
+            return Err(StoreError::RiskPolicyDenied {
+                score: assessment.effective_score,
+                reason: assessment.summary,
+            });
+        }
+
         // 予算計上
-        *self.token_budget_used.entry(token.id).or_insert(0) += meta.cost;
+        *self.token_budget_used.entry(token.id).or_insert(0) = used_budget_after;
 
         let branch_id = branch.branch_id;
 
@@ -452,24 +503,53 @@ impl<D: StateDomain> OsCoreStore<D> {
             SideEffectLevel::ReadOnly => unreachable!(),
             SideEffectLevel::Reversible => {
                 branch.action_log.push(action);
-                branch.status = BranchStatus::Active;
                 let diff = branch.diff.clone();
-                let base_rev = branch.base_revision;
-                self.shadow_branches.insert(branch_id, branch);
-                self.publish_snapshot();
 
-                let _ = self.events_tx.send(StoreEvent::ShadowUpdated {
-                    branch_id,
-                    agent_id,
-                    base_revision: base_rev,
-                    diff: diff.clone(),
-                });
+                if assessment.decision == RiskDecision::RequireApproval {
+                    branch.escalation = Some(assessment.clone());
+                    branch.status = BranchStatus::AwaitingApproval;
+                    self.shadow_branches.insert(branch_id, branch);
+                    self.publish_snapshot();
 
-                Ok(DispatchOutcome::IsolatedInShadow {
-                    branch_id,
-                    base_revision: base_rev,
-                    diff,
-                })
+                    let _ = self.events_tx.send(StoreEvent::ApprovalRequired {
+                        branch_id,
+                        agent_id,
+                        effect_id: None,
+                        risk_score: assessment.effective_score,
+                        risk_factors: assessment.factors.clone(),
+                        summary: meta.summary.clone(),
+                        diff: diff.clone(),
+                    });
+
+                    Ok(DispatchOutcome::AwaitingApproval {
+                        branch_id,
+                        effect_id: None,
+                        risk_score: assessment.effective_score,
+                        risk_factors: assessment.factors,
+                        summary: meta.summary,
+                        diff,
+                        side_effect: SideEffectLevel::Reversible,
+                    })
+                } else {
+                    branch.escalation = None;
+                    branch.status = BranchStatus::Active;
+                    let base_rev = branch.base_revision;
+                    self.shadow_branches.insert(branch_id, branch);
+                    self.publish_snapshot();
+
+                    let _ = self.events_tx.send(StoreEvent::ShadowUpdated {
+                        branch_id,
+                        agent_id,
+                        base_revision: base_rev,
+                        diff: diff.clone(),
+                    });
+
+                    Ok(DispatchOutcome::IsolatedInShadow {
+                        branch_id,
+                        base_revision: base_rev,
+                        diff,
+                    })
+                }
             }
             SideEffectLevel::Irreversible => {
                 let effect_id = EffectId::new();
@@ -484,10 +564,11 @@ impl<D: StateDomain> OsCoreStore<D> {
                     effect_id,
                     trigger_action: action,
                     effect,
-                    risk_score: meta.risk_score,
+                    risk_score: assessment.effective_score,
                     summary: meta.summary.clone(),
                 };
                 branch.pending_effect = Some(pending);
+                branch.escalation = Some(assessment.clone());
                 branch.status = BranchStatus::AwaitingApproval;
                 let diff = branch.diff.clone();
                 self.shadow_branches.insert(branch_id, branch);
@@ -496,16 +577,18 @@ impl<D: StateDomain> OsCoreStore<D> {
                 let _ = self.events_tx.send(StoreEvent::ApprovalRequired {
                     branch_id,
                     agent_id,
-                    effect_id,
-                    risk_score: meta.risk_score,
+                    effect_id: Some(effect_id),
+                    risk_score: assessment.effective_score,
+                    risk_factors: assessment.factors.clone(),
                     summary: meta.summary.clone(),
                     diff: diff.clone(),
                 });
 
                 Ok(DispatchOutcome::AwaitingApproval {
                     branch_id,
-                    effect_id,
-                    risk_score: meta.risk_score,
+                    effect_id: Some(effect_id),
+                    risk_score: assessment.effective_score,
+                    risk_factors: assessment.factors,
                     summary: meta.summary,
                     diff,
                     side_effect: SideEffectLevel::Irreversible,

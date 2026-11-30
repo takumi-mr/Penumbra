@@ -67,7 +67,7 @@ impl HlcTimestamp {
     }
 }
 
-/// 個々のアクションが持つメタデータ（Capability検証・MCP公開の共通情報）。
+/// 個々のアクションが持つメタデータ（Capability検証・MCP公開・動的リスク評価の共通情報）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActionMeta {
     pub name: String,
@@ -76,6 +76,10 @@ pub struct ActionMeta {
     pub cost: u32,
     pub risk_score: u8,
     pub summary: String,
+    /// 外部通信・外部 API 呼び出し先（未知宛先検知用）。
+    pub external_destination: Option<String>,
+    /// 金銭取引・決済を伴う場合の金額（異常金額検知用）。
+    pub monetary_amount: Option<u64>,
 }
 
 /// Dual Projection の AI 向け射影（Semantic Projection）：MCP ツール定義。

@@ -267,6 +267,8 @@ impl StateDomain for WorkspaceDomain {
                 cost: 0,
                 risk_score: 0,
                 summary: "Inspect workspace summary".to_string(),
+                external_destination: None,
+                monetary_amount: None,
             },
             WorkspaceAction::AddTask { id, title, .. } => ActionMeta {
                 name: "workspace.add_task".to_string(),
@@ -275,6 +277,8 @@ impl StateDomain for WorkspaceDomain {
                 cost: 1,
                 risk_score: 15,
                 summary: format!("Add task {id}: {title}"),
+                external_destination: None,
+                monetary_amount: None,
             },
             WorkspaceAction::ToggleTask { id, completed } => ActionMeta {
                 name: "workspace.toggle_task".to_string(),
@@ -283,6 +287,8 @@ impl StateDomain for WorkspaceDomain {
                 cost: 1,
                 risk_score: 10,
                 summary: format!("Set task {id} completed={completed}"),
+                external_destination: None,
+                monetary_amount: None,
             },
             WorkspaceAction::SetReleaseNote { .. } => ActionMeta {
                 name: "workspace.set_release_note".to_string(),
@@ -291,6 +297,8 @@ impl StateDomain for WorkspaceDomain {
                 cost: 1,
                 risk_score: 15,
                 summary: "Update release note draft".to_string(),
+                external_destination: None,
+                monetary_amount: None,
             },
             WorkspaceAction::SetWorkspaceLock { locked } => ActionMeta {
                 name: "workspace.set_lock".to_string(),
@@ -299,6 +307,8 @@ impl StateDomain for WorkspaceDomain {
                 cost: 1,
                 risk_score: 30,
                 summary: format!("Set workspace_locked={locked}"),
+                external_destination: None,
+                monetary_amount: None,
             },
             WorkspaceAction::PublishRelease {
                 version,
@@ -310,6 +320,8 @@ impl StateDomain for WorkspaceDomain {
                 cost: 5,
                 risk_score: 85,
                 summary: format!("Publish release {version} to {target_endpoint}"),
+                external_destination: Some(target_endpoint.clone()),
+                monetary_amount: None,
             },
         }
     }
