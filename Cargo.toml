@@ -18,6 +18,7 @@ rayon = "1.10"
 arc-swap = "1.7"
 imbl = { version = "7.0.2", features = ["serde"] }
 taffy = "0.7"
+diffy = "0.4.2"
 wgpu = "24"
 winit = "0.30"
 wasmtime = { version = "29", default-features = false, features = ["runtime", "cranelift", "wat", "std", "component-model"] }
