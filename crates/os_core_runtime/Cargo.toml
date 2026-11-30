@@ -2,6 +2,8 @@
 name = "os_core_runtime"
 version.workspace = true
 edition.workspace = true
+authors.workspace = true
+license.workspace = true
 
 [dependencies]
 os_ui_macros = { path = "../os_ui_macros" }

@@ -89,7 +89,7 @@ fn miri_pure_transition_im_structural_sharing_diff_and_dual_projection() {
 
     // Base state must remain completely untouched
     assert!(!base.tasks.contains_key("T-2"));
-    assert!(base.release_note.is_empty());
+    assert_eq!(base.release_note, "");
     assert!(draft_computed.can_publish_release);
 
     // 2. Semantic diff extraction

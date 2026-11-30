@@ -435,7 +435,7 @@ async fn wasm_sandbox_capability_confinement_aot_and_fuel_limit() {
     );
 
     let aot_bytes = sandbox.precompile(agent_wat.as_bytes()).unwrap();
-    assert!(!aot_bytes.is_empty());
+    assert_ne!(aot_bytes, [] as [u8; 0]);
     let module = sandbox.compile(agent_wat.as_bytes()).unwrap();
 
     // 1a. Reversible までに縮小されたトークンを渡すと、2番目の Irreversible 呼び出しがホスト境界で拒否される
