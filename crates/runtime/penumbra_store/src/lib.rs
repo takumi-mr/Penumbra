@@ -925,3 +925,144 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         self.published.store(snapshot);
     }
 }
+
+// ─── TenantRegistry ────────────────────────────────────────────────────────
+
+/// ユーザーごとに独立した `OsCoreStore` を管理する薄いルーター層（ADR-0039）。
+///
+/// # 設計原則
+/// - `get_or_create` / `get_or_create_with_policy` は冪等。同じ `user_id` で
+///   二度呼ぶと同じ `StoreHandle<D>` を返す。
+/// - テナント間で共有されるのは `CapabilityAuthority`（読取専用の検証のみ）だけ。
+///   `Main` 状態・`ShadowBranch` 群・トークン予算・`RiskPolicy` は完全分離。
+/// - `node_id` はアトミックカウンタで割り当てる。M4 分散同期で HLC 競合解決に使う。
+///
+/// # スレッド安全性
+/// 内部マップは `tokio::sync::RwLock` で保護する。テナント作成・削除は低頻度なので
+/// 書き込みロックの競合はほぼ発生しない。
+#[derive(Debug)]
+pub struct TenantRegistry<D: EffectExecutor> {
+    authority: std::sync::Arc<CapabilityAuthority>,
+    tenants: tokio::sync::RwLock<std::collections::HashMap<String, TenantEntry<D>>>,
+    next_node_id: std::sync::atomic::AtomicU32,
+    queue_capacity: usize,
+}
+
+/// レジストリが保持するテナントエントリ。
+#[derive(Debug)]
+struct TenantEntry<D: EffectExecutor> {
+    handle: StoreHandle<D>,
+    join: tokio::task::JoinHandle<()>,
+}
+
+impl<D: EffectExecutor> TenantEntry<D> {
+    /// `Envelope::Shutdown` を送り、イベントループの終了まで待つ。
+    async fn shutdown(self) {
+        self.handle.shutdown().await;
+        if let Err(err) = self.join.await {
+            tracing::warn!(error = %err, "TenantRegistry: store task ended abnormally");
+        }
+    }
+}
+
+impl<D: EffectExecutor> TenantRegistry<D> {
+    /// 新しいレジストリを作成する。`queue_capacity` は各テナントストアの
+    /// MPSC キュー深さ（`OsCoreStore::spawn` の第3引数と同じ意味）。
+    pub fn new(authority: std::sync::Arc<CapabilityAuthority>, queue_capacity: usize) -> Self {
+        Self {
+            authority,
+            tenants: tokio::sync::RwLock::new(std::collections::HashMap::new()),
+            next_node_id: std::sync::atomic::AtomicU32::new(1),
+            queue_capacity,
+        }
+    }
+
+    /// `user_id` のテナントハンドルを返す。存在しなければデフォルトの `RiskPolicy` で起動する。
+    pub async fn get_or_create(&self, user_id: &str) -> StoreHandle<D> {
+        self.get_or_create_with_policy(user_id, penumbra_core::risk::RiskPolicy::default())
+            .await
+    }
+
+    /// `user_id` のテナントハンドルを返す。存在しなければ指定した `RiskPolicy` で起動する。
+    /// すでに存在するテナントには `policy` は適用されない（冪等性を維持するため）。
+    pub async fn get_or_create_with_policy(
+        &self,
+        user_id: &str,
+        policy: penumbra_core::risk::RiskPolicy,
+    ) -> StoreHandle<D> {
+        // 高速パス：読み取りロックで既存テナントを探す
+        {
+            let guard = self.tenants.read().await;
+            if let Some(entry) = guard.get(user_id) {
+                return entry.handle.clone();
+            }
+        }
+
+        // 低速パス：書き込みロックを取得してから再確認（TOCTOU 防止）
+        let mut guard = self.tenants.write().await;
+        if let Some(entry) = guard.get(user_id) {
+            return entry.handle.clone();
+        }
+
+        let node_id = self
+            .next_node_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (handle, join) = OsCoreStore::<D>::spawn_with_policy(
+            self.authority.clone(),
+            node_id,
+            self.queue_capacity,
+            policy,
+        );
+        tracing::info!(user_id = %user_id, node_id = node_id, "TenantRegistry: spawned new OsCoreStore");
+        guard.insert(
+            user_id.to_string(),
+            TenantEntry {
+                handle: handle.clone(),
+                join,
+            },
+        );
+        handle
+    }
+
+    /// テナントのストアをシャットダウンしてレジストリから削除する。
+    /// ストアのイベントループが終了するまで待ってから戻る。
+    /// 存在しない `user_id` を渡した場合は何もしない。
+    pub async fn remove(&self, user_id: &str) {
+        let entry = {
+            let mut guard = self.tenants.write().await;
+            guard.remove(user_id)
+        };
+        if let Some(entry) = entry {
+            entry.shutdown().await;
+            tracing::info!(user_id = %user_id, "TenantRegistry: tenant removed");
+        }
+    }
+
+    /// 現在登録されているテナントの `user_id` 一覧を返す。
+    pub async fn tenant_ids(&self) -> Vec<String> {
+        let guard = self.tenants.read().await;
+        guard.keys().cloned().collect()
+    }
+
+    /// 登録テナント数を返す。
+    pub async fn len(&self) -> usize {
+        self.tenants.read().await.len()
+    }
+
+    /// テナントが存在しない場合 `true` を返す。
+    pub async fn is_empty(&self) -> bool {
+        self.tenants.read().await.is_empty()
+    }
+
+    /// すべてのテナントをシャットダウンしてレジストリを空にする。
+    pub async fn shutdown_all(&self) {
+        let entries: Vec<TenantEntry<D>> = {
+            let mut guard = self.tenants.write().await;
+            guard.drain().map(|(_, e)| e).collect()
+        };
+        for entry in entries {
+            entry.shutdown().await;
+        }
+        tracing::info!("TenantRegistry: all tenants shut down");
+    }
+}

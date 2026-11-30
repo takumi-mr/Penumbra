@@ -1953,6 +1953,7 @@ dependencies = [
  "imbl",
  "penumbra_capability",
  "penumbra_core",
+ "penumbra_demo",
  "rayon",
  "serde_json",
  "tokio",

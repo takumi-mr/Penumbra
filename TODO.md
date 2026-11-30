@@ -31,6 +31,14 @@
 
 ---
 
+## マルチユーザーサポート（[ADR-0039](docs/adr/0039-tenant-registry-for-per-user-store-isolation.md)）
+
+> **Goal**: 各ユーザーが独立した `OsCoreStore` を持つマルチテナント型の分離を実現する。
+
+- [x] `feat/tenant-registry`: `TenantRegistry<D>` — ユーザーごとの `OsCoreStore` ライフサイクル管理（`get_or_create` / `remove` / `shutdown_all`）
+
+---
+
 ## Milestone 0：開発基盤・安全Lint・CI / Release 自動化
 
 - [x] Rust ワークスペース構築（`os_ui_macros` / `os_core_runtime`。後に複数クレートへ分割し、`penumbrad` に置換）
