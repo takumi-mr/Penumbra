@@ -26,7 +26,7 @@ ai-native-os/
 │       ├── Cargo.toml
 │       └── src/
 │           ├── main.rs             # ブートシーケンス（Store / Compositor / Wasm / Sync起動）
-│           ├── core_types.rs       # AppState(im), ComputedState, CapabilityToken, SideEffectLevel
+│           ├── core_types.rs       # AppState(imbl), ComputedState, CapabilityToken, SideEffectLevel
 │           ├── runtime_model.rs    # Action, Origin, Envelope, ShadowBranch
 │           ├── store.rs            # 単一イベントループ(OsCoreStore), 自動リベース, Tokio Effect委譲
 │           ├── workers.rs          # Rayon並列評価, 純粋Transition, MCPロックフリー読取
@@ -46,9 +46,9 @@ ai-native-os/
 | **`tokio`**             | 統一MPSCイベントキュー、非同期 `Effect` ワーカープール、タイマー・キャンセルトークン制御         |
 | **`rayon`**             | 依存関係のない `Computed`（派生状態）ノードのワークスティーリング型マルチコア並列評価            |
 | **`arc-swap`**          | `OsCoreStore` から `wgpu` コンポジタおよびMCPルーターへのロックフリー・ゼロコピー状態公開        |
-| **`im`**                | 構造共有（Structural Sharing）による $O(1)$ での `ShadowBranch` フォークを実現する永続データ構造 |
+| **`imbl`**              | 構造共有（Structural Sharing）による $O(1)$ での `ShadowBranch` フォークを実現する永続データ構造（`im` から移行、[ADR-0015](adr/0015-replace-im-with-imbl.md)） |
 | **`wasmtime`**          | AOTコンパイル、ガードページ境界チェック、Fuel（CPU命令数上限）制限を備えたWasm隔離実行基盤       |
-| **`wgpu` / `bytemuck**` | Vulkan / Metal / DX12 / Headless を抽象化するグラフィックスHALとゼロコピーバッファ転送           |
+| **`wgpu`**              | Vulkan / Metal / DX12 / Headless を抽象化するグラフィックスHAL。インスタンスバッファは `unsafe` を使わない安全なバイトエンコーダで転送し、`bytemuck` は採用しない（[ADR-0019](adr/0019-scene-ir-builder-with-spoof-rejection.md)） |
 | **`taffy`**             | Retained Tree ベースの高速 Flexbox / Grid レイアウト計算エンジン                                 |
 | **`quinn` / `tonic**`   | カーネルバイパス志向のユーザー空間 QUIC トランスポートと gRPC 双方向差分ストリーミング           |
 

@@ -12,7 +12,7 @@
    - 暗黙の権限（Ambient Authority）を排除し、HMAC-SHA256 チェーン署名（Macaroon 方式）を備えた `CapabilityToken` の暗号検証と単調縮小委譲（`attenuate`）を唯一の信頼境界とします。
    - Wasm サンドボックス内のゲスト線形メモリにはトークンや秘密鍵を一切露出せず、ホスト側 `Store` に封じ込めます。
 2. **不変状態（Immutable State）と副作用の完全分離**
-   - すべての状態は永続データ構造（`im`）で表現され、純粋な状態遷移（`Transition`）と隔離された非同期副作用（`Effect`）を厳格に分離します。
+   - すべての状態は永続データ構造（`imbl`）で表現され、純粋な状態遷移（`Transition`）と隔離された非同期副作用（`Effect`）を厳格に分離します。
 3. **単一ソースからのデュアル射影（Dual Projection）**
    - `os_ui_macros`（`define_dual_actions!`）により、人間向け UI（`ViewNodeIr` の `enabled`）と AI 向け MCP（`McpToolSpec` の `guard_passed`）を全く同一の AST 式から同時生成し、仕様乖離を構造的に防ぎます。
 4. **トランザクション分離と人間中心の最終承認（Human-in-the-Loop）**
