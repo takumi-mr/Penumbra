@@ -1,8 +1,12 @@
-use crate::core_types::{DiffKind, StateDomain};
-use crate::runtime_model::{
+//! ループバック限定の対話型承認コンソール（ADR-0010 / ADR-0036）。
+//!
+//! 外部 MCP クライアントが接続中でも、別ペインから `ShadowBranch` の差分確認・承認・却下ができる。
+
+use penumbra_core::core_types::{DiffKind, StateDomain};
+use penumbra_core::runtime_model::{
     BranchId, BranchStatus, DispatchOutcome, EffectId, Snapshot, StoreEvent,
 };
-use crate::store::StoreHandle;
+use penumbra_store::StoreHandle;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::io;

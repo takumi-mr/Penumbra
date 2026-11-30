@@ -127,7 +127,7 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 | `task fmt-check` | フォーマット差分チェック | `cargo fmt --all -- --check` |
 | `task lint` | Clippy 厳格チェック（`unsafe_code = "forbid"`・警告エラー扱い） | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `task test` | ワークスペース全テスト実行 | `cargo test --workspace` |
-| `task miri` | Miri による UB チェック（軽量クレートのみ。Windows でも動作） | `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test -p penumbra_capability -p penumbra_core -p penumbra_vfs -p penumbra_demo -p penumbra_scene -p penumbra_compositor -p penumbra_shell -p os_ui_macros` |
+| `task miri` | Miri による UB チェック（軽量クレートのみ。Windows でも動作） | `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test -p penumbra_capability -p penumbra_core -p penumbra_vfs -p penumbra_demo -p penumbra_scene -p penumbra_compositor -p penumbra_shell -p penumbra_net -p penumbra_console -p os_ui_macros` |
 | `task miri-full` | Miri による UB チェック（ワークスペース全体、CI と同一。Linux / macOS のみ） | `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --workspace` |
 | `task core-purity` | クレート依存の層構造チェック（[ADR-0030](docs/adr/0030-split-pure-core-into-dependency-layered-crates.md) / [ADR-0033](docs/adr/0033-extract-runtime-layer-crates.md)） | `bash .github/scripts/check-core-purity.sh` |
 | `task check` | `fmt-check` + `lint` + `core-purity` + `test`（高速プレチェック） | — |

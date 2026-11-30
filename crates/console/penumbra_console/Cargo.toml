@@ -1,0 +1,24 @@
+[package]
+name = "penumbra_console"
+description = "Loopback-only interactive approval console for ShadowBranch review, approve and reject."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_core = { path = "../../core/penumbra_core" }
+penumbra_store = { path = "../../runtime/penumbra_store" }
+serde.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+imbl.workspace = true
+penumbra_demo = { path = "../../domains/penumbra_demo" }
+penumbra_capability = { path = "../../core/penumbra_capability" }
+
+[lints]
+workspace = true

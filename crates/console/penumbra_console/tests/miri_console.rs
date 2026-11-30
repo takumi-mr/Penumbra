@@ -1,11 +1,11 @@
-use os_core_runtime::approval_console::{
+use penumbra_console::{
     ConsoleCommand, format_branch_detail, format_branch_list, format_store_event,
     parse_console_command, resolve_branch_id,
 };
-use os_core_runtime::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
-use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
-use os_core_runtime::risk::{RiskAssessment, RiskDecision, RiskFactor};
-use os_core_runtime::runtime_model::{BranchId, BranchStatus, ShadowBranch, Snapshot, StoreEvent};
+use penumbra_core::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
+use penumbra_core::risk::{RiskAssessment, RiskDecision, RiskFactor};
+use penumbra_core::runtime_model::{BranchId, BranchStatus, ShadowBranch, Snapshot, StoreEvent};
+use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
 use uuid::Uuid;
 
 #[test]
@@ -40,7 +40,7 @@ fn miri_console_command_parsing_branch_resolution_and_formatting() {
     assert_eq!(
         parse_console_command(&format!("cancel {uid}")).unwrap(),
         ConsoleCommand::CancelEffect {
-            effect_id: os_core_runtime::EffectId(uid)
+            effect_id: penumbra_core::EffectId(uid)
         }
     );
     assert_eq!(parse_console_command("q").unwrap(), ConsoleCommand::Quit);

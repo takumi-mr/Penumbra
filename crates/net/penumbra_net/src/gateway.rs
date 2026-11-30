@@ -1,9 +1,6 @@
-use crate::capability::{CapabilityAuthority, CapabilityError, CapabilityToken, current_time_ms};
-use crate::l7_gateway::policy::{
-    AuthorizedCall, GatewayError, L7CheckRequest, L7PolicyEngine, L7Protocol,
-};
-use crate::l7_gateway::proto::ProtoRegistry;
-use crate::l7_gateway::wire::{decode_grpc_frame, decode_protobuf_to_json};
+use crate::policy::{AuthorizedCall, GatewayError, L7CheckRequest, L7PolicyEngine, L7Protocol};
+use crate::proto::ProtoRegistry;
+use crate::wire::{decode_grpc_frame, decode_protobuf_to_json};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use bytes::Bytes;
@@ -13,6 +10,7 @@ use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as AutoServerBuilder;
+use penumbra_capability::{CapabilityAuthority, CapabilityError, CapabilityToken, current_time_ms};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

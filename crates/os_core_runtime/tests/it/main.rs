@@ -4,7 +4,4 @@
 //! 1 本のバイナリにまとめている。個々のクレート内で完結するテストは各クレートの `tests/` に置く。
 
 mod core_integration;
-mod l7_gateway_pure;
-mod l7_gateway_runtime;
-mod miri_core;
 mod runtime_edge_cases;
