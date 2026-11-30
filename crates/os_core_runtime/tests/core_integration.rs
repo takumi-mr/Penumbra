@@ -1,3 +1,4 @@
+use os_core_runtime::approval_console::{ApprovalConsole, ApprovalConsoleServer};
 use os_core_runtime::capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityError, CapabilityManifest, Caveat,
     SideEffectLevel, current_time_ms,
@@ -14,7 +15,10 @@ use os_core_runtime::wasm_sandbox::{
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
 use tokio::time::{Duration, timeout};
+use tokio_util::sync::CancellationToken;
 
 fn full_workspace_manifest(subject: &str) -> CapabilityManifest {
     CapabilityManifest {
@@ -772,4 +776,181 @@ async fn dynamic_risk_escalation_freezes_reversible_and_denies_extreme_risk() {
 
     store.shutdown().await;
     let _ = handle.await;
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires tokio TCP/runtime unsupported under Miri")]
+async fn cli_approval_console_end_to_end_mcp_to_tcp_approval_and_effect() {
+    async fn read_until_contains(
+        reader: &mut BufReader<tokio::net::tcp::OwnedReadHalf>,
+        needle: &str,
+    ) -> String {
+        let mut buf = String::new();
+        timeout(Duration::from_secs(3), async {
+            loop {
+                let mut line = String::new();
+                let n = reader.read_line(&mut line).await.unwrap();
+                assert!(
+                    n > 0,
+                    "unexpected EOF while waiting for '{needle}'; got:\n{buf}"
+                );
+                buf.push_str(&line);
+                if buf.contains(needle) {
+                    return buf.clone();
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for console output")
+    }
+
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let (store, store_handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let router = McpRouter::new(store.clone());
+
+    // 1. 非ループバックアドレスへのバインドはセキュリティ境界として必ず拒否される
+    let console = ApprovalConsole::new(store.clone(), "takumi");
+    let non_loopback =
+        ApprovalConsoleServer::bind("0.0.0.0:0", console.clone(), Some("secret".to_string())).await;
+    assert_eq!(
+        non_loopback.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+
+    // 2. ループバック上で認証付き承認コンソールサーバーを起動
+    let secret = "penumbra-secret-token";
+    let server = ApprovalConsoleServer::bind("127.0.0.1:0", console, Some(secret.to_string()))
+        .await
+        .expect("loopback bind should succeed");
+    let addr = server.local_addr();
+    let shutdown = CancellationToken::new();
+    let server_handle = server.spawn(shutdown.clone());
+
+    // 3. 不正トークン接続は即座に拒否・切断される
+    let bad_stream = TcpStream::connect(addr).await.unwrap();
+    let (bad_r, mut bad_w) = bad_stream.into_split();
+    bad_w.write_all(b"AUTH wrong-token\n").await.unwrap();
+    bad_w.flush().await.unwrap();
+    let mut bad_lines = BufReader::new(bad_r).lines();
+    let first_line = bad_lines.next_line().await.unwrap().unwrap();
+    assert!(first_line.starts_with("ERR authentication failed"));
+
+    // 4. 外部 MCP クライアント操作をシミュレート（Reversible -> Irreversible で承認待ち凍結）
+    let token = auth.approve_manifest(&full_workspace_manifest("mcp-client"));
+    let mut mcp_branch = None;
+
+    let r1 = router
+        .handle_request(
+            "mcp-client",
+            &token,
+            &mut mcp_branch,
+            JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: json!(1),
+                method: "tools/call".to_string(),
+                params: json!({
+                    "name": "workspace.set_release_note",
+                    "arguments": { "note": "Live console approved release" }
+                }),
+            },
+        )
+        .await;
+    assert!(r1.error.is_none());
+
+    let r2 = router
+        .handle_request(
+            "mcp-client",
+            &token,
+            &mut mcp_branch,
+            JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: json!(2),
+                method: "tools/call".to_string(),
+                params: json!({
+                    "name": "workspace.publish_release",
+                    "arguments": { "version": "1.5.0", "target_endpoint": "https://edge.local" }
+                }),
+            },
+        )
+        .await;
+    assert!(r2.error.is_none());
+
+    // 5. 正規トークンで人間が承認コンソールへ TCP 接続し、list -> inspect -> approve を実行
+    let client = TcpStream::connect(addr).await.unwrap();
+    let (client_r, mut client_w) = client.into_split();
+    let mut reader = BufReader::new(client_r);
+
+    client_w
+        .write_all(format!("AUTH {secret}\n").as_bytes())
+        .await
+        .unwrap();
+    client_w.flush().await.unwrap();
+
+    let mut auth_ack = String::new();
+    reader.read_line(&mut auth_ack).await.unwrap();
+    assert!(auth_ack.starts_with("OK authenticated"));
+
+    // list コマンド
+    client_w.write_all(b"list\n").await.unwrap();
+    client_w.flush().await.unwrap();
+    let list_out = read_until_contains(&mut reader, "Publish release 1.5.0").await;
+    assert!(list_out.contains("AwaitingApproval"));
+
+    // inspect コマンド（単一承認待ちブランチを自動選択）
+    client_w.write_all(b"inspect\n").await.unwrap();
+    client_w.flush().await.unwrap();
+    let inspect_out = read_until_contains(&mut reader, "Live console approved release").await;
+    assert!(inspect_out.contains("SECURE CHROME"));
+
+    // approve コマンド -> Main コミット & 非同期 Effect 完了イベント通知
+    client_w.write_all(b"approve\n").await.unwrap();
+    client_w.flush().await.unwrap();
+    let approve_out = read_until_contains(&mut reader, "APPROVED branch=").await;
+    assert!(approve_out.contains("committed Main Rev="));
+
+    let event_out = read_until_contains(&mut reader, "EffectCompleted").await;
+    assert!(event_out.contains("[EVENT] EffectCompleted"));
+
+    let snap = store.snapshot();
+    assert_eq!(snap.main_state.published_releases.len(), 1);
+    assert_eq!(snap.main_state.published_releases[0].version, "1.5.0");
+
+    // 6. 2本目の ShadowBranch を MCP 経由で作成し、コンソールから reject で破棄
+    let mut mcp_branch_2 = None;
+    let r3 = router
+        .handle_request(
+            "mcp-client",
+            &token,
+            &mut mcp_branch_2,
+            JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: json!(3),
+                method: "tools/call".to_string(),
+                params: json!({
+                    "name": "workspace.set_release_note",
+                    "arguments": { "note": "Should be rejected" }
+                }),
+            },
+        )
+        .await;
+    assert!(r3.error.is_none());
+
+    client_w.write_all(b"reject\n").await.unwrap();
+    client_w.flush().await.unwrap();
+    let reject_out = read_until_contains(&mut reader, "REJECTED branch=").await;
+    assert!(reject_out.contains("rolled back at zero cost"));
+    assert_eq!(store.snapshot().shadow_branches.len(), 0);
+    assert_eq!(
+        store.snapshot().main_state.release_note,
+        "Live console approved release"
+    );
+
+    client_w.write_all(b"quit\n").await.unwrap();
+    client_w.flush().await.unwrap();
+    let _ = read_until_contains(&mut reader, "Closing approval console.").await;
+
+    shutdown.cancel();
+    let _ = server_handle.await;
+    store.shutdown().await;
+    let _ = store_handle.await;
 }

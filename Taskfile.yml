@@ -39,9 +39,14 @@ tasks:
       - cargo run -p os_core_runtime
 
   mcp:
-    desc: Start the Penumbra MCP JSON-RPC 2.0 stdio server
+    desc: Start the Penumbra MCP JSON-RPC 2.0 stdio server with live approval console
     cmds:
       - cargo run -p os_core_runtime -- --mcp-stdio
+
+  interactive:
+    desc: Start a standalone interactive approval console session
+    cmds:
+      - cargo run -p os_core_runtime -- --interactive
 
   check:
     desc: Run formatting check, Clippy lints, and tests (fast pre-PR gate)
