@@ -1,0 +1,38 @@
+name: ADR Guard
+
+# Runs on every PR (no path filter) so that it can be a required status check.
+# Re-runs when labels change so that adding/removing `adr-amend` re-evaluates.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adr-guard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  adr-immutability:
+    name: ADR Immutability
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check accepted ADRs are not modified
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ADR_AMEND: ${{ contains(github.event.pull_request.labels.*.name, 'adr-amend') }}
+        run: |
+          # Prefer the checker from the base branch so a PR cannot weaken the check it is subject to.
+          script=.github/scripts/check-adr-immutability.sh
+          if git cat-file -e "$BASE_SHA:$script" 2>/dev/null; then
+            git show "$BASE_SHA:$script" > "$RUNNER_TEMP/check-adr-immutability.sh"
+            script="$RUNNER_TEMP/check-adr-immutability.sh"
+          fi
+          bash "$script" "$BASE_SHA" "$HEAD_SHA"

@@ -48,6 +48,11 @@ tasks:
     cmds:
       - cargo run -p os_core_runtime -- --interactive
 
+  adr-check:
+    desc: Verify that Accepted ADRs are not modified relative to origin/main (set ADR_AMEND=true to allow typo fixes)
+    cmds:
+      - bash .github/scripts/check-adr-immutability.sh origin/main
+
   check:
     desc: Run formatting check, Clippy lints, and tests (fast pre-PR gate)
     deps: [fmt-check, lint, test]

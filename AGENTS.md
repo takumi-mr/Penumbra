@@ -1,7 +1,7 @@
 # Penumbra — AI-Native OS Development Guidelines (`AGENTS.md`)
 
 本ドキュメントは、Penumbra（AIネイティブOS）リポジトリにおける人間開発者および AI エージェント共通の開発ルール・ワークフロー・品質基準を定義する。
-アーキテクチャの全体設計は `architecture_docs_part1.md` 〜 `architecture_docs_part4.md` を正とする。
+アーキテクチャの全体設計は `architecture_docs_part1.md` 〜 `architecture_docs_part4.md` を正とし、個々の設計判断とその理由は `docs/adr/` の ADR（Architecture Decision Record）に記録する（§7）。
 
 ---
 
@@ -131,16 +131,38 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 | `task verify` | `fmt-check` + `lint` + `test` + `miri` + `build`（マージ前必須） | — |
 | `task demo` | OS コアブートデモ実行 | `cargo run -p os_core_runtime` |
 | `task mcp` | MCP stdio サーバー起動 | `cargo run -p os_core_runtime -- --mcp-stdio` |
+| `task adr-check` | `Accepted` ADR の改変チェック（`origin/main` 比較） | `bash .github/scripts/check-adr-immutability.sh origin/main` |
 
 ### CI / Release Please ワークフロー
 - **CI (`.github/workflows/ci.yml`)**: `main` への push および PR 作成時に `Format Check` / `Clippy Lint` / `Test & Build` / `Miri UB Check` の4ジョブを並列実行する。GitHub のブランチ保護でこれらを必須ステータスチェックに設定する。
+- **ADR Guard (`.github/workflows/adr-guard.yml`)**: すべての PR（docs のみの変更を含む）で `ADR Immutability` ジョブを実行し、`Accepted` ADR の改変を拒否する（§7）。これも必須ステータスチェックに設定する。
 - **Release Please (`.github/workflows/release-please.yml`)**: `main` へのマージ時に `release-please-config.json` と `.release-please-manifest.json` に従い、Conventional Commits からバージョン判定・`CHANGELOG.md` 更新・Release PR 作成を自動実行する。
 
 ---
 
 ## 6. AI エージェント作業時のガードレール
 
-- **変更前の確認**: コード修正前に該当領域の設計書（`architecture_docs_part*.md`）と既存テストを確認し、設計意図に反する変更を避ける。
+- **変更前の確認**: コード修正前に該当領域の設計書（`architecture_docs_part*.md`）・関連する ADR（`docs/adr/`）・既存テストを確認し、設計意図に反する変更を避ける。
+- **決定の記録**: 作業中に何らかの決定を行った場合は、§7 に従い必ず ADR を作成する。
 - **スコープ厳守**: 依頼されたタスクに関係のないファイル編集・大規模リフォーマット・依存追加を勝手に行わない。
 - **検証の省略禁止**: コード変更後は必ず `task verify`（または少なくとも `task check`）を実行し、結果を根拠として報告する。
 - **機密情報の保護**: 秘密鍵・API トークン・本番資格情報をコードやテストフィクスチャにハードコードしない。
+
+---
+
+## 7. Architecture Decision Records（ADR）
+
+設計・技術選定・依存関係・ワークフロー等について **何らかの決定を行う場合は、必ず ADR を作成する**（[ADR-0000](docs/adr/0000-record-architecture-decisions.md)）。
+
+- **配置と命名**: `docs/adr/NNNN-kebab-case-title.md`（4桁ゼロ埋めの連番）。[`docs/adr/template.md`](docs/adr/template.md) をコピーして作成し、[`docs/adr/README.md`](docs/adr/README.md) の一覧に追記する。
+- **言語**: ADR は **英語** で記述する。
+- **構成**: 以下の4項目を **簡潔に** まとめる。
+  - **Status**（ステータス）: `Proposed` / `Accepted` / `Deprecated` / `Superseded by ADR-XXXX`
+  - **Context**（背景）: なぜ今その決定が必要か
+  - **Decision**（決定事項）: 何を決めたか（主な却下案とその理由を含む）
+  - **Consequences**（影響/結果）: 良い影響・悪い影響・残課題
+- **タイミング**: ADR は、その決定を実装・反映する PR と **同じ PR** に含める。決定のみを先に合意する場合は `docs/` ブランチで `Proposed` として提出する。
+- **不変性（CI で強制）**: `Accepted` の ADR は編集・削除・リネームしない。決定を変更する場合は新しい ADR を作成し、旧 ADR は Status 行のみを `Superseded by ADR-XXXX` または `Deprecated` に更新する。これは CI の `ADR Guard / ADR Immutability` ジョブ（[ADR-0018](docs/adr/0018-enforce-adr-immutability-in-ci.md)）で自動検証され、違反する PR はマージできない。
+  - 誤字・リンク切れの修正に限り、PR に **`adr-amend` ラベル** を付けると `Accepted` ADR の本文編集が許可される（警告として記録される）。削除・リネームはラベルがあっても不可。
+  - ローカルでは `task adr-check` で同じ検証を実行できる。
+- **設計書との関係**: `architecture_docs_part*.md` は目標設計の記述、ADR は個々の判断とその理由・設計書からの逸脱の記録とする。ADR が設計書と食い違う場合は、設計書の更新も同じ PR で行う。
