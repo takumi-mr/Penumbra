@@ -6,6 +6,7 @@ pub mod layout_engine;
 pub mod mcp_router;
 pub mod risk;
 pub mod runtime_model;
+pub mod scene_ir;
 pub mod store;
 pub mod wasm_sandbox;
 pub mod workers;
@@ -32,6 +33,12 @@ pub use risk::{
 pub use runtime_model::{
     BranchId, BranchStatus, DispatchOutcome, EffectId, Envelope, Origin, PendingEffect,
     ShadowBranch, Snapshot, StoreError, StoreEvent,
+};
+pub use scene_ir::{
+    LAYER_MAIN, LAYER_SECURE_CHROME, LAYER_SHADOW_DIFF, LayerBuckets, QUAD_FLAG_ENABLED,
+    QUAD_FLAG_HATCH_PATTERN, QUAD_FLAG_INTERACTIVE, QUAD_FLAG_SECURE_FRAME,
+    QUAD_INSTANCE_BYTE_SIZE, QuadInstance, SceneDiffSummary, SceneError, SceneFrame,
+    SceneIrBuilder, SecureChromeConfig, encode_instances_bytes,
 };
 pub use store::{OsCoreStore, StoreHandle};
 pub use wasm_sandbox::{GuestRunConfig, WasmRunReport, WasmSandboxEngine, WasmSandboxError};
