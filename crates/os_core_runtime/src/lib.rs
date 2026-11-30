@@ -1,3 +1,4 @@
+pub mod approval_console;
 pub mod capability;
 pub mod core_types;
 pub mod demo_domain;
@@ -8,6 +9,10 @@ pub mod store;
 pub mod wasm_sandbox;
 pub mod workers;
 
+pub use approval_console::{
+    ApprovalConsole, ApprovalConsoleServer, ConsoleCommand, ConsoleExecutionResult,
+    parse_console_command, resolve_branch_id, run_console_client,
+};
 pub use capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityError, CapabilityManifest,
     CapabilityToken, Caveat, EffectiveGrant, SideEffectLevel,

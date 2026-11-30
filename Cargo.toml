@@ -12,7 +12,7 @@ authors = ["Penumbra Project"]
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-std", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-std", "io-util", "net"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 rayon = "1.10"
 arc-swap = "1.7"
