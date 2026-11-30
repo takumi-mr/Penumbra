@@ -35,3 +35,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0026](0026-winit-surface-compositor-and-secure-chrome-input-routing.md) | `winit` surface presentation and modal `Secure Chrome` input routing | Accepted |
 | [0027](0027-adr-numbering-and-index-consistency-checks.md) | CI checks for ADR numbering and index consistency | Accepted |
 | [0028](0028-vfs-cow-overlay-as-state-domain.md) | VFS copy-on-write overlay as a `StateDomain` with three-way merge on rebase | Accepted |
+| [0029](0029-headless-gpu-snapshot-tests-and-lavapipe-ci.md) | Coarse-grid frame snapshot verification and headless lavapipe CI | Accepted |
