@@ -1,6 +1,6 @@
 # ADR-0018: Enforce ADR immutability in CI
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0020](0020-run-adr-guard-from-base-via-pull-request-target.md)
 - **Date:** 2026-11-30
 - **Related:** ADR-0000, ADR-0014, `AGENTS.md` §5, §7, `.github/workflows/adr-guard.yml`, `.github/scripts/check-adr-immutability.sh`
 

@@ -1,0 +1,5 @@
+# Ownership of CI and repository automation (ADR-0020).
+# Review by code owners is intentionally NOT required in branch protection while the
+# project has a single maintainer, because GitHub does not allow approving your own PR.
+# Enable "Require review from Code Owners" once a second maintainer joins.
+/.github/ @takumi-mr

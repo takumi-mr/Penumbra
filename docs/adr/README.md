@@ -2,7 +2,7 @@
 
 This directory records Penumbra's architecturally significant decisions. See [ADR-0000](0000-record-architecture-decisions.md) for the process, and copy [`template.md`](template.md) to write a new ADR.
 
-Rules: ADRs are written in **English**, one decision per file, with the sections Status / Context / Decision / Consequences, kept concise. An accepted ADR is not rewritten; it is superseded by a new one. CI enforces this ([ADR-0018](0018-enforce-adr-immutability-in-ci.md)): only the Status line of an accepted ADR may change, to `Deprecated` or `Superseded by ADR-XXXX`. Typo and link fixes require the `adr-amend` PR label. Run `task adr-check` locally.
+Rules: ADRs are written in **English**, one decision per file, with the sections Status / Context / Decision / Consequences, kept concise. An accepted ADR is not rewritten; it is superseded by a new one. CI enforces this ([ADR-0020](0020-run-adr-guard-from-base-via-pull-request-target.md)): only the Status line of an accepted ADR may change, to `Deprecated` or `Superseded by ADR-XXXX`. Typo and link fixes require the `adr-amend` PR label. Run `task adr-check` locally.
 
 | ADR | Title | Status |
 | :-- | :---- | :----- |
@@ -24,5 +24,6 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0015](0015-replace-im-with-imbl.md) | Replace `im` with `imbl` for persistent data structures | Accepted |
 | [0016](0016-edge-cloud-sync-and-semantic-l7-gateway.md) | Edge–cloud sync over QUIC/gRPC and a Semantic L7 gateway | Proposed |
 | [0017](0017-wgpu-three-layer-compositor.md) | `wgpu` three-layer instanced compositor | Proposed |
-| [0018](0018-enforce-adr-immutability-in-ci.md) | Enforce ADR immutability in CI | Accepted |
+| [0018](0018-enforce-adr-immutability-in-ci.md) | Enforce ADR immutability in CI | Superseded by 0020 |
 | [0019](0019-scene-ir-builder-with-spoof-rejection.md) | Scene IR builder with Secure Chrome spoof rejection and safe instance encoding | Accepted |
+| [0020](0020-run-adr-guard-from-base-via-pull-request-target.md) | Run ADR Guard from the base branch via `pull_request_target` | Accepted |
