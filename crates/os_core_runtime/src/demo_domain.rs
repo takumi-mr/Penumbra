@@ -3,6 +3,7 @@ use crate::core_types::{
     ActionMeta, DiffEntry, DiffKind, McpToolSpec, StateDiff, StateDomain, TransitionOutput,
     ViewNodeIr,
 };
+use crate::store::EffectExecutor;
 use crate::workers::parallel_compute_2;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -438,36 +439,6 @@ impl StateDomain for WorkspaceDomain {
         next
     }
 
-    fn execute_effect(
-        effect: Self::Effect,
-        cancel: CancellationToken,
-    ) -> Pin<Box<dyn Future<Output = Result<Self::EffectResult, String>> + Send>> {
-        Box::pin(async move {
-            match effect {
-                WorkspaceEffect::DeployRelease {
-                    version,
-                    note,
-                    completed_tasks,
-                    target_endpoint: _,
-                    simulated_delay_ms,
-                } => {
-                    tokio::select! {
-                        () = cancel.cancelled() => {
-                            Err(format!("deploy release {version} cancelled"))
-                        }
-                        () = tokio::time::sleep(Duration::from_millis(simulated_delay_ms)) => {
-                            Ok(WorkspaceEffectResult::ReleasePublished(PublishedRelease {
-                                version,
-                                note,
-                                completed_tasks,
-                            }))
-                        }
-                    }
-                }
-            }
-        })
-    }
-
     fn diff_states(base: &Self::State, draft: &Self::State) -> StateDiff {
         let mut entries = Vec::new();
         if base.workspace_locked != draft.workspace_locked {
@@ -680,5 +651,37 @@ impl StateDomain for WorkspaceDomain {
             }
             other => Err(format!("unknown workspace tool '{other}'")),
         }
+    }
+}
+
+impl EffectExecutor for WorkspaceDomain {
+    fn execute_effect(
+        effect: Self::Effect,
+        cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Self::EffectResult, String>> + Send>> {
+        Box::pin(async move {
+            match effect {
+                WorkspaceEffect::DeployRelease {
+                    version,
+                    note,
+                    completed_tasks,
+                    target_endpoint: _,
+                    simulated_delay_ms,
+                } => {
+                    tokio::select! {
+                        () = cancel.cancelled() => {
+                            Err(format!("deploy release {version} cancelled"))
+                        }
+                        () = tokio::time::sleep(Duration::from_millis(simulated_delay_ms)) => {
+                            Ok(WorkspaceEffectResult::ReleasePublished(PublishedRelease {
+                                version,
+                                note,
+                                completed_tasks,
+                            }))
+                        }
+                    }
+                }
+            }
+        })
     }
 }

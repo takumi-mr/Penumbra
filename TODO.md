@@ -14,6 +14,20 @@
 
 ---
 
+## 構成整理：依存方向で層分けしたクレート分割（[ADR-0030](docs/adr/0030-split-pure-core-into-dependency-layered-crates.md)）
+
+> **Goal**: 純粋コアの非依存性（tokio・I/O・描画系なし）をクレート境界と CI で保証し、M3〜M5 の追加クレートを載せられる構成にする。各ステップは独立した `refactor/` PR とする。
+
+- [x] `refactor/core-crate-split`: `penumbra_capability` / `penumbra_core` の切り出し、`StateDomain` から `execute_effect` を `EffectExecutor` へ分離、`task core-purity` の CI 組み込み
+- [ ] `refactor/macro-core-paths`: `os_ui_macros` の生成パスを `crate::core_types::` から `::penumbra_core::` へ変更（外部クレートからマクロを使えるようにする）
+- [ ] `refactor/runtime-crate-split`: `penumbra_store`（store・workers・Envelope・EffectExecutor）/ `penumbra_vfs` / `penumbra_wasm` / `penumbra_mcp` の切り出し
+- [ ] `refactor/ui-crate-split`: `penumbra_scene`（layout_engine・scene_ir）/ `penumbra_compositor`（wgpu・frame_snapshot は `testing` feature）/ `penumbra_shell`（winit）の切り出し、デモを `examples/` へ移動
+- [ ] `refactor/miri-and-tests`: Miri 対象を純粋クレートに限定、統合テストを単一バイナリへ集約
+  - **優先度高**: Windows ローカルでは `task miri` が `cargo uses an argfile to invoke rustc, which is not supported by cargo-miri` で失敗する（nightly cargo の build-dir 構成で依存ごとに `-L` が付き、wasmtime / wgpu をリンクするテストのコマンドラインが 32K 文字を超えるため）。CI（Linux）は影響なし。当面の回避策は短い `CARGO_TARGET_DIR` を指定するか WSL で実行すること
+- [ ] `refactor/remove-runtime-facade`: `os_core_runtime` の再エクスポート用ファサードを廃止し、`bins/penumbrad` へ置換
+
+---
+
 ## Milestone 0：開発基盤・安全Lint・CI / Release 自動化
 
 - [x] Rust ワークスペース構築（`os_ui_macros` / `os_core_runtime`）

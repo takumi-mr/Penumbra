@@ -16,6 +16,7 @@ use os_core_runtime::mini_app::{MiniAppCommand, MiniAppRuntime};
 use os_core_runtime::risk::{RiskFactor, RiskPolicy};
 use os_core_runtime::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
 use os_core_runtime::scene_ir::{QUAD_FLAG_HATCH_PATTERN, QUAD_INSTANCE_BYTE_SIZE, SceneIrBuilder};
+use os_core_runtime::store::EffectExecutor;
 use os_core_runtime::store::OsCoreStore;
 use os_core_runtime::wasm_sandbox::{
     GuestRunConfig, HOST_RC_AWAITING_APPROVAL, HOST_RC_CAPABILITY_DENIED, HOST_RC_OK,
@@ -1462,22 +1463,6 @@ impl StateDomain for DeployDomain {
         next
     }
 
-    fn execute_effect(
-        effect: Self::Effect,
-        cancel: CancellationToken,
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Self::EffectResult, String>> + Send>,
-    > {
-        Box::pin(async move {
-            if cancel.is_cancelled() {
-                return Err("cancelled".to_string());
-            }
-            match effect {
-                DeployEffect::PushTag { tag } => Ok(DeployEffectResult::Pushed { tag }),
-            }
-        })
-    }
-
     fn diff_states(base: &Self::State, draft: &Self::State) -> StateDiff {
         let mut entries = Vec::new();
         if base.tag != draft.tag {
@@ -1553,6 +1538,24 @@ impl StateDomain for DeployDomain {
             "deploy_gate.deploy" => Ok(deploy_gate_ui::DeployAction::Deploy),
             other => Err(format!("unknown deploy tool '{other}'")),
         }
+    }
+}
+
+impl EffectExecutor for DeployDomain {
+    fn execute_effect(
+        effect: Self::Effect,
+        cancel: CancellationToken,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Self::EffectResult, String>> + Send>,
+    > {
+        Box::pin(async move {
+            if cancel.is_cancelled() {
+                return Err("cancelled".to_string());
+            }
+            match effect {
+                DeployEffect::PushTag { tag } => Ok(DeployEffectResult::Pushed { tag }),
+            }
+        })
     }
 }
 

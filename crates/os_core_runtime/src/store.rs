@@ -4,18 +4,104 @@ use crate::capability::{
 use crate::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
 use crate::risk::{RiskDecision, RiskEvalContext, RiskEvaluator, RiskPolicy};
 use crate::runtime_model::{
-    BranchId, BranchStatus, DispatchOutcome, EffectId, Envelope, Origin, PendingEffect,
-    ShadowBranch, Snapshot, StoreError, StoreEvent,
+    BranchId, BranchStatus, DispatchOutcome, EffectId, Origin, PendingEffect, ShadowBranch,
+    Snapshot, StoreError, StoreEvent,
 };
 use crate::workers::McpReadView;
 use arc_swap::ArcSwap;
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
+
+/// 承認済み `Effect` を非同期ワーカープール上で実行するランタイム側の契約。
+///
+/// 純粋な `StateDomain`（`penumbra_core`）から非同期実行だけを分離したもの（ADR-0030）。
+/// `OsCoreStore` を起動するドメインは両方を実装する。
+pub trait EffectExecutor: StateDomain {
+    /// 承認済みの `Effect` を非同期ワーカープール上で実行する。
+    /// `cancel` がキャンセルされたら速やかに中断して `Err` を返すこと。
+    fn execute_effect(
+        effect: Self::Effect,
+        cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Self::EffectResult, String>> + Send>>;
+}
+
+/// 統一 MPSC イベントキューに投入される型付きメッセージ（Envelope）。
+pub enum Envelope<D: StateDomain> {
+    DispatchAction {
+        origin: Origin,
+        action: D::Action,
+        reply: oneshot::Sender<Result<DispatchOutcome<D>, StoreError>>,
+    },
+    ApproveBranch {
+        approver_user_id: String,
+        branch_id: BranchId,
+        /// 承認時点のリビジョン検証を行う場合は指定可能。
+        expected_base_revision: Option<Revision>,
+        reply: oneshot::Sender<Result<DispatchOutcome<D>, StoreError>>,
+    },
+    RejectBranch {
+        user_id: String,
+        branch_id: BranchId,
+        reply: oneshot::Sender<Result<DispatchOutcome<D>, StoreError>>,
+    },
+    CancelEffect {
+        effect_id: EffectId,
+        reply: oneshot::Sender<Result<DispatchOutcome<D>, StoreError>>,
+    },
+    /// 非同期 Effect ワーカーからの完了通知（内部メッセージ）。
+    InternalEffectCompleted {
+        effect_id: EffectId,
+        result: Result<D::EffectResult, String>,
+    },
+    Shutdown,
+}
+
+impl<D: StateDomain> std::fmt::Debug for Envelope<D> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::DispatchAction { origin, action, .. } => f
+                .debug_struct("DispatchAction")
+                .field("origin", origin)
+                .field("action", action)
+                .finish_non_exhaustive(),
+            Self::ApproveBranch {
+                approver_user_id,
+                branch_id,
+                expected_base_revision,
+                ..
+            } => f
+                .debug_struct("ApproveBranch")
+                .field("approver_user_id", approver_user_id)
+                .field("branch_id", branch_id)
+                .field("expected_base_revision", expected_base_revision)
+                .finish_non_exhaustive(),
+            Self::RejectBranch {
+                user_id, branch_id, ..
+            } => f
+                .debug_struct("RejectBranch")
+                .field("user_id", user_id)
+                .field("branch_id", branch_id)
+                .finish_non_exhaustive(),
+            Self::CancelEffect { effect_id, .. } => f
+                .debug_struct("CancelEffect")
+                .field("effect_id", effect_id)
+                .finish_non_exhaustive(),
+            Self::InternalEffectCompleted { effect_id, result } => f
+                .debug_struct("InternalEffectCompleted")
+                .field("effect_id", effect_id)
+                .field("result", result)
+                .finish(),
+            Self::Shutdown => f.write_str("Shutdown"),
+        }
+    }
+}
 
 /// 外部サブシステム（UI / MCP ルーター / Wasm ホスト関数）から
 /// `OsCoreStore` へ操作を送信し、ロックフリー読取ビューを取得するためのハンドル。
@@ -204,7 +290,7 @@ impl<D: StateDomain> std::fmt::Debug for OsCoreStore<D> {
     }
 }
 
-impl<D: StateDomain> OsCoreStore<D> {
+impl<D: EffectExecutor> OsCoreStore<D> {
     /// デフォルトの `RiskPolicy` で新しい `OsCoreStore` を起動し、ハンドルとバックグラウンド実行タスクを返す。
     pub fn spawn(
         authority: Arc<CapabilityAuthority>,

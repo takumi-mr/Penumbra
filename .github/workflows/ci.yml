@@ -84,6 +84,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
       - if: needs.changes.outputs.rust == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - if: needs.changes.outputs.rust == 'true'
+        name: Core purity (ADR-0030)
+        run: bash .github/scripts/check-core-purity.sh
 
   test:
     name: Test & Build

@@ -7,6 +7,8 @@ license.workspace = true
 
 [dependencies]
 os_ui_macros = { path = "../os_ui_macros" }
+penumbra_capability = { path = "../core/penumbra_capability" }
+penumbra_core = { path = "../core/penumbra_core" }
 tokio.workspace = true
 tokio-util.workspace = true
 rayon.workspace = true

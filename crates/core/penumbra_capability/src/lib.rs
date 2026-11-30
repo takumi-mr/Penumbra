@@ -1,3 +1,9 @@
+//! Penumbra の Object-Capability 層（ADR-0001）。
+//!
+//! HMAC-SHA256 チェーン署名による `CapabilityToken`（Macaroon）、単調縮小委譲、
+//! 副作用レベル `SideEffectLevel`、事前宣言型 `CapabilityManifest` を提供する。
+//! 非同期ランタイム・I/O・描画系に依存しない（ADR-0030）。
+
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;

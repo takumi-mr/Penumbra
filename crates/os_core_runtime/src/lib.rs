@@ -1,13 +1,14 @@
+// 純粋コアは独立クレートへ分離済み（ADR-0030）。既存パスを保つため再エクスポートする。
+pub use penumbra_capability as capability;
+pub use penumbra_core::{core_types, risk};
+
 pub mod approval_console;
-pub mod capability;
-pub mod core_types;
 pub mod demo_domain;
 pub mod frame_snapshot;
 pub mod gpu_compositor;
 pub mod layout_engine;
 pub mod mcp_router;
 pub mod mini_app;
-pub mod risk;
 pub mod runtime_model;
 pub mod scene_ir;
 pub mod store;
@@ -55,7 +56,7 @@ pub use scene_ir::{
     QUAD_INSTANCE_BYTE_SIZE, QuadInstance, SceneDiffSummary, SceneError, SceneFrame,
     SceneIrBuilder, SecureChromeConfig, encode_instances_bytes,
 };
-pub use store::{OsCoreStore, StoreHandle};
+pub use store::{EffectExecutor, OsCoreStore, StoreHandle};
 pub use wasm_component::{AGENT_ENTRY, ComponentRunConfig, ComponentRunReport, MCP_INTERFACE};
 pub use wasm_sandbox::{GuestRunConfig, WasmRunReport, WasmSandboxEngine, WasmSandboxError};
 pub use workers::{McpReadView, parallel_compute_2, parallel_compute_3, parallel_map_slice};

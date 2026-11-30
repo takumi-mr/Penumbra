@@ -16,6 +16,11 @@ tasks:
     cmds:
       - cargo clippy --workspace --all-targets -- -D warnings
 
+  core-purity:
+    desc: Verify pure core crates do not depend on tokio / rayon / wasmtime / wgpu etc. (ADR-0030)
+    cmds:
+      - bash .github/scripts/check-core-purity.sh
+
   test:
     desc: Run all unit and integration tests in the workspace
     cmds:
@@ -60,13 +65,14 @@ tasks:
 
   check:
     desc: Run formatting check, Clippy lints, and tests (fast pre-PR gate)
-    deps: [fmt-check, lint, test]
+    deps: [fmt-check, lint, core-purity, test]
 
   verify:
     desc: Full verification gate (format, lint, test, miri, and build)
     cmds:
       - task: fmt-check
       - task: lint
+      - task: core-purity
       - task: test
       - task: miri
       - task: build

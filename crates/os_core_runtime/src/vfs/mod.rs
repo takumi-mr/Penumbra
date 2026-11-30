@@ -18,6 +18,7 @@ use crate::core_types::{
     ActionMeta, DiffEntry, DiffKind, McpToolSpec, StateDiff, StateDomain, TransitionOutput,
     ViewNodeIr,
 };
+use crate::store::EffectExecutor;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -585,40 +586,6 @@ impl StateDomain for VfsDomain {
         next
     }
 
-    fn execute_effect(
-        effect: Self::Effect,
-        cancel: CancellationToken,
-    ) -> Pin<Box<dyn Future<Output = Result<Self::EffectResult, String>> + Send>> {
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || match effect {
-                VfsEffect::LoadFromDisk { root } => {
-                    let tree = disk::load_tree(&root, &cancel)?;
-                    Ok(VfsEffectResult::Loaded {
-                        root,
-                        files: tree.files,
-                        skipped: tree.skipped,
-                    })
-                }
-                VfsEffect::FlushToDisk {
-                    root,
-                    writes,
-                    deletes,
-                } => {
-                    disk::flush_tree(&root, &writes, &deletes, &cancel)?;
-                    Ok(VfsEffectResult::Flushed {
-                        written: writes
-                            .iter()
-                            .map(|(p, c)| (p.clone(), content_hash(c)))
-                            .collect(),
-                        deleted: deletes,
-                    })
-                }
-            })
-            .await
-            .map_err(|e| format!("vfs disk worker failed: {e}"))?
-        })
-    }
-
     fn diff_states(base: &Self::State, draft: &Self::State) -> StateDiff {
         let mut entries = Vec::new();
         if base.mount_root != draft.mount_root {
@@ -725,5 +692,41 @@ impl StateDomain for VfsDomain {
         };
         obj.insert("type".to_string(), json!(kind));
         serde_json::from_value(serde_json::Value::Object(obj)).map_err(|e| e.to_string())
+    }
+}
+
+impl EffectExecutor for VfsDomain {
+    fn execute_effect(
+        effect: Self::Effect,
+        cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Self::EffectResult, String>> + Send>> {
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || match effect {
+                VfsEffect::LoadFromDisk { root } => {
+                    let tree = disk::load_tree(&root, &cancel)?;
+                    Ok(VfsEffectResult::Loaded {
+                        root,
+                        files: tree.files,
+                        skipped: tree.skipped,
+                    })
+                }
+                VfsEffect::FlushToDisk {
+                    root,
+                    writes,
+                    deletes,
+                } => {
+                    disk::flush_tree(&root, &writes, &deletes, &cancel)?;
+                    Ok(VfsEffectResult::Flushed {
+                        written: writes
+                            .iter()
+                            .map(|(p, c)| (p.clone(), content_hash(c)))
+                            .collect(),
+                        deleted: deletes,
+                    })
+                }
+            })
+            .await
+            .map_err(|e| format!("vfs disk worker failed: {e}"))?
+        })
     }
 }

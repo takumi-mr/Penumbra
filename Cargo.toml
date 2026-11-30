@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/core/penumbra_capability",
+    "crates/core/penumbra_core",
     "crates/os_ui_macros",
     "crates/os_core_runtime",
 ]
