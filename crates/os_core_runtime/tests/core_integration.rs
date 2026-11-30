@@ -4,6 +4,7 @@ use os_core_runtime::capability::{
     SideEffectLevel, current_time_ms,
 };
 use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
+use os_core_runtime::layout_engine::RetainedLayoutEngine;
 use os_core_runtime::mcp_router::{JsonRpcRequest, McpRouter};
 use os_core_runtime::risk::{RiskFactor, RiskPolicy};
 use os_core_runtime::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
@@ -951,6 +952,91 @@ async fn cli_approval_console_end_to_end_mcp_to_tcp_approval_and_effect() {
 
     shutdown.cancel();
     let _ = server_handle.await;
+    store.shutdown().await;
+    let _ = store_handle.await;
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
+async fn layout_engine_integrates_with_live_store_dual_projection_and_approval_click() {
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let (store, store_handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let mut events = store.subscribe_events();
+    let token = auth.approve_manifest(&full_workspace_manifest("ai-layout"));
+
+    // 1. AI が Reversible + Irreversible を実行し、Secure Chrome 承認待ちにする
+    let out1 = store
+        .dispatch_agent(
+            "ai-layout",
+            token.clone(),
+            None,
+            WorkspaceAction::SetReleaseNote {
+                note: "Taffy click-approved release".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    let DispatchOutcome::IsolatedInShadow { branch_id, .. } = out1 else {
+        panic!("expected IsolatedInShadow");
+    };
+
+    let out2 = store
+        .dispatch_agent(
+            "ai-layout",
+            token,
+            Some(branch_id),
+            WorkspaceAction::PublishRelease {
+                version: "2.1.0".to_string(),
+                target_endpoint: "https://taffy.local".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(out2, DispatchOutcome::AwaitingApproval { .. }));
+
+    // 2. Dual Projection の ViewNodeIr を Taffy RetainedLayoutEngine へ同期
+    let view = store.read_view().project_view();
+    let mut engine = RetainedLayoutEngine::new();
+    let stats = engine.sync_and_compute(&view, 1280.0, 720.0).unwrap();
+    assert!(stats.layout_recomputed);
+    assert!(engine.has_secure_chrome());
+
+    // 3. Secure Chrome 上の Approve ボタン中心をクリックし、ヒットテストで検証してから承認
+    let approve_rect = engine.node_rect("kernel:btn_approve").unwrap().rect;
+    let hit = engine
+        .hit_test_interactive(
+            approve_rect.x + approve_rect.width * 0.5,
+            approve_rect.y + approve_rect.height * 0.5,
+        )
+        .expect("clicking center of kernel:btn_approve must hit");
+    assert_eq!(hit.node_id, "kernel:btn_approve");
+
+    store
+        .approve_branch("takumi", branch_id, None)
+        .await
+        .unwrap();
+
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if let Ok(StoreEvent::EffectCompleted { .. }) = events.recv().await {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("effect should complete");
+
+    // 4. 承認・完了後の再射影＆再レイアウトで Secure Chrome が消え、Main にリリースが反映されている
+    let post_view = store.read_view().project_view();
+    let post_stats = engine.sync_and_compute(&post_view, 1280.0, 720.0).unwrap();
+    assert!(post_stats.removed_nodes > 0);
+    assert!(!engine.has_secure_chrome());
+    assert_eq!(store.snapshot().main_state.published_releases.len(), 1);
+    assert_eq!(
+        store.snapshot().main_state.published_releases[0].version,
+        "2.1.0"
+    );
+
     store.shutdown().await;
     let _ = store_handle.await;
 }
