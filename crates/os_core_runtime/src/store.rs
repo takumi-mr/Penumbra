@@ -177,7 +177,7 @@ pub struct OsCoreStore<D: StateDomain> {
     hlc: HlcTimestamp,
     main_state: D::State,
     main_computed: D::Computed,
-    shadow_branches: im::OrdMap<BranchId, Box<ShadowBranch<D>>>,
+    shadow_branches: imbl::OrdMap<BranchId, Box<ShadowBranch<D>>>,
     /// トークンIDごとの累計消費済み副作用予算。
     token_budget_used: HashMap<Uuid, u32>,
     /// 動的リスクエスカレーション＆承認ポリシー。
@@ -234,7 +234,7 @@ impl<D: StateDomain> OsCoreStore<D> {
             hlc,
             main_state: main_state.clone(),
             main_computed: main_computed.clone(),
-            shadow_branches: im::OrdMap::new(),
+            shadow_branches: imbl::OrdMap::new(),
         });
         let published = Arc::new(ArcSwap::from(initial_snapshot));
 
@@ -250,7 +250,7 @@ impl<D: StateDomain> OsCoreStore<D> {
             hlc,
             main_state,
             main_computed,
-            shadow_branches: im::OrdMap::new(),
+            shadow_branches: imbl::OrdMap::new(),
             token_budget_used: HashMap::new(),
             risk_policy,
             running_effects: HashMap::new(),

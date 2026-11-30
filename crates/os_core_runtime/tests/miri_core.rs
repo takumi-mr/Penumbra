@@ -375,7 +375,7 @@ fn miri_console_command_parsing_branch_resolution_and_formatting() {
     let draft_comp = WorkspaceDomain::compute(&draft);
     let diff = WorkspaceDomain::diff_states(&base, &draft);
 
-    let mut branches = im::OrdMap::new();
+    let mut branches = imbl::OrdMap::new();
     branches.insert(
         b1,
         Box::new(ShadowBranch {
@@ -426,6 +426,50 @@ fn miri_console_command_parsing_branch_resolution_and_formatting() {
         diff: StateDiff::default(),
     });
     assert!(ev_text.contains("APPROVAL REQUIRED"));
+}
+
+/// 回帰テスト：永続データ構造（`imbl`）の中間挿入・削除・ノード分割・構造共有下の変更が
+/// Stacked Borrows 違反（UB）を起こさないことを Miri で検証する。
+/// 旧依存の `im 15.1`（`sized-chunks 0.6.5`）では `Chunk::insert` のシフト処理で UB が発生していた。
+#[test]
+fn miri_persistent_collections_shift_split_and_structural_sharing() {
+    // 逆順＋交互挿入で既存要素のシフトを強制し、チャンク容量（64）超えでノード分割も発生させる
+    let mut map: imbl::OrdMap<u32, String> = imbl::OrdMap::new();
+    for i in (0..80u32).rev().filter(|i| i % 2 == 0) {
+        map.insert(i, format!("v{i}"));
+    }
+    for i in (0..80u32).filter(|i| i % 2 == 1) {
+        map.insert(i, format!("v{i}"));
+    }
+    assert_eq!(map.len(), 80);
+    assert_eq!(
+        map.keys().copied().collect::<Vec<_>>(),
+        (0..80).collect::<Vec<_>>()
+    );
+
+    // 構造共有したフォークを変更しても元は不変（Copy-on-Write）
+    let snapshot = map.clone();
+    for i in (10..70u32).step_by(3) {
+        map.remove(&i);
+    }
+    map.insert(1_000, "tail".to_string());
+    assert_eq!(snapshot.len(), 80);
+    assert_eq!(snapshot.get(&10).map(String::as_str), Some("v10"));
+    assert!(!map.contains_key(&10));
+    assert_eq!(map.len(), 80 - 20 + 1);
+
+    // Vector の先頭・末尾・中間操作とフォーク
+    let mut vector: imbl::Vector<u32> = (0..70).collect();
+    let fork = vector.clone();
+    vector.push_front(999);
+    vector.insert(35, 555);
+    vector.remove(10);
+    vector.push_back(777);
+    assert_eq!(fork.len(), 70);
+    assert_eq!(fork[10], 10);
+    assert_eq!(vector.len(), 72);
+    assert_eq!(vector.front(), Some(&999));
+    assert_eq!(vector.back(), Some(&777));
 }
 
 #[test]

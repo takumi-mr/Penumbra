@@ -16,7 +16,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 tokio-util = { version = "0.7", features = ["rt"] }
 rayon = "1.10"
 arc-swap = "1.7"
-im = { version = "15.1", features = ["serde"] }
+imbl = { version = "7.0.2", features = ["serde"] }
 taffy = "0.7"
 wasmtime = { version = "29", default-features = false, features = ["runtime", "cranelift", "wat", "std"] }
 serde = { version = "1", features = ["derive"] }

@@ -598,10 +598,6 @@ fn snapshot_with(branches: Vec<ShadowBranch<WorkspaceDomain>>) -> Snapshot<Works
 }
 
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "im 15.1 -> sized-chunks 0.6.5 Chunk::insert (force_copy) violates Stacked Borrows when OrdMap shifts entries; tracked separately"
-)]
 fn snapshot_primary_shadow_prefers_awaiting_approval() {
     let empty = snapshot_with(Vec::new());
     assert!(!empty.has_pending_approval());
