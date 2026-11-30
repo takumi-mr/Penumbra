@@ -12,6 +12,10 @@
 ai-native-os/
 ├── Cargo.toml                      # ワークスペース定義
 ├── crates/
+│   ├── core/                       # 純粋コア（tokio・I/O・描画系への依存を CI で禁止、ADR-0030）
+│   │   ├── penumbra_capability/    # CapabilityToken(Macaroon), SideEffectLevel, CapabilityManifest
+│   │   └── penumbra_core/          # StateDomain, HLC, StateDiff, ShadowBranch, Snapshot, RiskPolicy
+│   │
 │   ├── os_ui_macros/               # Procedural Macro (#[ui_component])
 │   │   ├── Cargo.toml              # syn, quote, proc-macro2
 │   │   └── src/
@@ -26,9 +30,7 @@ ai-native-os/
 │       ├── Cargo.toml
 │       └── src/
 │           ├── main.rs             # ブートシーケンス（Store / Compositor / Wasm / Sync起動）
-│           ├── core_types.rs       # AppState(imbl), ComputedState, CapabilityToken, SideEffectLevel
-│           ├── runtime_model.rs    # Action, Origin, Envelope, ShadowBranch
-│           ├── store.rs            # 単一イベントループ(OsCoreStore), 自動リベース, Tokio Effect委譲
+│           ├── store.rs            # 単一イベントループ(OsCoreStore), Envelope, EffectExecutor, 自動リベース, Tokio Effect委譲
 │           ├── workers.rs          # Rayon並列評価, 純粋Transition, MCPロックフリー読取
 │           ├── wasm_sandbox.rs     # Wasmtime AOTエンジン, Capability注入ホスト関数, Fuel制限
 │           ├── layout_engine.rs    # Taffy Retained Tree, Flexbox解決, ヒットテスト逆変換

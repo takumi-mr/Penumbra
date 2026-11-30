@@ -1,10 +1,7 @@
-use crate::capability::{SideEffectLevel, current_time_ms};
+use penumbra_capability::{SideEffectLevel, current_time_ms};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
-use std::future::Future;
-use std::pin::Pin;
-use tokio_util::sync::CancellationToken;
 
 /// 単調増加する状態リビジョン番号。
 #[derive(
@@ -155,7 +152,10 @@ impl<D: StateDomain + ?Sized> Clone for TransitionOutput<D> {
 }
 
 /// OSコアランタイム（`OsCoreStore`）に載せるアプリケーション／システムサービスドメインの契約。
-/// 永続データ構造（`im`）・純粋遷移・並列 `Computed`・隔離 `Effect`・Dual Projection を統一する。
+/// 永続データ構造（`imbl`）・純粋遷移・並列 `Computed`・隔離 `Effect`・Dual Projection を統一する。
+///
+/// このトレイトは純粋な部分のみを定義する。承認済み `Effect` の非同期実行は
+/// ランタイム側の `EffectExecutor` トレイト（`os_core_runtime::store`）が担う（ADR-0030）。
 pub trait StateDomain: Send + Sync + 'static {
     type State: Clone + Send + Sync + Debug + Serialize + 'static;
     type Computed: Clone + Send + Sync + Debug + Serialize + 'static;
@@ -187,12 +187,6 @@ pub trait StateDomain: Send + Sync + 'static {
 
     /// 非同期 `Effect` の完了結果を不変状態へ反映する純粋関数。
     fn apply_effect_result(state: &Self::State, result: Self::EffectResult) -> Self::State;
-
-    /// 承認済みの `Effect` を非同期ワーカープール上で実行する。
-    fn execute_effect(
-        effect: Self::Effect,
-        cancel: CancellationToken,
-    ) -> Pin<Box<dyn Future<Output = Result<Self::EffectResult, String>> + Send>>;
 
     /// `Main` 状態と `ShadowBranch` 状態の意味単位差分を抽出する。
     fn diff_states(base: &Self::State, draft: &Self::State) -> StateDiff;

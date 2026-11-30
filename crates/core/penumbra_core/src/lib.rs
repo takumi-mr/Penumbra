@@ -1,0 +1,21 @@
+//! Penumbra の純粋コアモデル（ADR-0030）。
+//!
+//! `StateDomain` 契約・状態差分・HLC・`ShadowBranch` / `Snapshot` などのランタイムモデル、
+//! 動的リスク評価ポリシーを提供する。非同期ランタイム（tokio）・I/O・描画系に依存せず、
+//! 不変条件 §0-2（純粋・決定論的な状態遷移）をクレート境界で保証する。
+
+pub mod core_types;
+pub mod risk;
+pub mod runtime_model;
+
+pub use core_types::{
+    ActionMeta, DiffEntry, DiffKind, HlcTimestamp, McpToolSpec, Revision, StateDiff, StateDomain,
+    TransitionOutput, ViewNodeIr,
+};
+pub use risk::{
+    RiskAssessment, RiskDecision, RiskEvalContext, RiskEvaluator, RiskFactor, RiskPolicy,
+};
+pub use runtime_model::{
+    BranchId, BranchStatus, DispatchOutcome, EffectId, Origin, PendingEffect, ShadowBranch,
+    Snapshot, StoreError, StoreEvent,
+};

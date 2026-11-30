@@ -37,13 +37,13 @@ Penumbra/
 │   └── release-please.yml             # 自動SemVer & CHANGELOG・Release PR生成
 ├── architecture_docs_part1..4.md      # 総合アーキテクチャ設計書 (v1.0)
 └── crates/
+    ├── core/                          # 純粋コア（tokio・I/O・描画系に非依存、ADR-0030）
+    │   ├── penumbra_capability/       # Macaroon CapabilityToken・縮小委譲・Manifest
+    │   └── penumbra_core/             # StateDomain trait・HLC・ShadowBranch・Snapshot・RiskPolicy
     ├── os_ui_macros/                  # Dual Projection Procedural Macro
-    └── os_core_runtime/               # OSコアランタイム本体
+    └── os_core_runtime/               # OSコアランタイム本体（コアを再エクスポートする移行用ファサードを含む）
         ├── src/
-        │   ├── capability.rs          # Macaroon CapabilityToken・縮小委譲・Manifest
-        │   ├── core_types.rs          # StateDomain trait・HLC・ViewNodeIR・McpToolSpec
-        │   ├── runtime_model.rs       # Origin・Envelope・ShadowBranch・Snapshot
-        │   ├── store.rs               # 単一イベントループ OsCoreStore・自動リベース・Effect実行
+        │   ├── store.rs               # 単一イベントループ OsCoreStore・EffectExecutor・Envelope・自動リベース
         │   ├── workers.rs             # Rayon 並列 Computed・ArcSwap ロックフリー読取
         │   ├── wasm_sandbox.rs        # Wasmtime Fuel制限・Capabilityホスト封じ込めゲートウェイ
         │   ├── mcp_router.rs          # JSON-RPC 2.0 MCPルーター・動的ツールフィルタリング

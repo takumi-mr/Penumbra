@@ -1,0 +1,22 @@
+[package]
+name = "penumbra_core"
+description = "Pure, runtime-agnostic core model: StateDomain, diffs, HLC, shadow branches and risk policy."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+# Invariant (ADR-0030): this crate must stay free of async runtimes, I/O and
+# rendering dependencies (tokio, tokio-util, rayon, arc-swap, wasmtime, wgpu,
+# winit, taffy). CI enforces this with `task core-purity`
+# (`.github/scripts/check-core-purity.sh`, run in the Clippy Lint job).
+[dependencies]
+penumbra_capability = { path = "../penumbra_capability" }
+imbl.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

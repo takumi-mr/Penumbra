@@ -1,4 +1,4 @@
-use crate::capability::SideEffectLevel;
+use penumbra_capability::SideEffectLevel;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
