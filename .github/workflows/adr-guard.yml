@@ -13,11 +13,6 @@ on:
   pull_request_target:
     branches: [main]
     types: [opened, synchronize, reopened, labeled, unlabeled]
-  # TRANSITIONAL (ADR-0020): `pull_request` is kept only so that the PR introducing
-  # `pull_request_target` can produce the required check. Remove it in the follow-up PR.
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
