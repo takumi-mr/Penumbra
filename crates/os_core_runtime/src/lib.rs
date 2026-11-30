@@ -5,6 +5,7 @@ pub mod demo_domain;
 pub mod gpu_compositor;
 pub mod layout_engine;
 pub mod mcp_router;
+pub mod mini_app;
 pub mod risk;
 pub mod runtime_model;
 pub mod scene_ir;
@@ -32,6 +33,9 @@ pub use layout_engine::{
     ComputedNodeRect, HitTestResult, LayoutError, LayoutRect, LayoutSyncStats, RetainedLayoutEngine,
 };
 pub use mcp_router::{JsonRpcRequest, JsonRpcResponse, McpRouter};
+pub use mini_app::{
+    MiniAppCommand, MiniAppRuntime, MiniAppSessionState, route_pointer_click, run_mini_app_window,
+};
 pub use risk::{
     RiskAssessment, RiskDecision, RiskEvalContext, RiskEvaluator, RiskFactor, RiskPolicy,
 };

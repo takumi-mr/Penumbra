@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-30
-- **Related:** `architecture_docs_part3.md` §9, `architecture_docs_part4.md` Milestone 2–3, ADR-0011, ADR-0019, ADR-0023
+- **Related:** `architecture_docs_part3.md` §9, `architecture_docs_part4.md` Milestone 2–3, ADR-0011, ADR-0019, ADR-0023, ADR-0026
 
 ## Context
 
@@ -10,7 +10,7 @@ Humans need to see the confirmed UI, the agent's preview diff, and the approval 
 
 ## Decision
 
-We adopt the following compositor design. Implementation status: the layout stage is ADR-0011, the Scene IR stage is ADR-0019, and the headless `wgpu` HAL with the WGSL shader and dirty-frame tracking is ADR-0023. Live window presentation (`winit`) and the legacy-app fallbacks are not yet implemented.
+We adopt the following compositor design. Implementation status: the layout stage is ADR-0011, the Scene IR stage is ADR-0019, the headless `wgpu` HAL with the WGSL shader and dirty-frame tracking is ADR-0023, and live `winit` window presentation with `Secure Chrome` input routing is ADR-0026. The legacy-app fallbacks are not yet implemented.
 
 - `wgpu` as the graphics HAL, fed by Taffy layout and a flattened Scene IR (screen coordinates → NDC, bucketed by Z layer).
 - A single instanced draw call composites three layers. Layer 0 is the confirmed `Main` UI. Layer 1 is the shadow diff, drawn as translucent hatching by a WGSL shader. Layer 2 is `Secure Chrome`, which the compositor itself always appends last and which applications cannot cover.
@@ -21,4 +21,4 @@ We adopt the following compositor design. Implementation status: the layout stag
 
 - One consistent visual language for agent changes and approvals across platforms.
 - Spoofing resistance depends on the compositor owning Layer 2 and input routing, which becomes complete only as PID 1 (Milestone 3).
-- Shader, instancing and buffer-encoding details are recorded in ADR-0019 and ADR-0023. Remaining work (window presentation at 120 Hz, legacy-app fallbacks) is tracked in `TODO.md` and needs its own ADRs when the approach is chosen.
+- Shader, instancing, buffer-encoding and presentation details are recorded in ADR-0019, ADR-0023 and ADR-0026. The remaining work, legacy-app fallbacks, is tracked in `TODO.md` and needs its own ADR when the approach is chosen.

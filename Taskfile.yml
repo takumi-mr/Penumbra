@@ -48,6 +48,11 @@ tasks:
     cmds:
       - cargo run -p os_core_runtime -- --interactive
 
+  mini-app:
+    desc: Launch the interactive Penumbra 3-layer wgpu + winit compositor mini-app
+    cmds:
+      - cargo run -p os_core_runtime -- --mini-app
+
   adr-check:
     desc: Verify that Accepted ADRs are not modified relative to origin/main (set ADR_AMEND=true to allow typo fixes)
     cmds:
