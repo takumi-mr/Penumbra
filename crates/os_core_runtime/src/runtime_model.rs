@@ -135,7 +135,7 @@ pub struct Snapshot<D: StateDomain> {
     pub hlc: HlcTimestamp,
     pub main_state: D::State,
     pub main_computed: D::Computed,
-    pub shadow_branches: im::OrdMap<BranchId, Box<ShadowBranch<D>>>,
+    pub shadow_branches: imbl::OrdMap<BranchId, Box<ShadowBranch<D>>>,
 }
 
 impl<D: StateDomain> Clone for Snapshot<D> {

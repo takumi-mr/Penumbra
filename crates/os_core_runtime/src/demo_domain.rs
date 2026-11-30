@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 /// リファレンスドメイン：AIネイティブOSのワークスペース／リリース管理ドメイン。
-/// - 永続データ構造（`im::OrdMap`, `im::Vector`）による O(1) フォーク
+/// - 永続データ構造（`imbl::OrdMap`, `imbl::Vector`）による O(1) フォーク
 /// - Rayon による `Computed` の並列計算
 /// - `define_dual_actions!` マクロによる UI / MCP ガード条件の単一ソース同時生成
 /// - `ReadOnly` / `Reversible` / `Irreversible` の3段階副作用と `CancellationToken` 対応 Effect
@@ -39,8 +39,8 @@ pub struct PublishedRelease {
 pub struct WorkspaceState {
     pub workspace_locked: bool,
     pub release_note: String,
-    pub tasks: im::OrdMap<String, TaskItem>,
-    pub published_releases: im::Vector<PublishedRelease>,
+    pub tasks: imbl::OrdMap<String, TaskItem>,
+    pub published_releases: imbl::Vector<PublishedRelease>,
 }
 
 /// Rayon で並列導出される派生状態（Computed）。
@@ -206,7 +206,7 @@ impl StateDomain for WorkspaceDomain {
     }
 
     fn initial_state() -> Self::State {
-        let mut tasks = im::OrdMap::new();
+        let mut tasks = imbl::OrdMap::new();
         tasks.insert(
             "T-1".to_string(),
             TaskItem {
@@ -220,7 +220,7 @@ impl StateDomain for WorkspaceDomain {
             workspace_locked: false,
             release_note: String::new(),
             tasks,
-            published_releases: im::Vector::new(),
+            published_releases: imbl::Vector::new(),
         }
     }
 
