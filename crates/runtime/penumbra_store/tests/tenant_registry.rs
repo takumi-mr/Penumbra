@@ -5,6 +5,7 @@ use penumbra_capability::CapabilityAuthority;
 use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
 use penumbra_store::TenantRegistry;
 use std::sync::Arc;
+
 fn make_registry() -> TenantRegistry<WorkspaceDomain> {
     let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
     TenantRegistry::new(auth, 64)
@@ -28,11 +29,14 @@ async fn get_or_create_is_idempotent() {
     let h1 = reg.get_or_create("alice").await;
     let h2 = reg.get_or_create("alice").await;
 
-    // 同じハンドルを返す（内部の ArcSwap ポインタが同じ）
-    let snap1 = h1.snapshot();
+    // h1 経由の変更が h2 から見えれば、両者は同一ストアを指している
+    // （初期状態同士の revision 比較では別ストアでも一致してしまう）
+    h1.dispatch_human("alice", add_task("alice-t1", "alice-task"))
+        .await
+        .expect("alice dispatch");
     let snap2 = h2.snapshot();
-    // 両方の revision は同じ（同一ストアを参照している）
-    assert_eq!(snap1.revision, snap2.revision);
+    assert_eq!(snap2.revision.0, 1);
+    assert!(snap2.main_state.tasks.contains_key("alice-t1"));
     assert_eq!(reg.len().await, 1);
 }
 
@@ -173,7 +177,7 @@ async fn shutdown_all_empties_registry() {
 
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime")]
-async fn custom_policy_is_used_on_first_creation() {
+async fn get_or_create_with_policy_is_idempotent() {
     use penumbra_core::risk::RiskPolicy;
     let reg = make_registry();
 
@@ -189,11 +193,15 @@ async fn custom_policy_is_used_on_first_creation() {
     let handle2 = reg
         .get_or_create_with_policy("eve", RiskPolicy::default())
         .await;
-    assert_eq!(
-        handle.snapshot().revision,
-        handle2.snapshot().revision,
+    handle
+        .dispatch_human("eve", add_task("eve-t1", "eve-task"))
+        .await
+        .expect("eve dispatch");
+    assert!(
+        handle2.snapshot().main_state.tasks.contains_key("eve-t1"),
         "same store returned on second call"
     );
+    assert_eq!(reg.len().await, 1);
 }
 
 // ─── 並行 get_or_create の競合安全性 ─────────────────────────────────────────
@@ -201,8 +209,6 @@ async fn custom_policy_is_used_on_first_creation() {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime")]
 async fn concurrent_get_or_create_does_not_duplicate_tenant() {
-    use std::sync::Arc;
-
     let reg = Arc::new(make_registry());
     // 10 並行タスクが同じ user_id で get_or_create を呼ぶ
     let tasks: Vec<_> = (0..10)
@@ -212,16 +218,18 @@ async fn concurrent_get_or_create_does_not_duplicate_tenant() {
         })
         .collect();
 
-    let handles: Vec<_> = futures::future::join_all(tasks)
-        .await
-        .into_iter()
-        .map(|r| r.expect("task panicked"))
-        .collect();
-
-    // 全ハンドルが同じ revision を持つ（同一ストア）
-    let rev0 = handles[0].snapshot().revision;
-    for h in &handles[1..] {
-        assert_eq!(h.snapshot().revision, rev0);
+    let mut handles = Vec::with_capacity(tasks.len());
+    for task in tasks {
+        handles.push(task.await.expect("task panicked"));
     }
     assert_eq!(reg.len().await, 1, "exactly one tenant created");
+
+    // 1つのハンドル経由の変更が全ハンドルから見える（同一ストア）
+    handles[0]
+        .dispatch_human("frank", add_task("frank-t1", "frank-task"))
+        .await
+        .expect("frank dispatch");
+    for h in &handles {
+        assert!(h.snapshot().main_state.tasks.contains_key("frank-t1"));
+    }
 }

@@ -952,7 +952,17 @@ pub struct TenantRegistry<D: EffectExecutor> {
 #[derive(Debug)]
 struct TenantEntry<D: EffectExecutor> {
     handle: StoreHandle<D>,
-    _join: tokio::task::JoinHandle<()>,
+    join: tokio::task::JoinHandle<()>,
+}
+
+impl<D: EffectExecutor> TenantEntry<D> {
+    /// `Envelope::Shutdown` を送り、イベントループの終了まで待つ。
+    async fn shutdown(self) {
+        self.handle.shutdown().await;
+        if let Err(err) = self.join.await {
+            tracing::warn!(error = %err, "TenantRegistry: store task ended abnormally");
+        }
+    }
 }
 
 impl<D: EffectExecutor> TenantRegistry<D> {
@@ -1008,13 +1018,14 @@ impl<D: EffectExecutor> TenantRegistry<D> {
             user_id.to_string(),
             TenantEntry {
                 handle: handle.clone(),
-                _join: join,
+                join,
             },
         );
         handle
     }
 
     /// テナントのストアをシャットダウンしてレジストリから削除する。
+    /// ストアのイベントループが終了するまで待ってから戻る。
     /// 存在しない `user_id` を渡した場合は何もしない。
     pub async fn remove(&self, user_id: &str) {
         let entry = {
@@ -1022,7 +1033,7 @@ impl<D: EffectExecutor> TenantRegistry<D> {
             guard.remove(user_id)
         };
         if let Some(entry) = entry {
-            entry.handle.shutdown().await;
+            entry.shutdown().await;
             tracing::info!(user_id = %user_id, "TenantRegistry: tenant removed");
         }
     }
@@ -1050,7 +1061,7 @@ impl<D: EffectExecutor> TenantRegistry<D> {
             guard.drain().map(|(_, e)| e).collect()
         };
         for entry in entries {
-            entry.handle.shutdown().await;
+            entry.shutdown().await;
         }
         tracing::info!("TenantRegistry: all tenants shut down");
     }

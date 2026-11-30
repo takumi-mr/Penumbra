@@ -26,7 +26,7 @@ We will add `TenantRegistry<D: EffectExecutor>` to `penumbra_store`:
 
 - **Lazy creation.** `get_or_create(user_id)` returns a `StoreHandle<D>` for an existing tenant or spawns a new `OsCoreStore` for a new one.
   New stores are created with the shared `CapabilityAuthority` and a unique `node_id` derived from an atomic counter, so each user's HLC is distinct and compatible with the M4 distributed sync design.
-- **Explicit removal.** `remove(user_id)` shuts down the store for that user (sends `Envelope::Shutdown`) and drops the handle.
+- **Explicit removal.** `remove(user_id)` shuts down the store for that user (sends `Envelope::Shutdown`), waits for its event loop to finish, and unregisters it. `shutdown_all()` does the same for every tenant.
 - **Thread-safe.** The internal map is a `tokio::sync::RwLock<HashMap<…>>` — not `DashMap`, to avoid a new dependency.
 - **No shared state between tenants.** `CapabilityAuthority` is shared (read-only: it only verifies tokens) but every store has its own `Main` state, `ShadowBranch` map, `token_budget_used`, and `RiskPolicy`.
 - **`RiskPolicy` per tenant.** `get_or_create_with_policy` allows the caller to supply a custom `RiskPolicy`; the default variant (`get_or_create`) uses `RiskPolicy::default()`.
@@ -41,7 +41,7 @@ Rejected alternatives:
 - `OsCoreStore`, `StoreHandle`, `ShadowBranch`, and all existing tests are unchanged.
 - Each user's HLC `node_id` is unique → M4 `ActionDelta` Merkle sync can identify per-user origins without ambiguity.
 - A single `CapabilityAuthority` issues tokens scoped per user via `BoundSubject` Caveat; no second authority needed.
-- `TenantRegistry` itself is small (< 100 lines) and fully covered by unit tests that run under Miri.
+- `TenantRegistry` itself is small (< 150 lines) and covered by integration tests in `penumbra_store/tests/`. They need a tokio runtime, so they are ignored under Miri; the registry adds no new pure logic that Miri would need to check.
 
 **Negative / follow-up**
 - Cross-tenant shared resources (a file visible to multiple users) are out of scope and must be handled at the domain level (e.g. a dedicated "system" tenant whose `StoreHandle` is passed to domain logic as a read-only view).
