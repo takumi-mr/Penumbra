@@ -1756,9 +1756,7 @@ dependencies = [
  "arc-swap",
  "base64",
  "bytes",
- "diffy",
  "hex",
- "hmac",
  "http",
  "http-body-util",
  "hyper",
@@ -1767,12 +1765,14 @@ dependencies = [
  "os_ui_macros",
  "penumbra_capability",
  "penumbra_core",
- "rayon",
+ "penumbra_mcp",
+ "penumbra_store",
+ "penumbra_vfs",
+ "penumbra_wasm",
  "rcgen",
  "rustls",
  "serde",
  "serde_json",
- "sha2",
  "taffy",
  "thiserror 2.0.21",
  "tokio",
@@ -1866,6 +1866,66 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "penumbra_mcp"
+version = "0.1.0"
+dependencies = [
+ "penumbra_capability",
+ "penumbra_core",
+ "penumbra_store",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "penumbra_store"
+version = "0.1.0"
+dependencies = [
+ "arc-swap",
+ "imbl",
+ "penumbra_capability",
+ "penumbra_core",
+ "rayon",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "penumbra_vfs"
+version = "0.1.0"
+dependencies = [
+ "diffy",
+ "hex",
+ "imbl",
+ "os_ui_macros",
+ "penumbra_capability",
+ "penumbra_core",
+ "penumbra_store",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "penumbra_wasm"
+version = "0.1.0"
+dependencies = [
+ "penumbra_capability",
+ "penumbra_core",
+ "penumbra_store",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "wasmtime",
 ]
 
 [[package]]

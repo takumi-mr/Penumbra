@@ -13,12 +13,12 @@ pub mod disk;
 pub mod merge;
 pub mod path;
 
-use crate::capability::SideEffectLevel;
-use crate::core_types::{
+use penumbra_capability::SideEffectLevel;
+use penumbra_core::core_types::{
     ActionMeta, DiffEntry, DiffKind, McpToolSpec, StateDiff, StateDomain, TransitionOutput,
     ViewNodeIr,
 };
-use crate::store::EffectExecutor;
+use penumbra_store::EffectExecutor;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::json;
 use sha2::{Digest, Sha256};

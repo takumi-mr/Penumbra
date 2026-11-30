@@ -17,7 +17,7 @@ tasks:
       - cargo clippy --workspace --all-targets -- -D warnings
 
   core-purity:
-    desc: Verify pure core crates do not depend on tokio / rayon / wasmtime / wgpu etc. (ADR-0030)
+    desc: Verify crate dependency layering (pure core free of tokio/rayon/wgpu..., runtime crates free of rendering/HTTP and siblings; ADR-0030, ADR-0033)
     cmds:
       - bash .github/scripts/check-core-purity.sh
 

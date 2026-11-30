@@ -1,14 +1,22 @@
-use crate::capability::{
+//! Penumbra のコアランタイム（ADR-0003 / ADR-0005 / ADR-0030）。
+//!
+//! 単一ライタの `OsCoreStore` イベントループ、`ShadowBranch` の自動リベース、承認済み `Effect` の
+//! 非同期実行（`EffectExecutor`）、`ArcSwap` によるロックフリーなスナップショット公開を提供する。
+//! `workers` は Rayon による並列 `Computed` 評価ヘルパーと MCP 向け読取ビュー。
+
+pub mod workers;
+
+use crate::workers::McpReadView;
+use arc_swap::ArcSwap;
+use penumbra_capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityToken, SideEffectLevel, current_time_ms,
 };
-use crate::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
-use crate::risk::{RiskDecision, RiskEvalContext, RiskEvaluator, RiskPolicy};
-use crate::runtime_model::{
+use penumbra_core::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
+use penumbra_core::risk::{RiskDecision, RiskEvalContext, RiskEvaluator, RiskPolicy};
+use penumbra_core::runtime_model::{
     BranchId, BranchStatus, DispatchOutcome, EffectId, Origin, PendingEffect, ShadowBranch,
     Snapshot, StoreError, StoreEvent,
 };
-use crate::workers::McpReadView;
-use arc_swap::ArcSwap;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -432,7 +440,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         &mut self,
         user_id: &str,
         action: &D::Action,
-        meta: crate::core_types::ActionMeta,
+        meta: penumbra_core::core_types::ActionMeta,
     ) -> Result<DispatchOutcome<D>, StoreError> {
         D::check_guard(&self.main_state, &self.main_computed, action)
             .map_err(StoreError::GuardFailed)?;
@@ -478,7 +486,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         token: &CapabilityToken,
         requested_branch: Option<BranchId>,
         action: D::Action,
-        meta: crate::core_types::ActionMeta,
+        meta: penumbra_core::core_types::ActionMeta,
     ) -> Result<DispatchOutcome<D>, StoreError> {
         // 1. CapabilityToken の暗号署名・期限・スコープ・副作用上限・予算を厳格検証
         let used_budget = *self.token_budget_used.get(&token.id).unwrap_or(&0);

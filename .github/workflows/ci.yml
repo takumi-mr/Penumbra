@@ -85,7 +85,7 @@ jobs:
       - if: needs.changes.outputs.rust == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
       - if: needs.changes.outputs.rust == 'true'
-        name: Core purity (ADR-0030)
+        name: Crate layering (ADR-0030, ADR-0033)
         run: bash .github/scripts/check-core-purity.sh
 
   test:
