@@ -42,16 +42,14 @@ Penumbra/
     │   └── penumbra_core/             # StateDomain trait・HLC・ShadowBranch・Snapshot・RiskPolicy
     ├── runtime/penumbra_store/        # 単一イベントループ OsCoreStore・EffectExecutor・自動リベース・Rayon/ArcSwap workers
     ├── domains/penumbra_vfs/          # VFS CoW オーバーレイ（VfsDomain・3方向マージ）
+    ├── domains/penumbra_demo/         # リファレンスドメイン (WorkspaceDomain)・純粋コアのテストの土台
     ├── sandbox/penumbra_wasm/         # Wasmtime Fuel制限・Capabilityホスト封じ込め・Component Model（wit/）
     ├── mcp/penumbra_mcp/              # JSON-RPC 2.0 MCPルーター・動的ツールフィルタリング
     ├── os_ui_macros/                  # Dual Projection Procedural Macro
     └── os_core_runtime/               # 統合バイナリ・UI/コンポジタ・L7 Gateway（分離済みクレートを再エクスポートする移行用ファサードを含む）
         ├── src/
-        │   ├── demo_domain.rs         # リファレンスドメイン (WorkspaceDomain)
         │   └── main.rs                # ブートデモ & --mcp-stdio サーバー
-        └── tests/
-            ├── core_integration.rs    # 統合テスト (Capability / Rebase / Dual Projection / Wasm / MCP)
-            └── miri_core.rs           # Miri 未定義動作(UB)検証テスト
+        └── tests/it/                  # クロスクレート統合テスト（単一バイナリ。純粋テストは各クレートの tests/ に配置）
 ```
 
 ---

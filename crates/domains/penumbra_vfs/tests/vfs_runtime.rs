@@ -3,11 +3,12 @@
 //! 実ディスクへの読み込み/書き出し・サンドボックス境界（パストラバーサル・シンボリックリンク）を検証する。
 //! tokio ランタイムと実ファイルシステムを使用するため Miri では実行しない。
 
-use os_core_runtime::capability::{CapabilityAuthority, CapabilityManifest, SideEffectLevel};
-use os_core_runtime::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
-use os_core_runtime::store::{OsCoreStore, StoreHandle};
-use os_core_runtime::vfs::{VfsAction, VfsDomain, content_hash};
-use os_core_runtime::{BranchId, CapabilityToken};
+use penumbra_capability::CapabilityToken;
+use penumbra_capability::{CapabilityAuthority, CapabilityManifest, SideEffectLevel};
+use penumbra_core::BranchId;
+use penumbra_core::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
+use penumbra_store::{OsCoreStore, StoreHandle};
+use penumbra_vfs::{VfsAction, VfsDomain, content_hash};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast;

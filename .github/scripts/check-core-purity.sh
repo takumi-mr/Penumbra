@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Verify the crate dependency layering (ADR-0030, ADR-0033).
 #
-#   penumbra_capability <- penumbra_core <- penumbra_store <- {penumbra_vfs, penumbra_wasm, penumbra_mcp} <- os_core_runtime
+#   penumbra_capability <- penumbra_core <- penumbra_store <- {penumbra_demo, penumbra_vfs, penumbra_wasm, penumbra_mcp} <- os_core_runtime
 #
 # - Pure core crates must not (transitively) depend on async runtimes,
 #   parallel runtimes or rendering stacks.
@@ -11,17 +11,18 @@
 set -euo pipefail
 
 PURE_FORBIDDEN="tokio tokio-util rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber"
-UPPER_LAYERS="penumbra_store penumbra_vfs penumbra_wasm penumbra_mcp os_core_runtime"
+UPPER_LAYERS="penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp os_core_runtime"
 RUNTIME_FORBIDDEN="wgpu winit taffy hyper rustls tracing-subscriber os_core_runtime"
 
 # crate|space-separated forbidden packages
 RULES=(
   "penumbra_capability|$PURE_FORBIDDEN $UPPER_LAYERS penumbra_core"
   "penumbra_core|$PURE_FORBIDDEN $UPPER_LAYERS"
-  "penumbra_store|$RUNTIME_FORBIDDEN wasmtime penumbra_vfs penumbra_wasm penumbra_mcp"
-  "penumbra_vfs|$RUNTIME_FORBIDDEN wasmtime penumbra_wasm penumbra_mcp"
-  "penumbra_wasm|$RUNTIME_FORBIDDEN penumbra_vfs penumbra_mcp"
-  "penumbra_mcp|$RUNTIME_FORBIDDEN wasmtime penumbra_vfs penumbra_wasm"
+  "penumbra_store|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp"
+  "penumbra_demo|$RUNTIME_FORBIDDEN wasmtime penumbra_vfs penumbra_wasm penumbra_mcp"
+  "penumbra_vfs|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_wasm penumbra_mcp"
+  "penumbra_wasm|$RUNTIME_FORBIDDEN penumbra_demo penumbra_vfs penumbra_mcp"
+  "penumbra_mcp|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_vfs penumbra_wasm"
 )
 
 status=0

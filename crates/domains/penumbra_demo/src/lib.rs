@@ -1,10 +1,15 @@
-use crate::capability::SideEffectLevel;
-use crate::core_types::{
+//! リファレンスドメイン `WorkspaceDomain`（ADR-0034）。
+//!
+//! `StateDomain` / `EffectExecutor` / Dual Projection マクロの実用例であり、純粋コアのテストの土台でもある。
+//! tokio 以外の重い依存（wgpu・wasmtime・HTTP）を持たないため、Miri で直接検証できる。
+
+use penumbra_capability::SideEffectLevel;
+use penumbra_core::core_types::{
     ActionMeta, DiffEntry, DiffKind, McpToolSpec, StateDiff, StateDomain, TransitionOutput,
     ViewNodeIr,
 };
-use crate::store::EffectExecutor;
-use crate::workers::parallel_compute_2;
+use penumbra_store::EffectExecutor;
+use penumbra_store::workers::parallel_compute_2;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::future::Future;

@@ -103,7 +103,7 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 - **Clippy**: `cargo clippy --workspace --all-targets -- -D warnings` が **警告ゼロ** で通ること（`clippy::all` + `clippy::pedantic` ベース）。
 - **メモリ安全の強制（`unsafe` 完全禁止 + Miri）**:
   - ルート `Cargo.toml` の `[workspace.lints.rust]` で `unsafe_code = "forbid"` を強制し、メモリ安全でないコードを書けないようにする（クレート内での `#[allow(unsafe_code)]` も不可）。
-  - 純粋 Rust コアロジック（Capability 検証・不変状態遷移・差分抽出・Dual Projection・HLC 等）は `task miri`（`cargo +nightly miri test --workspace`）で未定義動作（UB）が無いことを継続検証する。
+  - 純粋 Rust コアロジック（Capability 検証・不変状態遷移・差分抽出・Dual Projection・HLC 等）は `task miri`（軽量クレートのみ、Windows でも実行可）と `task miri-full`（ワークスペース全体、CI と同じ。Linux / macOS のみ）で未定義動作（UB）が無いことを継続検証する（[ADR-0034](docs/adr/0034-miri-scope-and-test-colocation.md)）。
 - **パニック・デッドロック防止**:
   - プロダクションコードでの `.unwrap()` (`clippy::unwrap_used`)、`dbg!()`、`todo!()`、`unimplemented!()` を禁止し、`Result` / `?` または不変条件を明示した `.expect("...")` を使う（テストコード内は `clippy.toml` で許容）。
   - `clippy::await_holding_lock = "deny"` により非同期タスク内でのロック保持デッドロックを防止する。
@@ -113,7 +113,7 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 ### 4.2 テスト基準
 - 新機能・バグ修正・セキュリティ境界の変更には、必ずユニットテストまたは統合テスト（`crates/os_core_runtime/tests/`）を追加する。
 - 特に Capability 検証、自動リベース競合、Wasm Fuel 制限、Dual Projection 一致性に関わる変更では、**正常系と拒否/異常系の両方**をテストする。
-- Miri 非対応の OS スレッド / Cranelift JIT を用いるテストには `#[cfg_attr(miri, ignore = "...")]` を付与し、純粋 Rust ロジックのテストは `miri_core.rs` 等で必ず Miri 実行対象に含める。
+- Miri 非対応の OS スレッド / Cranelift JIT を用いるテストには `#[cfg_attr(miri, ignore = "...")]` を付与し、純粋 Rust ロジックのテストは、重い依存（wgpu / wasmtime / hyper）をリンクしないクレート（`penumbra_capability` / `penumbra_core` / `penumbra_vfs` / `penumbra_demo` 等）の `tests/` に置き、`task miri` の対象に含める。
 
 ---
 
@@ -127,9 +127,11 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 | `task fmt-check` | フォーマット差分チェック | `cargo fmt --all -- --check` |
 | `task lint` | Clippy 厳格チェック（`unsafe_code = "forbid"`・警告エラー扱い） | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `task test` | ワークスペース全テスト実行 | `cargo test --workspace` |
-| `task miri` | Miri による未定義動作（UB）チェック | `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --workspace` |
-| `task check` | `fmt-check` + `lint` + `test`（高速プレチェック） | — |
-| `task verify` | `fmt-check` + `lint` + `test` + `miri` + `build`（マージ前必須） | — |
+| `task miri` | Miri による UB チェック（軽量クレートのみ。Windows でも動作） | `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test -p penumbra_capability -p penumbra_core -p penumbra_vfs -p penumbra_demo -p os_ui_macros` |
+| `task miri-full` | Miri による UB チェック（ワークスペース全体、CI と同一。Linux / macOS のみ） | `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --workspace` |
+| `task core-purity` | クレート依存の層構造チェック（[ADR-0030](docs/adr/0030-split-pure-core-into-dependency-layered-crates.md) / [ADR-0033](docs/adr/0033-extract-runtime-layer-crates.md)） | `bash .github/scripts/check-core-purity.sh` |
+| `task check` | `fmt-check` + `lint` + `core-purity` + `test`（高速プレチェック） | — |
+| `task verify` | `fmt-check` + `lint` + `core-purity` + `test` + `miri` + `miri-full`（Linux / macOS のみ）+ `build`（マージ前必須） | — |
 | `task demo` | OS コアブートデモ実行 | `cargo run -p os_core_runtime` |
 | `task mcp` | MCP stdio サーバー起動 | `cargo run -p os_core_runtime -- --mcp-stdio` |
 | `task adr-check` | `Accepted` ADR の改変チェック（`origin/main` 比較） | `bash .github/scripts/check-adr-immutability.sh origin/main` |

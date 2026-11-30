@@ -18,6 +18,7 @@ ai-native-os/
 │   │
 │   ├── runtime/penumbra_store/     # 単一イベントループ(OsCoreStore), Envelope, EffectExecutor, 自動リベース, Tokio Effect委譲, Rayon並列評価・MCPロックフリー読取(workers)
 │   ├── domains/penumbra_vfs/       # VFS CoW オーバーレイ（VfsDomain）
+│   ├── domains/penumbra_demo/      # リファレンスドメイン（WorkspaceDomain）
 │   ├── sandbox/penumbra_wasm/      # Wasmtime AOTエンジン, Capability注入ホスト関数, Fuel制限, Component Model（wit/penumbra-os.wit）
 │   ├── mcp/penumbra_mcp/           # JSON-RPC 2.0 MCP ルーター, 動的ツールフィルタリング
 │   │

@@ -1,19 +1,20 @@
 //! 純粋 Rust コアロジック（Capability 検証の境界条件・HLC・ランタイムモデル・並列ヘルパー）の
 //! 正常系／拒否系テスト。OS スレッドや JIT を使わないため Miri 実行対象に含める。
 
-use os_core_runtime::capability::{
+use penumbra_capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityError, CapabilityManifest, Caveat,
     SideEffectLevel,
 };
-use os_core_runtime::core_types::{
+use penumbra_core::core_types::{
     DiffEntry, DiffKind, HlcTimestamp, Revision, StateDiff, StateDomain, TransitionOutput,
 };
-use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
-use os_core_runtime::runtime_model::{
-    BranchId, BranchStatus, DispatchOutcome, EffectId, Envelope, Origin, PendingEffect,
-    ShadowBranch, Snapshot, StoreError,
+use penumbra_core::runtime_model::{
+    BranchId, BranchStatus, DispatchOutcome, EffectId, Origin, PendingEffect, ShadowBranch,
+    Snapshot, StoreError,
 };
-use os_core_runtime::workers::{McpReadView, parallel_compute_3, parallel_map_slice};
+use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
+use penumbra_store::Envelope;
+use penumbra_store::workers::{McpReadView, parallel_compute_3, parallel_map_slice};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -810,7 +811,7 @@ fn read_view_projects_from_requested_branch_or_main() {
     let view2 = view.clone();
     assert!(format!("{view2:?}").contains("workspace"));
 
-    let guard_of = |tools: &[os_core_runtime::McpToolSpec], name: &str| {
+    let guard_of = |tools: &[penumbra_core::McpToolSpec], name: &str| {
         tools
             .iter()
             .find(|t| t.name == name)
@@ -854,11 +855,16 @@ fn read_view_projects_from_requested_branch_or_main() {
 
 // ---------------------------------------------------------------------------
 // マクロのコア型パス上書き（ADR-0032）
-// 既定は `::penumbra_core` だが、`core` 引数で再エクスポート元（ここでは `os_core_runtime`）を指定できる。
+// 既定は `::penumbra_core` だが、`core` 引数で再エクスポート元（ここではテスト内の `core_facade` モジュール）を指定できる。
 // ---------------------------------------------------------------------------
 
+/// `core` 引数の上書き先として、コア型を再公開するだけの窓口モジュール。
+mod core_facade {
+    pub(crate) use penumbra_core::{McpToolSpec, SideEffectLevel, ViewNodeIr};
+}
+
 mod dual_core_override {
-    use os_core_runtime::capability::SideEffectLevel;
+    use penumbra_capability::SideEffectLevel;
     use serde_json::json;
 
     #[derive(Debug, Clone)]
@@ -876,7 +882,7 @@ mod dual_core_override {
 
     os_ui_macros::define_dual_actions! {
         module: projection,
-        core: os_core_runtime,
+        core: crate::core_facade,
         state: CounterState,
         computed: CounterComputed,
         action: CounterAction,
@@ -894,9 +900,9 @@ mod dual_core_override {
     }
 }
 
-#[os_ui_macros::ui_component(domain = "core_override", runtime = os_core_runtime, core = os_core_runtime)]
+#[os_ui_macros::ui_component(domain = "core_override", runtime = penumbra_store, core = crate::core_facade)]
 mod core_override_component {
-    use os_core_runtime::capability::SideEffectLevel;
+    use penumbra_capability::SideEffectLevel;
     use serde::{Deserialize, Serialize};
     use serde_json::json;
 
@@ -933,9 +939,9 @@ fn macros_accept_core_path_override_and_keep_dual_projection_consistent() {
 
     for (n, expected) in [(0, true), (3, false)] {
         let state = CounterState { n };
-        let tools: Vec<os_core_runtime::McpToolSpec> =
+        let tools: Vec<penumbra_core::McpToolSpec> =
             projection::project_mcp_tools(&state, &CounterComputed);
-        let buttons: Vec<os_core_runtime::ViewNodeIr> =
+        let buttons: Vec<penumbra_core::ViewNodeIr> =
             projection::project_action_buttons(&state, &CounterComputed, 0);
         assert_eq!(tools[0].guard_passed, expected);
         assert_eq!(buttons[0].enabled, expected);

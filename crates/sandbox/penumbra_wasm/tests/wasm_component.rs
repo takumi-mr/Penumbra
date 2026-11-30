@@ -8,17 +8,16 @@
 //! メモリ配置: 0..1024 = 文字列定数 / 1024 = `dispatch-action` の戻り領域（16B）/
 //! 1040 = `read-state` の戻り領域（8B）/ 1056 = `run` の戻り領域（12B）/ 8192.. = ヒープ
 
-use os_core_runtime::capability::{
-    CapabilityAuthority, CapabilityManifest, Caveat, SideEffectLevel,
-};
-use os_core_runtime::demo_domain::WorkspaceDomain;
-use os_core_runtime::runtime_model::{BranchId, BranchStatus};
-use os_core_runtime::store::{OsCoreStore, StoreHandle};
-use os_core_runtime::wasm_sandbox::{
+use penumbra_capability::CapabilityToken;
+use penumbra_capability::{CapabilityAuthority, CapabilityManifest, Caveat, SideEffectLevel};
+use penumbra_core::runtime_model::{BranchId, BranchStatus};
+use penumbra_demo::WorkspaceDomain;
+use penumbra_store::{OsCoreStore, StoreHandle};
+use penumbra_wasm::sandbox::{
     HOST_RC_CAPABILITY_DENIED, HOST_RC_GUARD_FAILED, HOST_RC_INTERNAL_ERROR, HOST_RC_PARSE_ERROR,
     WasmSandboxEngine, WasmSandboxError,
 };
-use os_core_runtime::{CapabilityToken, ComponentRunConfig, ComponentRunReport};
+use penumbra_wasm::{ComponentRunConfig, ComponentRunReport};
 use std::fmt::Write as _;
 use std::sync::Arc;
 use tokio::task::JoinHandle;

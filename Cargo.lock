@@ -1765,6 +1765,7 @@ dependencies = [
  "os_ui_macros",
  "penumbra_capability",
  "penumbra_core",
+ "penumbra_demo",
  "penumbra_mcp",
  "penumbra_store",
  "penumbra_vfs",
@@ -1869,6 +1870,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "penumbra_demo"
+version = "0.1.0"
+dependencies = [
+ "arc-swap",
+ "imbl",
+ "os_ui_macros",
+ "penumbra_capability",
+ "penumbra_core",
+ "penumbra_store",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "penumbra_mcp"
 version = "0.1.0"
 dependencies = [
@@ -1912,6 +1929,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tokio-util",
+ "uuid",
 ]
 
 [[package]]
@@ -1920,6 +1938,7 @@ version = "0.1.0"
 dependencies = [
  "penumbra_capability",
  "penumbra_core",
+ "penumbra_demo",
  "penumbra_store",
  "serde",
  "serde_json",
