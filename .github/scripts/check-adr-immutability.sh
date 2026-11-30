@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enforces ADR immutability (see docs/adr/0018-enforce-adr-immutability-in-ci.md).
+# Enforces ADR immutability (see docs/adr/0020-run-adr-guard-from-base-via-pull-request-target.md).
 #
 # For every docs/adr/NNNN-*.md file that is "Accepted" at the merge base, the only
 # permitted change is the Status line moving to "Deprecated" or
