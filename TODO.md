@@ -106,3 +106,21 @@
 - [ ] `feat/zero-copy-ipc`: 共有メモリリングバッファ上のゼロコピーバイナリ IPC（FlatBuffers / Cap'n Proto）実装
 - [ ] `feat/userspace-net-stack`: ユーザー空間 TCP/IP & QUIC スタック（`smoltcp` + `quinn`）の NIC DMA 直結
 - [ ] `feat/microkernel-port`: UEFI ブート＋Capability マイクロカーネル上での `OsCoreStore` & `wgpu` コンポジタ起動検証
+
+---
+
+## 検討事項（Research / Open Questions）
+
+> 採否が未決定の調査項目。方針が決まったら ADR を作成し、該当 Milestone のタスクへ移す。
+
+- [ ] `research/linux-in-wasm`: Wasm サンドボックス内での Linux 実行（AI に既存 Linux ツールを安全に使わせる用途）
+  - **候補方式**:
+    1. CPU エミュレータの Wasm 化（container2wasm / v86 / TinyEMU 型）: 既存バイナリがそのまま動くが、ネイティブ比で数十〜100 倍以上遅い
+    2. Linux カーネルの Wasm アーキテクチャ移植（nommu）: 高速化の余地はあるが研究段階で、ユーザーランドの再ビルドが必要
+    3. Wasm 外の microVM / gVisor（比較対象）: ほぼネイティブ速度だが KVM 等に依存し、Wasm の隔離モデル外になる
+  - **Penumbra 統合時の論点**:
+    - CPU 制限: カーネル起動は命令数が膨大なため、Fuel に加えて wasmtime の epoch interruption（時間ベース中断）が必要
+    - メモリ: wasm32 の 4GB 上限（必要なら memory64）
+    - I/O: ディスク（virtio-blk / 9p）を VFS オーバーレイ（ADR-0028）へ接続すれば、Linux 内の変更も `ShadowBranch` 隔離＋承認ゲート経由でのみ反映できる。ネットワークは無効化または Semantic L7 Gateway 経由
+  - **次のステップ**: 方式 1 の PoC で起動時間・実行速度・メモリ使用量を計測し、方式 3 と比較したうえで ADR を作成する
+  - **長期方針の候補**: 頻用ツールを WASI 向けにビルドしてエミュレーションを不要にする（`architecture_docs_part3.md` §9.3 のレガシー共存方針と整合）
