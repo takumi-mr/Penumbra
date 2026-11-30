@@ -1,5 +1,6 @@
 use crate::capability::{CapabilityError, CapabilityToken, SideEffectLevel};
 use crate::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
+use crate::risk::{RiskAssessment, RiskFactor};
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
 use thiserror::Error;
@@ -103,6 +104,8 @@ pub struct ShadowBranch<D: StateDomain> {
     pub draft_computed: D::Computed,
     pub action_log: Vec<D::Action>,
     pub pending_effect: Option<PendingEffect<D>>,
+    /// 動的リスク評価による直近の異常検知・エスカレーション結果。
+    pub escalation: Option<RiskAssessment>,
     pub diff: StateDiff,
     pub status: BranchStatus,
 }
@@ -117,6 +120,7 @@ impl<D: StateDomain> Clone for ShadowBranch<D> {
             draft_computed: self.draft_computed.clone(),
             action_log: self.action_log.clone(),
             pending_effect: self.pending_effect.clone(),
+            escalation: self.escalation.clone(),
             diff: self.diff.clone(),
             status: self.status.clone(),
         }
@@ -131,7 +135,7 @@ pub struct Snapshot<D: StateDomain> {
     pub hlc: HlcTimestamp,
     pub main_state: D::State,
     pub main_computed: D::Computed,
-    pub shadow_branches: im::OrdMap<BranchId, ShadowBranch<D>>,
+    pub shadow_branches: im::OrdMap<BranchId, Box<ShadowBranch<D>>>,
 }
 
 impl<D: StateDomain> Clone for Snapshot<D> {
@@ -164,6 +168,7 @@ impl<D: StateDomain> Snapshot<D> {
                     .values()
                     .find(|b| b.status == BranchStatus::Active)
             })
+            .map(Box::as_ref)
     }
 }
 
@@ -184,10 +189,17 @@ pub enum StoreEvent {
     ApprovalRequired {
         branch_id: BranchId,
         agent_id: String,
-        effect_id: EffectId,
+        effect_id: Option<EffectId>,
         risk_score: u8,
+        risk_factors: Vec<RiskFactor>,
         summary: String,
         diff: StateDiff,
+    },
+    RiskDenied {
+        agent_id: String,
+        action_name: String,
+        risk_score: u8,
+        reason: String,
     },
     BranchRebased {
         branch_id: BranchId,
@@ -237,11 +249,12 @@ pub enum DispatchOutcome<D: StateDomain> {
         base_revision: Revision,
         diff: StateDiff,
     },
-    /// AI の Irreversible 操作を検知し、`ShadowBranch` を凍結して承認ゲートを起動した。
+    /// 不可逆操作または高リスク操作を検知し、`ShadowBranch` を凍結して承認ゲートを起動した。
     AwaitingApproval {
         branch_id: BranchId,
-        effect_id: EffectId,
+        effect_id: Option<EffectId>,
         risk_score: u8,
+        risk_factors: Vec<RiskFactor>,
         summary: String,
         diff: StateDiff,
         side_effect: SideEffectLevel,
@@ -292,6 +305,7 @@ impl<D: StateDomain> Clone for DispatchOutcome<D> {
                 branch_id,
                 effect_id,
                 risk_score,
+                risk_factors,
                 summary,
                 diff,
                 side_effect,
@@ -299,6 +313,7 @@ impl<D: StateDomain> Clone for DispatchOutcome<D> {
                 branch_id: *branch_id,
                 effect_id: *effect_id,
                 risk_score: *risk_score,
+                risk_factors: risk_factors.clone(),
                 summary: summary.clone(),
                 diff: diff.clone(),
                 side_effect: *side_effect,
@@ -342,6 +357,8 @@ pub enum StoreError {
     ConflictError(String),
     #[error("approval requires Human origin")]
     HumanApprovalRequired,
+    #[error("action denied by dynamic risk policy (score={score}): {reason}")]
+    RiskPolicyDenied { score: u8, reason: String },
     #[error("store event loop has shut down")]
     StoreClosed,
 }

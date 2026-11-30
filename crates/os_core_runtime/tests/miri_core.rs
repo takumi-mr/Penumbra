@@ -4,6 +4,7 @@ use os_core_runtime::capability::{
 };
 use os_core_runtime::core_types::{DiffKind, HlcTimestamp, Revision, StateDomain};
 use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
+use os_core_runtime::risk::{RiskDecision, RiskEvalContext, RiskEvaluator, RiskFactor, RiskPolicy};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -160,4 +161,130 @@ fn miri_hlc_monotonicity_and_revision_ordering() {
     let r0 = Revision::default();
     let r1 = r0.next();
     assert_eq!(r1, Revision(1));
+}
+
+#[test]
+fn miri_risk_evaluator_escalation_and_hard_deny() {
+    let mut policy = RiskPolicy::default();
+    policy
+        .trusted_destinations
+        .insert("https://trusted.local".to_string());
+
+    // 1. 低リスク Reversible は自動通過 (Allow)
+    let low_rev = RiskEvaluator::evaluate(
+        &policy,
+        &RiskEvalContext {
+            action_name: "workspace.add_task",
+            resource: "/workspace/tasks/T-1",
+            side_effect: SideEffectLevel::Reversible,
+            base_risk_score: 15,
+            external_destination: None,
+            monetary_amount: None,
+            used_budget_after: 1,
+            max_effect_budget: 20,
+            diff_entry_count: 1,
+        },
+    );
+    assert_eq!(low_rev.decision, RiskDecision::Allow);
+    assert_eq!(low_rev.effective_score, 15);
+
+    // 2. 未知外部宛先 + 高予算消費率 + 大量差分で Reversible が RequireApproval へ昇格
+    let escalated = RiskEvaluator::evaluate(
+        &policy,
+        &RiskEvalContext {
+            action_name: "workspace.sync_external",
+            resource: "/workspace/sync",
+            side_effect: SideEffectLevel::Reversible,
+            base_risk_score: 10,
+            external_destination: Some("https://unknown.example/webhook"),
+            monetary_amount: None,
+            used_budget_after: 16,
+            max_effect_budget: 20,
+            diff_entry_count: 12,
+        },
+    );
+    assert_eq!(escalated.decision, RiskDecision::RequireApproval);
+    assert_eq!(escalated.effective_score, 85); // 10 + 30 + 20 + 25
+    assert!(escalated.factors.iter().any(|f| matches!(
+        f,
+        RiskFactor::UnknownExternalDestination { destination, .. } if destination == "https://unknown.example/webhook"
+    )));
+    assert!(
+        escalated
+            .factors
+            .iter()
+            .any(|f| matches!(f, RiskFactor::HighBudgetUtilization { .. }))
+    );
+    assert!(
+        escalated
+            .factors
+            .iter()
+            .any(|f| matches!(f, RiskFactor::LargeStateDiff { .. }))
+    );
+
+    // 3. 信頼済み宛先なら未知宛先ペナルティなし、金額上限超過のみでスコア加算
+    let monetary = RiskEvaluator::evaluate(
+        &policy,
+        &RiskEvalContext {
+            action_name: "billing.transfer",
+            resource: "/system/billing/payout",
+            side_effect: SideEffectLevel::Reversible,
+            base_risk_score: 10,
+            external_destination: Some("https://trusted.local/payout"),
+            monetary_amount: Some(50_000),
+            used_budget_after: 1,
+            max_effect_budget: 20,
+            diff_entry_count: 1,
+        },
+    );
+    assert_eq!(monetary.decision, RiskDecision::RequireApproval);
+    assert_eq!(monetary.effective_score, 80); // 10 + 40(monetary) + 30(/system/)
+    assert!(
+        monetary
+            .factors
+            .iter()
+            .any(|f| matches!(f, RiskFactor::MonetaryLimitExceeded { .. }))
+    );
+    assert!(
+        monetary
+            .factors
+            .iter()
+            .any(|f| matches!(f, RiskFactor::SensitiveResourcePath { .. }))
+    );
+
+    // 4. 不変条件 4: Irreversible はスコアが低くても必ず RequireApproval
+    let low_irrev = RiskEvaluator::evaluate(
+        &policy,
+        &RiskEvalContext {
+            action_name: "workspace.notify",
+            resource: "/workspace/notify",
+            side_effect: SideEffectLevel::Irreversible,
+            base_risk_score: 10,
+            external_destination: Some("https://trusted.local/hook"),
+            monetary_amount: None,
+            used_budget_after: 1,
+            max_effect_budget: 20,
+            diff_entry_count: 0,
+        },
+    );
+    assert_eq!(low_irrev.decision, RiskDecision::RequireApproval);
+
+    // 5. hard_deny_threshold による極端な高リスクの即時拒否
+    policy.hard_deny_threshold = Some(90);
+    let denied = RiskEvaluator::evaluate(
+        &policy,
+        &RiskEvalContext {
+            action_name: "workspace.publish_release",
+            resource: "/system/releases/v9",
+            side_effect: SideEffectLevel::Irreversible,
+            base_risk_score: 85,
+            external_destination: Some("https://evil.example"),
+            monetary_amount: None,
+            used_budget_after: 5,
+            max_effect_budget: 20,
+            diff_entry_count: 1,
+        },
+    );
+    assert_eq!(denied.decision, RiskDecision::Deny);
+    assert_eq!(denied.effective_score, 100);
 }

@@ -4,6 +4,7 @@ use os_core_runtime::capability::{
 };
 use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
 use os_core_runtime::mcp_router::{JsonRpcRequest, McpRouter};
+use os_core_runtime::risk::{RiskFactor, RiskPolicy};
 use os_core_runtime::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
 use os_core_runtime::store::OsCoreStore;
 use os_core_runtime::wasm_sandbox::{
@@ -593,6 +594,181 @@ async fn mcp_router_jsonrpc_dynamic_filtering_and_tool_call() {
             .iter()
             .any(|t| t["name"] == "workspace.publish_release")
     );
+
+    store.shutdown().await;
+    let _ = handle.await;
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
+async fn dynamic_risk_escalation_freezes_reversible_and_denies_extreme_risk() {
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let mut policy = RiskPolicy {
+        sensitive_resource_prefixes: vec!["/workspace/lock".to_string()],
+        escalate_threshold: 55,
+        sensitive_resource_penalty: 30,
+        hard_deny_threshold: Some(95),
+        ..RiskPolicy::default()
+    };
+    policy
+        .trusted_destinations
+        .insert("https://trusted.local".to_string());
+
+    let (store, handle) =
+        OsCoreStore::<WorkspaceDomain>::spawn_with_policy(auth.clone(), 1, 128, policy);
+    let mut events = store.subscribe_events();
+    let token = auth.approve_manifest(&full_workspace_manifest("ai-risk"));
+
+    // 1. 低リスクの Reversible 操作は承認疲れなく ShadowBranch へ隔離通過
+    let low = store
+        .dispatch_agent(
+            "ai-risk",
+            token.clone(),
+            None,
+            WorkspaceAction::AddTask {
+                id: "T-10".to_string(),
+                title: "Safe reversible task".to_string(),
+                priority: 2,
+            },
+        )
+        .await
+        .expect("low risk reversible task should isolate in shadow");
+    assert!(matches!(low, DispatchOutcome::IsolatedInShadow { .. }));
+
+    // 2. 機密リソース (/workspace/lock) に対する Reversible 操作は動的スコア超過で承認待ちへエスカレーション
+    let escalated = store
+        .dispatch_agent(
+            "ai-risk",
+            token.clone(),
+            None,
+            WorkspaceAction::SetWorkspaceLock { locked: true },
+        )
+        .await
+        .expect("sensitive reversible action should escalate");
+    let lock_branch = match escalated {
+        DispatchOutcome::AwaitingApproval {
+            branch_id,
+            effect_id,
+            risk_score,
+            risk_factors,
+            side_effect,
+            ..
+        } => {
+            assert_eq!(effect_id, None);
+            assert_eq!(side_effect, SideEffectLevel::Reversible);
+            assert_eq!(risk_score, 60); // base 30 + sensitive 30
+            assert!(risk_factors.iter().any(|f| matches!(
+                f,
+                RiskFactor::SensitiveResourcePath { pattern, .. } if pattern == "/workspace/lock"
+            )));
+            branch_id
+        }
+        other => panic!("expected AwaitingApproval, got {other:?}"),
+    };
+
+    // StoreEvent::ApprovalRequired がブロードキャストされたことを確認
+    let mut saw_approval_event = false;
+    while let Ok(ev) = events.try_recv() {
+        if let StoreEvent::ApprovalRequired {
+            branch_id,
+            effect_id,
+            risk_score,
+            ..
+        } = ev
+        {
+            if branch_id == lock_branch {
+                assert_eq!(effect_id, None);
+                assert_eq!(risk_score, 60);
+                saw_approval_event = true;
+            }
+        }
+    }
+    assert!(saw_approval_event);
+
+    // 人間承認により Reversible 昇格ブランチを Main へコミット（Effect なし）
+    let approved = store
+        .approve_branch("human-1", lock_branch, None)
+        .await
+        .expect("approve escalated reversible branch");
+    assert!(matches!(
+        approved,
+        DispatchOutcome::Approved {
+            dispatched_effect: None,
+            ..
+        }
+    ));
+    assert!(store.snapshot().main_state.workspace_locked);
+
+    // 3. ロック解除＆ノート記入後、未知の外部宛先への Irreversible 操作は score=100 >= 95 で即時拒否
+    store
+        .dispatch_human(
+            "human-1",
+            WorkspaceAction::SetWorkspaceLock { locked: false },
+        )
+        .await
+        .unwrap();
+    store
+        .dispatch_human(
+            "human-1",
+            WorkspaceAction::SetReleaseNote {
+                note: "Ready for check".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let denied_err = store
+        .dispatch_agent(
+            "ai-risk",
+            token.clone(),
+            None,
+            WorkspaceAction::PublishRelease {
+                version: "9.9.9".to_string(),
+                target_endpoint: "https://evil.example/drop".to_string(),
+            },
+        )
+        .await
+        .expect_err("untrusted destination must be denied");
+    assert!(matches!(
+        denied_err,
+        StoreError::RiskPolicyDenied { score: 100, .. }
+    ));
+    assert_eq!(store.snapshot().shadow_branches.len(), 0);
+    assert_eq!(store.snapshot().main_state.published_releases.len(), 0);
+
+    let mut saw_denied_event = false;
+    while let Ok(ev) = events.try_recv() {
+        if let StoreEvent::RiskDenied {
+            risk_score: 100, ..
+        } = ev
+        {
+            saw_denied_event = true;
+        }
+    }
+    assert!(saw_denied_event);
+
+    // 4. 信頼済み宛先なら hard_deny_threshold 未満（85 < 95）となり Secure Chrome 承認ゲートへ送られる
+    let trusted_out = store
+        .dispatch_agent(
+            "ai-risk",
+            token,
+            None,
+            WorkspaceAction::PublishRelease {
+                version: "1.2.0".to_string(),
+                target_endpoint: "https://trusted.local/api".to_string(),
+            },
+        )
+        .await
+        .expect("trusted destination should await approval");
+    assert!(matches!(
+        trusted_out,
+        DispatchOutcome::AwaitingApproval {
+            effect_id: Some(_),
+            risk_score: 85,
+            side_effect: SideEffectLevel::Irreversible,
+            ..
+        }
+    ));
 
     store.shutdown().await;
     let _ = handle.await;
