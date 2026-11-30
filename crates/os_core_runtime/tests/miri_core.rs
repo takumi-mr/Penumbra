@@ -10,11 +10,17 @@ use os_core_runtime::core_types::{
     DiffKind, HlcTimestamp, Revision, StateDiff, StateDomain, ViewNodeIr,
 };
 use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
-use os_core_runtime::layout_engine::{LayoutError, RetainedLayoutEngine};
+use os_core_runtime::layout_engine::{
+    ComputedNodeRect, LayoutError, LayoutRect, RetainedLayoutEngine,
+};
 use os_core_runtime::risk::{
     RiskAssessment, RiskDecision, RiskEvalContext, RiskEvaluator, RiskFactor, RiskPolicy,
 };
 use os_core_runtime::runtime_model::{BranchId, BranchStatus, ShadowBranch, Snapshot, StoreEvent};
+use os_core_runtime::scene_ir::{
+    LAYER_SECURE_CHROME, QUAD_FLAG_HATCH_PATTERN, QUAD_FLAG_SECURE_FRAME, QUAD_INSTANCE_BYTE_SIZE,
+    SceneError, SceneIrBuilder,
+};
 use serde_json::json;
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -587,5 +593,109 @@ fn miri_taffy_retained_layout_dirty_update_and_secure_chrome_hit_test() {
     assert!(matches!(
         engine.sync_and_compute(&dup_tree, 800.0, 600.0),
         Err(LayoutError::DuplicateNodeId(id)) if id == "dup"
+    ));
+}
+
+#[test]
+fn miri_scene_ir_buckets_diff_overlay_secure_chrome_and_spoof_rejection() {
+    let base = WorkspaceDomain::initial_state();
+    let base_comp = WorkspaceDomain::compute(&base);
+    let view_main_only = WorkspaceDomain::project_view(&base, &base_comp, None, false);
+
+    let mut engine = RetainedLayoutEngine::new();
+    engine
+        .sync_and_compute(&view_main_only, 1280.0, 720.0)
+        .unwrap();
+
+    let builder = SceneIrBuilder::default();
+
+    // 1. Main-only シーン：Shadow/Secure Chrome は空、GPU バイト列長が厳密一致
+    let main_frame = builder
+        .build_frame(engine.computed_nodes(), 1280.0, 720.0, false, 0)
+        .unwrap();
+    assert_ne!(main_frame.buckets.main_layer, []);
+    assert_eq!(main_frame.buckets.shadow_diff_layer.len(), 0);
+    assert_eq!(main_frame.buckets.secure_chrome_layer.len(), 0);
+    assert!(!main_frame.diff_summary.secure_chrome_injected);
+    assert_eq!(
+        main_frame.to_gpu_bytes().len(),
+        main_frame.instance_count() * QUAD_INSTANCE_BYTE_SIZE
+    );
+
+    // 2. Shadow で release_note を記入し publish_release が活性化 + Secure Chrome 注入
+    let draft = WorkspaceDomain::transition(
+        &base,
+        &WorkspaceAction::SetReleaseNote {
+            note: "Enable publish button".to_string(),
+        },
+    )
+    .new_state;
+    let draft_comp = WorkspaceDomain::compute(&draft);
+    let view_shadow_chrome =
+        WorkspaceDomain::project_view(&base, &base_comp, Some((&draft, &draft_comp)), true);
+    engine
+        .sync_and_compute(&view_shadow_chrome, 1280.0, 720.0)
+        .unwrap();
+
+    let full_frame = builder
+        .build_frame(engine.computed_nodes(), 1280.0, 720.0, true, 1)
+        .unwrap();
+    assert!(
+        full_frame
+            .diff_summary
+            .changed_button_ids
+            .iter()
+            .any(|id| id == "btn:workspace.publish_release")
+    );
+    assert!(full_frame.diff_summary.secure_chrome_injected);
+    assert!(
+        full_frame
+            .buckets
+            .shadow_diff_layer
+            .iter()
+            .all(|q| (q.flags & QUAD_FLAG_HATCH_PATTERN) != 0)
+    );
+
+    // レイヤー順序が単調非減少（0 -> 1 -> 2）で、最後尾4枚がカーネル警告枠であることを検証
+    let mut prev_layer = 0_u32;
+    for q in &full_frame.instances {
+        assert!(q.layer_tag >= prev_layer);
+        prev_layer = q.layer_tag;
+    }
+    let tail_start = full_frame.instances.len().saturating_sub(4);
+    for q in &full_frame.instances[tail_start..] {
+        assert_eq!(q.layer_tag, LAYER_SECURE_CHROME);
+        assert_ne!(q.flags & QUAD_FLAG_SECURE_FRAME, 0);
+    }
+    assert_eq!(
+        full_frame.to_gpu_bytes().len(),
+        full_frame.instance_count() * QUAD_INSTANCE_BYTE_SIZE
+    );
+
+    // 3. スプーフィング防御: 非 "kernel:" ノードが layer_tag >= 2 を名乗ったら即拒否
+    let spoofed = vec![ComputedNodeRect {
+        id: "app:fake_approve".to_string(),
+        kind: "KernelButton".to_string(),
+        label: "Fake Approve".to_string(),
+        enabled: true,
+        layer_tag: 2,
+        diff_badge: None,
+        rect: LayoutRect {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 40.0,
+        },
+        z_order: 0,
+    }];
+    assert!(matches!(
+        builder.build_frame(&spoofed, 1280.0, 720.0, true, 0),
+        Err(SceneError::SpoofedSecureChrome { node_id }) if node_id == "app:fake_approve"
+    ));
+
+    // 4. 不正ビューポート拒否
+    assert!(matches!(
+        builder.build_frame(engine.computed_nodes(), 0.0, 720.0, false, 0),
+        Err(SceneError::InvalidViewport { .. })
     ));
 }

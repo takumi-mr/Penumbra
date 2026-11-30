@@ -8,6 +8,7 @@ use os_core_runtime::layout_engine::RetainedLayoutEngine;
 use os_core_runtime::mcp_router::{JsonRpcRequest, McpRouter};
 use os_core_runtime::risk::{RiskFactor, RiskPolicy};
 use os_core_runtime::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
+use os_core_runtime::scene_ir::{QUAD_INSTANCE_BYTE_SIZE, SceneIrBuilder};
 use os_core_runtime::store::OsCoreStore;
 use os_core_runtime::wasm_sandbox::{
     GuestRunConfig, HOST_RC_AWAITING_APPROVAL, HOST_RC_CAPABILITY_DENIED, HOST_RC_OK,
@@ -1036,6 +1037,100 @@ async fn layout_engine_integrates_with_live_store_dual_projection_and_approval_c
         store.snapshot().main_state.published_releases[0].version,
         "2.1.0"
     );
+
+    store.shutdown().await;
+    let _ = store_handle.await;
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
+async fn scene_ir_pipeline_end_to_end_from_store_to_gpu_instance_bytes() {
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let (store, store_handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let mut events = store.subscribe_events();
+    let token = auth.approve_manifest(&full_workspace_manifest("ai-scene"));
+
+    let out1 = store
+        .dispatch_agent(
+            "ai-scene",
+            token.clone(),
+            None,
+            WorkspaceAction::SetReleaseNote {
+                note: "Scene IR pipeline test".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    let DispatchOutcome::IsolatedInShadow { branch_id, .. } = out1 else {
+        panic!("expected IsolatedInShadow");
+    };
+
+    let out2 = store
+        .dispatch_agent(
+            "ai-scene",
+            token,
+            Some(branch_id),
+            WorkspaceAction::PublishRelease {
+                version: "2.2.0".to_string(),
+                target_endpoint: "https://scene.local".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(out2, DispatchOutcome::AwaitingApproval { .. }));
+
+    let snap = store.snapshot();
+    let diff_count = snap.primary_shadow().map_or(0, |b| b.diff.entries.len());
+    let view = store.read_view().project_view();
+    let mut engine = RetainedLayoutEngine::new();
+    engine.sync_and_compute(&view, 1280.0, 720.0).unwrap();
+
+    let builder = SceneIrBuilder::default();
+    let frame = builder
+        .build_frame(
+            engine.computed_nodes(),
+            1280.0,
+            720.0,
+            snap.has_pending_approval(),
+            diff_count,
+        )
+        .unwrap();
+    assert!(frame.diff_summary.secure_chrome_injected);
+    assert_ne!(frame.buckets.shadow_diff_layer, []);
+    assert_eq!(
+        frame.to_gpu_bytes().len(),
+        frame.instance_count() * QUAD_INSTANCE_BYTE_SIZE
+    );
+
+    store
+        .approve_branch("takumi", branch_id, None)
+        .await
+        .unwrap();
+
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if let Ok(StoreEvent::EffectCompleted { .. }) = events.recv().await {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("effect should complete");
+
+    let post_snap = store.snapshot();
+    let post_view = store.read_view().project_view();
+    engine.sync_and_compute(&post_view, 1280.0, 720.0).unwrap();
+    let post_frame = builder
+        .build_frame(
+            engine.computed_nodes(),
+            1280.0,
+            720.0,
+            post_snap.has_pending_approval(),
+            0,
+        )
+        .unwrap();
+    assert!(!post_frame.diff_summary.secure_chrome_injected);
+    assert_eq!(post_frame.buckets.secure_chrome_layer.len(), 0);
 
     store.shutdown().await;
     let _ = store_handle.await;
