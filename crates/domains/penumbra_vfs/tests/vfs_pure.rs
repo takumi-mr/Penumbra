@@ -344,3 +344,135 @@ fn dual_projection_ui_and_mcp_agree_and_secure_chrome_is_last() {
     assert!(last.id.starts_with("kernel:"));
     assert_eq!(view.children[1].layer_tag, 1);
 }
+
+#[test]
+fn gc_blobs_removes_unreachable_and_preserves_live() {
+    // ファイルを作成 → 上書き → 削除の3ステップで孤立 blob を発生させる
+    let mut state = VfsDomain::initial_state();
+
+    // 1. a.txt を作成（blob: hash("original")）
+    state = apply(&state, &write("a.txt", "original", None)).expect("write a");
+    let hash_original = content_hash("original");
+
+    // 2. a.txt を上書き（blob: hash("revised") が追加、hash("original") が孤立）
+    state = apply(
+        &state,
+        &write("a.txt", "revised", Some(hash_original.clone())),
+    )
+    .expect("overwrite a");
+
+    // この時点で blobs には "original" と "revised" が存在するが、
+    // files は "revised" しか参照していないので "original" は孤立
+    assert!(
+        state.blobs.contains_key(&hash_original),
+        "orphan exists before gc"
+    );
+    let computed = VfsDomain::compute(&state);
+    assert_eq!(computed.unreachable_blob_count, 1);
+    assert_eq!(computed.unreachable_blob_bytes, "original".len());
+
+    // 3. GcBlobs アクション：guard が通り、孤立 blob が除去される
+    let gc_action = VfsAction::GcBlobs {};
+    VfsDomain::check_guard(&state, &computed, &gc_action).expect("guard passes when blobs exist");
+
+    let out = VfsDomain::transition(&state, &gc_action);
+    let result = out.read_result.expect("gc returns read_result");
+    assert_eq!(result["collected_blobs"], 1);
+    assert_eq!(result["freed_bytes"], "original".len() as u64);
+
+    let after_gc = out.new_state;
+    assert!(
+        !after_gc.blobs.contains_key(&hash_original),
+        "orphan blob removed"
+    );
+    assert_eq!(
+        after_gc.content("a.txt"),
+        Some("revised"),
+        "live content preserved"
+    );
+    let after_computed = VfsDomain::compute(&after_gc);
+    assert_eq!(after_computed.unreachable_blob_count, 0);
+    assert_eq!(after_computed.unreachable_blob_bytes, 0);
+
+    // 4. GcBlobs の guard は孤立がないと失敗する
+    assert!(
+        VfsDomain::check_guard(&after_gc, &after_computed, &gc_action).is_err(),
+        "guard fails when no unreachable blobs"
+    );
+}
+
+#[test]
+fn gc_blobs_keeps_persisted_ancestor_hashes() {
+    // persisted に残っているハッシュは GC で消してはならない（3方向マージの共通祖先として使う）
+    let mut state = VfsDomain::initial_state();
+    state = apply(&state, &write("a.txt", "v1", None)).expect("write v1");
+    let hash_v1 = content_hash("v1");
+
+    // mount ＆ 疑似 flush: persisted に hash_v1 を登録する
+    // apply_effect_result で Flushed を適用すると persisted が更新される
+    let flushed = VfsDomain::apply_effect_result(
+        &state,
+        VfsEffectResult::Flushed {
+            written: vec![("a.txt".to_string(), hash_v1.clone())],
+            deleted: vec![],
+        },
+    );
+    assert_eq!(flushed.persisted.get("a.txt"), Some(&hash_v1));
+
+    // 次に a.txt を上書きして persisted の v1 ハッシュを孤立させない状況を作る
+    // persisted["a.txt"] == hash_v1 なので、blobs[hash_v1] はまだ必要
+    let updated = apply(&flushed, &write("a.txt", "v2", Some(hash_v1.clone()))).expect("write v2");
+
+    // 現時点: files["a.txt"] = hash_v2, persisted["a.txt"] = hash_v1
+    // → hash_v1 は persisted から参照されているので GC してはならない
+    let computed = VfsDomain::compute(&updated);
+    assert_eq!(
+        computed.unreachable_blob_count, 0,
+        "persisted hash must not be treated as unreachable"
+    );
+
+    // GcBlobs の guard が孤立なしで失敗することを確認
+    assert!(
+        VfsDomain::check_guard(&updated, &computed, &VfsAction::GcBlobs {}).is_err(),
+        "guard fails: nothing to collect"
+    );
+}
+
+#[test]
+fn apply_effect_result_auto_gcs_after_mount_replace() {
+    // Mount（Loaded）後は旧 blob が自動 GC される
+    let mut state = VfsDomain::initial_state();
+    state = apply(&state, &write("old.txt", "OLD", None)).expect("write old");
+    let hash_old = content_hash("OLD");
+    assert!(state.blobs.contains_key(&hash_old));
+
+    // Loaded で VFS を差し替え（old.txt は new.txt に置換）
+    let mounted = VfsDomain::apply_effect_result(
+        &state,
+        VfsEffectResult::Loaded {
+            root: "/mnt".to_string(),
+            files: vec![("new.txt".into(), "NEW".into())],
+            skipped: vec![],
+        },
+    );
+    // 自動 GC により旧 blob は除去されているはず
+    assert!(
+        !mounted.blobs.contains_key(&hash_old),
+        "old blob auto-GC'd after mount"
+    );
+    assert_eq!(mounted.content("new.txt"), Some("NEW"));
+    let computed = VfsDomain::compute(&mounted);
+    assert_eq!(computed.unreachable_blob_count, 0);
+}
+
+#[test]
+fn parse_mcp_call_handles_gc_blobs() {
+    assert_eq!(
+        VfsDomain::parse_mcp_call("vfs.gc_blobs", serde_json::Value::Null),
+        Ok(VfsAction::GcBlobs {})
+    );
+    assert_eq!(
+        VfsDomain::parse_mcp_call("vfs.gc_blobs", serde_json::json!({})),
+        Ok(VfsAction::GcBlobs {})
+    );
+}
