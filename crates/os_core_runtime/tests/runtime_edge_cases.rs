@@ -682,8 +682,15 @@ async fn mcp_router_meta_tools_reflect_shadow_branch_and_approval_gate() {
         .await;
     let d = structured(&diff);
     assert_eq!(d["status"], "AwaitingApproval");
-    assert_eq!(d["awaiting_approval"]["risk_score"], 85);
-    assert!(!d["diff"]["entries"].as_array().unwrap().is_empty());
+    // 基本スコア 85 は動的リスク評価（未知宛先など）で引き上げられることはあっても下がらない
+    let risk = d["awaiting_approval"]["risk_score"]
+        .as_u64()
+        .expect("risk_score must be a number");
+    assert!(risk >= 85, "risk_score = {risk}");
+    assert_eq!(
+        d["diff"]["entries"][0]["path"], "/workspace/release_note",
+        "diff must contain the release note change"
+    );
 
     // Secure Chrome は View IR の最後尾に配置される
     let view = resource_body(

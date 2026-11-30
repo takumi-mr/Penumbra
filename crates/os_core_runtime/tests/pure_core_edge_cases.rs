@@ -528,7 +528,7 @@ fn revision_diff_and_transition_output_basics() {
         before: None,
         after: Some("1".to_string()),
     });
-    assert!(!diff.is_empty());
+    assert_eq!(diff.entries.len(), 1);
 
     let state = WorkspaceDomain::initial_state();
     let out = WorkspaceDomain::transition(
@@ -572,6 +572,7 @@ fn shadow(status: BranchStatus, with_pending: bool) -> ShadowBranch<WorkspaceDom
         draft_computed: computed,
         action_log: Vec::new(),
         pending_effect: pending,
+        escalation: None,
         diff: StateDiff::default(),
         status,
     }
@@ -589,7 +590,10 @@ fn snapshot_with(branches: Vec<ShadowBranch<WorkspaceDomain>>) -> Snapshot<Works
         },
         main_state: state,
         main_computed: computed,
-        shadow_branches: branches.into_iter().map(|b| (b.branch_id, b)).collect(),
+        shadow_branches: branches
+            .into_iter()
+            .map(|b| (b.branch_id, Box::new(b)))
+            .collect(),
     }
 }
 
@@ -662,8 +666,9 @@ fn dispatch_outcome_clone_preserves_every_variant() {
         },
         DispatchOutcome::AwaitingApproval {
             branch_id,
-            effect_id,
+            effect_id: Some(effect_id),
             risk_score: 50,
+            risk_factors: Vec::new(),
             summary: "s".to_string(),
             diff: StateDiff::default(),
             side_effect: SideEffectLevel::Irreversible,
