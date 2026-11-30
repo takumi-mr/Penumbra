@@ -468,7 +468,11 @@ async fn component_compile_link_and_entry_errors() {
         .sandbox
         .precompile_component(GuestBuilder::new().build().as_bytes())
         .expect("precompile");
-    assert!(!aot.is_empty());
+    assert_ne!(
+        aot,
+        Vec::<u8>::new(),
+        "precompiled artifact must not be empty"
+    );
 
     let config = || ComponentRunConfig {
         fuel_limit: 1_000_000,
