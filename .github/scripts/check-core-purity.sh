@@ -1,18 +1,37 @@
 #!/usr/bin/env bash
-# Verify that the pure core crates do not (transitively) depend on async
-# runtimes, I/O-heavy runtimes or rendering stacks (ADR-0030).
+# Verify the crate dependency layering (ADR-0030, ADR-0033).
+#
+#   penumbra_capability <- penumbra_core <- penumbra_store <- {penumbra_vfs, penumbra_wasm, penumbra_mcp} <- os_core_runtime
+#
+# - Pure core crates must not (transitively) depend on async runtimes,
+#   parallel runtimes or rendering stacks.
+# - Runtime-layer crates must not depend on rendering / HTTP stacks, on
+#   their siblings, or on anything above them.
 # Usage: bash .github/scripts/check-core-purity.sh
 set -euo pipefail
 
-PURE_CRATES=(penumbra_capability penumbra_core)
-FORBIDDEN=(tokio tokio-util rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber)
+PURE_FORBIDDEN="tokio tokio-util rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber"
+UPPER_LAYERS="penumbra_store penumbra_vfs penumbra_wasm penumbra_mcp os_core_runtime"
+RUNTIME_FORBIDDEN="wgpu winit taffy hyper rustls tracing-subscriber os_core_runtime"
+
+# crate|space-separated forbidden packages
+RULES=(
+  "penumbra_capability|$PURE_FORBIDDEN $UPPER_LAYERS penumbra_core"
+  "penumbra_core|$PURE_FORBIDDEN $UPPER_LAYERS"
+  "penumbra_store|$RUNTIME_FORBIDDEN wasmtime penumbra_vfs penumbra_wasm penumbra_mcp"
+  "penumbra_vfs|$RUNTIME_FORBIDDEN wasmtime penumbra_wasm penumbra_mcp"
+  "penumbra_wasm|$RUNTIME_FORBIDDEN penumbra_vfs penumbra_mcp"
+  "penumbra_mcp|$RUNTIME_FORBIDDEN wasmtime penumbra_vfs penumbra_wasm"
+)
 
 status=0
-for crate in "${PURE_CRATES[@]}"; do
+for rule in "${RULES[@]}"; do
+  crate="${rule%%|*}"
+  forbidden="${rule#*|}"
   deps=$(cargo tree -p "$crate" -e normal --prefix none --format '{p}' | awk '{print $1}' | sort -u)
-  for bad in "${FORBIDDEN[@]}"; do
+  for bad in $forbidden; do
     if grep -qx "$bad" <<<"$deps"; then
-      echo "::error::$crate must not depend on '$bad' (ADR-0030). Path:"
+      echo "::error::$crate must not depend on '$bad' (ADR-0030 / ADR-0033). Path:"
       cargo tree -p "$crate" -e normal -i "$bad" || true
       status=1
     fi
@@ -20,6 +39,6 @@ for crate in "${PURE_CRATES[@]}"; do
 done
 
 if [ "$status" -eq 0 ]; then
-  echo "Core purity OK: ${PURE_CRATES[*]} are free of ${FORBIDDEN[*]}."
+  echo "Crate layering OK: ${#RULES[@]} crates checked (pure core + runtime layer)."
 fi
 exit "$status"

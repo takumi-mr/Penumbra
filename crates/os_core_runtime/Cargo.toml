@@ -9,20 +9,18 @@ license.workspace = true
 os_ui_macros = { path = "../os_ui_macros" }
 penumbra_capability = { path = "../core/penumbra_capability" }
 penumbra_core = { path = "../core/penumbra_core" }
+penumbra_mcp = { path = "../mcp/penumbra_mcp" }
+penumbra_store = { path = "../runtime/penumbra_store" }
+penumbra_vfs = { path = "../domains/penumbra_vfs" }
+penumbra_wasm = { path = "../sandbox/penumbra_wasm" }
 tokio.workspace = true
 tokio-util.workspace = true
-rayon.workspace = true
-arc-swap.workspace = true
 imbl.workspace = true
 taffy.workspace = true
-diffy.workspace = true
 wgpu.workspace = true
 winit.workspace = true
-wasmtime.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-hmac.workspace = true
-sha2.workspace = true
 hex.workspace = true
 uuid.workspace = true
 thiserror.workspace = true
@@ -38,6 +36,8 @@ rustls.workspace = true
 tokio-rustls.workspace = true
 
 [dev-dependencies]
+arc-swap.workspace = true
+wasmtime.workspace = true
 rcgen.workspace = true
 
 [lints]

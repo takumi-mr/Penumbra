@@ -9,14 +9,14 @@
 //! `Instance::get_typed_func` で WIT の関数シグネチャを手動で結線する。
 //! WIT 側を変更した場合は、本ファイルの `MCP_INTERFACE` / `func_wrap` の型を必ず同期すること。
 
-use crate::capability::CapabilityToken;
-use crate::core_types::StateDomain;
-use crate::runtime_model::{BranchId, DispatchOutcome};
-use crate::store::StoreHandle;
-use crate::wasm_sandbox::{
+use crate::sandbox::{
     HOST_RC_INTERNAL_ERROR, HOST_RC_PARSE_ERROR, WasmSandboxEngine, WasmSandboxError,
     store_error_code,
 };
+use penumbra_capability::CapabilityToken;
+use penumbra_core::core_types::StateDomain;
+use penumbra_core::runtime_model::{BranchId, DispatchOutcome};
+use penumbra_store::StoreHandle;
 use serde::{Deserialize, Serialize};
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Store, StoreContextMut, Trap};

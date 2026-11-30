@@ -1,0 +1,24 @@
+[package]
+name = "penumbra_vfs"
+description = "In-memory copy-on-write VFS overlay as a StateDomain with three-way merge on rebase."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_core = { path = "../../core/penumbra_core" }
+penumbra_store = { path = "../../runtime/penumbra_store" }
+os_ui_macros = { path = "../../os_ui_macros" }
+tokio.workspace = true
+tokio-util.workspace = true
+imbl.workspace = true
+diffy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+
+[lints]
+workspace = true

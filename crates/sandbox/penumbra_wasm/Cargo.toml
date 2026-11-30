@@ -1,0 +1,20 @@
+[package]
+name = "penumbra_wasm"
+description = "Wasmtime sandbox (core modules and Component Model guests) with fuel limits and host-held capabilities."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_core = { path = "../../core/penumbra_core" }
+penumbra_store = { path = "../../runtime/penumbra_store" }
+tokio.workspace = true
+wasmtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

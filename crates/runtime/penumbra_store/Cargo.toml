@@ -1,0 +1,22 @@
+[package]
+name = "penumbra_store"
+description = "Single-writer OsCoreStore event loop, auto-rebase, effect execution and lock-free snapshot reads."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_core = { path = "../../core/penumbra_core" }
+tokio.workspace = true
+tokio-util.workspace = true
+rayon.workspace = true
+arc-swap.workspace = true
+imbl.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

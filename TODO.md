@@ -20,10 +20,12 @@
 
 - [x] `refactor/core-crate-split`: `penumbra_capability` / `penumbra_core` の切り出し、`StateDomain` から `execute_effect` を `EffectExecutor` へ分離、`task core-purity` の CI 組み込み
 - [x] `refactor/macro-core-paths`: `os_ui_macros` の生成パスを `crate::core_types::` から `::penumbra_core::` へ変更し、`core` 引数で上書き可能にする（外部クレートからマクロを使えるようにする、[ADR-0032](docs/adr/0032-macros-reference-core-types-via-penumbra-core.md)）
-- [ ] `refactor/runtime-crate-split`: `penumbra_store`（store・workers・Envelope・EffectExecutor）/ `penumbra_vfs` / `penumbra_wasm` / `penumbra_mcp` の切り出し
+- [x] `refactor/runtime-crate-split`: `penumbra_store`（store・workers・Envelope・EffectExecutor）/ `penumbra_vfs` / `penumbra_wasm` / `penumbra_mcp` の切り出しと層チェックの拡張（[ADR-0033](docs/adr/0033-extract-runtime-layer-crates.md)）
+- [ ] `refactor/net-crate-split`: `l7_gateway` を `penumbra_net` へ切り出し（M4 の QUIC / gRPC 同期もここに載せる）
+- [ ] `refactor/console-crate-split`: `approval_console` の置き場所を決めて切り出し（`bins/penumbrad` 側か独立クレートか）
 - [ ] `refactor/ui-crate-split`: `penumbra_scene`（layout_engine・scene_ir）/ `penumbra_compositor`（wgpu・frame_snapshot は `testing` feature）/ `penumbra_shell`（winit）の切り出し、デモを `examples/` へ移動
 - [ ] `refactor/miri-and-tests`: Miri 対象を純粋クレートに限定、統合テストを単一バイナリへ集約
-  - **優先度高**: Windows ローカルでは `task miri` が `cargo uses an argfile to invoke rustc, which is not supported by cargo-miri` で失敗する（nightly cargo の build-dir 構成で依存ごとに `-L` が付き、wasmtime / wgpu をリンクするテストのコマンドラインが 32K 文字を超えるため）。CI（Linux）は影響なし。当面の回避策は短い `CARGO_TARGET_DIR` を指定するか WSL で実行すること
+  - **優先度高**: Windows ローカルでは `task miri` が `cargo uses an argfile to invoke rustc, which is not supported by cargo-miri` で失敗する（nightly cargo の build-dir 構成で依存ごとに `-L` が付き、wasmtime / wgpu をリンクするテストのコマンドラインが 32K 文字を超えるため）。CI（Linux）は影響なし。L7 Gateway（#24）で依存が増えたため、短い `CARGO_TARGET_DIR` を指定しても超過する（`-L` 220 個・約 35K 文字）。当面は CI の `Miri UB Check` か WSL / Linux で実行すること
 - [ ] `refactor/remove-runtime-facade`: `os_core_runtime` の再エクスポート用ファサードを廃止し、`bins/penumbrad` へ置換
 
 ---

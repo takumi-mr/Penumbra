@@ -1,7 +1,7 @@
-use crate::capability::{CapabilityToken, SideEffectLevel};
-use crate::core_types::StateDomain;
-use crate::runtime_model::{BranchId, DispatchOutcome};
-use crate::store::StoreHandle;
+use penumbra_capability::{CapabilityToken, SideEffectLevel};
+use penumbra_core::core_types::StateDomain;
+use penumbra_core::runtime_model::{BranchId, DispatchOutcome};
+use penumbra_store::StoreHandle;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};

@@ -16,6 +16,11 @@ ai-native-os/
 │   │   ├── penumbra_capability/    # CapabilityToken(Macaroon), SideEffectLevel, CapabilityManifest
 │   │   └── penumbra_core/          # StateDomain, HLC, StateDiff, ShadowBranch, Snapshot, RiskPolicy
 │   │
+│   ├── runtime/penumbra_store/     # 単一イベントループ(OsCoreStore), Envelope, EffectExecutor, 自動リベース, Tokio Effect委譲, Rayon並列評価・MCPロックフリー読取(workers)
+│   ├── domains/penumbra_vfs/       # VFS CoW オーバーレイ（VfsDomain）
+│   ├── sandbox/penumbra_wasm/      # Wasmtime AOTエンジン, Capability注入ホスト関数, Fuel制限, Component Model（wit/penumbra-os.wit）
+│   ├── mcp/penumbra_mcp/           # JSON-RPC 2.0 MCP ルーター, 動的ツールフィルタリング
+│   │
 │   ├── os_ui_macros/               # Procedural Macro (#[ui_component])
 │   │   ├── Cargo.toml              # syn, quote, proc-macro2
 │   │   └── src/
@@ -30,9 +35,6 @@ ai-native-os/
 │       ├── Cargo.toml
 │       └── src/
 │           ├── main.rs             # ブートシーケンス（Store / Compositor / Wasm / Sync起動）
-│           ├── store.rs            # 単一イベントループ(OsCoreStore), Envelope, EffectExecutor, 自動リベース, Tokio Effect委譲
-│           ├── workers.rs          # Rayon並列評価, 純粋Transition, MCPロックフリー読取
-│           ├── wasm_sandbox.rs     # Wasmtime AOTエンジン, Capability注入ホスト関数, Fuel制限
 │           ├── layout_engine.rs    # Taffy Retained Tree, Flexbox解決, ヒットテスト逆変換
 │           ├── scene_ir.rs         # Main/Shadow差分抽出, QuadInstance, Secure Chrome強制注入
 │           ├── gpu_compositor.rs   # wgpu HAL初期化, 120Hz Dirty-Rect描画ループ

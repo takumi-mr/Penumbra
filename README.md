@@ -40,13 +40,13 @@ Penumbra/
     ├── core/                          # 純粋コア（tokio・I/O・描画系に非依存、ADR-0030）
     │   ├── penumbra_capability/       # Macaroon CapabilityToken・縮小委譲・Manifest
     │   └── penumbra_core/             # StateDomain trait・HLC・ShadowBranch・Snapshot・RiskPolicy
+    ├── runtime/penumbra_store/        # 単一イベントループ OsCoreStore・EffectExecutor・自動リベース・Rayon/ArcSwap workers
+    ├── domains/penumbra_vfs/          # VFS CoW オーバーレイ（VfsDomain・3方向マージ）
+    ├── sandbox/penumbra_wasm/         # Wasmtime Fuel制限・Capabilityホスト封じ込め・Component Model（wit/）
+    ├── mcp/penumbra_mcp/              # JSON-RPC 2.0 MCPルーター・動的ツールフィルタリング
     ├── os_ui_macros/                  # Dual Projection Procedural Macro
-    └── os_core_runtime/               # OSコアランタイム本体（コアを再エクスポートする移行用ファサードを含む）
+    └── os_core_runtime/               # 統合バイナリ・UI/コンポジタ・L7 Gateway（分離済みクレートを再エクスポートする移行用ファサードを含む）
         ├── src/
-        │   ├── store.rs               # 単一イベントループ OsCoreStore・EffectExecutor・Envelope・自動リベース
-        │   ├── workers.rs             # Rayon 並列 Computed・ArcSwap ロックフリー読取
-        │   ├── wasm_sandbox.rs        # Wasmtime Fuel制限・Capabilityホスト封じ込めゲートウェイ
-        │   ├── mcp_router.rs          # JSON-RPC 2.0 MCPルーター・動的ツールフィルタリング
         │   ├── demo_domain.rs         # リファレンスドメイン (WorkspaceDomain)
         │   └── main.rs                # ブートデモ & --mcp-stdio サーバー
         └── tests/

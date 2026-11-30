@@ -1,7 +1,7 @@
-use crate::capability::CapabilityToken;
-use crate::core_types::StateDomain;
-use crate::runtime_model::{BranchId, DispatchOutcome, StoreError};
-use crate::store::StoreHandle;
+use penumbra_capability::CapabilityToken;
+use penumbra_core::core_types::StateDomain;
+use penumbra_core::runtime_model::{BranchId, DispatchOutcome, StoreError};
+use penumbra_store::StoreHandle;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use wasmtime::{Caller, Config, Engine, Linker, Module, Store, Trap};

@@ -39,3 +39,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0030](0030-split-pure-core-into-dependency-layered-crates.md) | Split the pure core into dependency-layered crates | Accepted |
 | [0031](0031-semantic-l7-gateway.md) | Semantic L7 gateway with TLS termination, method/argument capability checks, and `.proto`-to-MCP projection | Accepted |
 | [0032](0032-macros-reference-core-types-via-penumbra-core.md) | Procedural macros reference core types via `::penumbra_core` | Accepted |
+| [0033](0033-extract-runtime-layer-crates.md) | Extract the runtime-layer crates and enforce their layering | Accepted |

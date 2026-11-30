@@ -1,7 +1,7 @@
-use crate::capability::{CapabilityToken, current_time_ms};
-use crate::core_types::{McpToolSpec, StateDomain, ViewNodeIr};
-use crate::runtime_model::{BranchId, Snapshot};
 use arc_swap::ArcSwap;
+use penumbra_capability::{CapabilityToken, current_time_ms};
+use penumbra_core::core_types::{McpToolSpec, StateDomain, ViewNodeIr};
+use penumbra_core::runtime_model::{BranchId, Snapshot};
 #[cfg(not(miri))]
 use rayon::prelude::*;
 use std::sync::Arc;
