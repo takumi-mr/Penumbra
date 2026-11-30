@@ -1,0 +1,25 @@
+[package]
+name = "os_core_runtime"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+os_ui_macros = { path = "../os_ui_macros" }
+tokio.workspace = true
+tokio-util.workspace = true
+rayon.workspace = true
+arc-swap.workspace = true
+im.workspace = true
+wasmtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+hex.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,588 @@
+use os_core_runtime::capability::{
+    CapabilityAuthority, CapabilityCheckRequest, CapabilityError, CapabilityManifest, Caveat,
+    SideEffectLevel, current_time_ms,
+};
+use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
+use os_core_runtime::mcp_router::{JsonRpcRequest, McpRouter};
+use os_core_runtime::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
+use os_core_runtime::store::OsCoreStore;
+use os_core_runtime::wasm_sandbox::{
+    GuestRunConfig, HOST_RC_AWAITING_APPROVAL, HOST_RC_CAPABILITY_DENIED, HOST_RC_OK,
+    WasmSandboxEngine, WasmSandboxError,
+};
+use serde_json::json;
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use tokio::time::{Duration, timeout};
+
+fn full_workspace_manifest(subject: &str) -> CapabilityManifest {
+    CapabilityManifest {
+        task_name: "Integration Test".to_string(),
+        justification: "Test workspace operations".to_string(),
+        requested_subject: subject.to_string(),
+        requested_actions: [
+            "workspace.inspect_summary",
+            "workspace.add_task",
+            "workspace.toggle_task",
+            "workspace.set_release_note",
+            "workspace.set_lock",
+            "workspace.publish_release",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect(),
+        resource_prefix: "/workspace".to_string(),
+        max_side_effect: SideEffectLevel::Irreversible,
+        ttl_ms: 60_000,
+        max_effect_budget: 20,
+    }
+}
+
+#[test]
+fn capability_macaroon_attenuation_and_tamper_detection() {
+    let auth = CapabilityAuthority::new_ephemeral("kernel");
+    let root = auth.approve_manifest(&full_workspace_manifest("parent-agent"));
+
+    // 1. 正常な縮小委譲（副作用レベル・リソース・サブジェクト・予算を狭める）
+    let sub = root
+        .attenuate(Caveat::MaxSideEffect(SideEffectLevel::Reversible))
+        .expect("narrow side effect")
+        .attenuate(Caveat::ResourcePrefix("/workspace/tasks".to_string()))
+        .expect("narrow resource")
+        .attenuate(Caveat::MaxEffectBudget(3))
+        .expect("narrow budget")
+        .attenuate(Caveat::BoundSubject("child-agent".to_string()))
+        .expect("bind subject");
+
+    // 許可範囲内リクエストは通過
+    let ok_req = CapabilityCheckRequest {
+        caller_subject: "child-agent",
+        action: "workspace.add_task",
+        resource: "/workspace/tasks/T-9",
+        side_effect: SideEffectLevel::Reversible,
+        cost: 1,
+        used_budget: 0,
+        now_ms: current_time_ms(),
+    };
+    assert!(auth.verify(&sub, &ok_req).is_ok());
+
+    // 縮小された副作用上限超過は拒否
+    let irrev_req = CapabilityCheckRequest {
+        side_effect: SideEffectLevel::Irreversible,
+        ..ok_req.clone()
+    };
+    assert!(matches!(
+        auth.verify(&sub, &irrev_req),
+        Err(CapabilityError::SideEffectExceeded { .. })
+    ));
+
+    // リソーススコープ外は拒否
+    let out_of_scope_req = CapabilityCheckRequest {
+        resource: "/workspace/release_note",
+        ..ok_req.clone()
+    };
+    assert!(matches!(
+        auth.verify(&sub, &out_of_scope_req),
+        Err(CapabilityError::ResourceOutOfScope { .. })
+    ));
+
+    // 予算超過は拒否
+    let over_budget_req = CapabilityCheckRequest {
+        used_budget: 3,
+        cost: 1,
+        ..ok_req.clone()
+    };
+    assert!(matches!(
+        auth.verify(&sub, &over_budget_req),
+        Err(CapabilityError::BudgetExceeded { .. })
+    ));
+
+    // 2. 権限拡張しようとした attenuation は拒否
+    assert!(matches!(
+        sub.attenuate(Caveat::MaxSideEffect(SideEffectLevel::Irreversible)),
+        Err(CapabilityError::InvalidAttenuation(_))
+    ));
+    assert!(matches!(
+        sub.attenuate(Caveat::ResourcePrefix("/workspace".to_string())),
+        Err(CapabilityError::InvalidAttenuation(_))
+    ));
+
+    // 3. トークン改ざんは HMAC チェーン検証で物理拒否
+    let mut forged = sub.clone();
+    forged.caveats.pop();
+    assert!(matches!(
+        auth.verify(&forged, &ok_req),
+        Err(CapabilityError::InvalidSignature)
+    ));
+}
+
+#[tokio::test]
+async fn shadow_branch_isolation_auto_rebase_and_conflict_detection() {
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let mut events = store.subscribe_events();
+    let token = auth.approve_manifest(&full_workspace_manifest("ai-1"));
+
+    // 1. AI が Reversible 操作を実行 -> ShadowBranch に隔離、Main は無傷
+    let out = store
+        .dispatch_agent(
+            "ai-1",
+            token.clone(),
+            None,
+            WorkspaceAction::SetReleaseNote {
+                note: "Draft v1".to_string(),
+            },
+        )
+        .await
+        .expect("shadow action");
+    let branch_id = match out {
+        DispatchOutcome::IsolatedInShadow {
+            branch_id, diff, ..
+        } => {
+            assert_eq!(diff.entries.len(), 1);
+            branch_id
+        }
+        other => panic!("expected IsolatedInShadow, got {other:?}"),
+    };
+    assert_eq!(store.snapshot().main_state.release_note, "");
+
+    // 2. AI が Irreversible 操作を要求 -> 承認待ちで凍結
+    let out2 = store
+        .dispatch_agent(
+            "ai-1",
+            token.clone(),
+            Some(branch_id),
+            WorkspaceAction::PublishRelease {
+                version: "1.0.0".to_string(),
+                target_endpoint: "https://prod.local".to_string(),
+            },
+        )
+        .await
+        .expect("irreversible should freeze");
+    assert!(matches!(out2, DispatchOutcome::AwaitingApproval { .. }));
+
+    // 凍結中のブランチへ追加アクションを送ると BranchFrozen で拒否される
+    let frozen_err = store
+        .dispatch_agent(
+            "ai-1",
+            token.clone(),
+            Some(branch_id),
+            WorkspaceAction::SetReleaseNote {
+                note: "sneaky edit".to_string(),
+            },
+        )
+        .await;
+    assert!(matches!(frozen_err, Err(StoreError::BranchFrozen(_))));
+
+    // 3. 人間が並行して無関係な低優先度タスクを Main に追加 -> 自動リベース成功！
+    store
+        .dispatch_human(
+            "human-1",
+            WorkspaceAction::AddTask {
+                id: "T-low".to_string(),
+                title: "Update README".to_string(),
+                priority: 1,
+            },
+        )
+        .await
+        .expect("human update");
+
+    let snap = store.snapshot();
+    assert!(snap.shadow_branches.contains_key(&branch_id));
+    let rebased = snap.shadow_branches.get(&branch_id).unwrap();
+    assert_eq!(rebased.base_revision, snap.revision);
+    assert!(rebased.draft_state.tasks.contains_key("T-low"));
+    assert_eq!(rebased.draft_state.release_note, "Draft v1");
+
+    // 4. 人間が高優先度未完了タスクを追加 -> publish の guard 前提が崩れ、自動リベースで Conflict 破棄！
+    store
+        .dispatch_human(
+            "human-1",
+            WorkspaceAction::AddTask {
+                id: "T-blocker".to_string(),
+                title: "Critical security bug".to_string(),
+                priority: 5,
+            },
+        )
+        .await
+        .expect("human adds blocker");
+
+    assert!(
+        !store.snapshot().shadow_branches.contains_key(&branch_id),
+        "conflicted shadow branch must be discarded"
+    );
+
+    // BranchConflicted イベントが通知されていることを確認
+    let mut saw_conflict = false;
+    while let Ok(ev) = events.try_recv() {
+        if let StoreEvent::BranchConflicted { branch_id: bid, .. } = ev {
+            if bid == branch_id {
+                saw_conflict = true;
+            }
+        }
+    }
+    assert!(saw_conflict, "expected StoreEvent::BranchConflicted");
+
+    store.shutdown().await;
+    let _ = handle.await;
+}
+
+#[tokio::test]
+async fn approve_commits_atomically_and_runs_async_effect_while_reject_rolls_back() {
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let mut events = store.subscribe_events();
+    let token = auth.approve_manifest(&full_workspace_manifest("ai-2"));
+
+    // Branch A: 作成後に却下（ゼロコストロールバック）
+    let DispatchOutcome::IsolatedInShadow {
+        branch_id: b_reject,
+        ..
+    } = store
+        .dispatch_agent(
+            "ai-2",
+            token.clone(),
+            None,
+            WorkspaceAction::SetReleaseNote {
+                note: "Will be rejected".to_string(),
+            },
+        )
+        .await
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    store.reject_branch("human-1", b_reject).await.unwrap();
+    assert!(store.snapshot().shadow_branches.is_empty());
+    assert_eq!(store.snapshot().main_state.release_note, "");
+
+    // Branch B: 編集 + 不可逆リリース -> 承認 -> 非同期 Effect 完了
+    let DispatchOutcome::IsolatedInShadow {
+        branch_id: b_approve,
+        ..
+    } = store
+        .dispatch_agent(
+            "ai-2",
+            token.clone(),
+            None,
+            WorkspaceAction::SetReleaseNote {
+                note: "Approved release".to_string(),
+            },
+        )
+        .await
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    store
+        .dispatch_agent(
+            "ai-2",
+            token.clone(),
+            Some(b_approve),
+            WorkspaceAction::PublishRelease {
+                version: "2.0.0".to_string(),
+                target_endpoint: "https://cdn.local".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let approve_out = store
+        .approve_branch("human-1", b_approve, None)
+        .await
+        .unwrap();
+    let dispatched_id = match approve_out {
+        DispatchOutcome::Approved {
+            dispatched_effect, ..
+        } => dispatched_effect.expect("effect must be dispatched"),
+        other => panic!("unexpected outcome: {other:?}"),
+    };
+
+    // 非同期 Effect 完了を待機
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if let Ok(StoreEvent::EffectCompleted { effect_id, .. }) = events.recv().await {
+                if effect_id == dispatched_id {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("async effect should finish within timeout");
+
+    let snap = store.snapshot();
+    assert_eq!(snap.main_state.release_note, "Approved release");
+    assert_eq!(snap.main_state.published_releases.len(), 1);
+    assert_eq!(snap.main_state.published_releases[0].version, "2.0.0");
+
+    store.shutdown().await;
+    let _ = handle.await;
+}
+
+#[tokio::test]
+async fn dual_projection_guarantees_ui_and_mcp_guard_equivalence() {
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let full_token = auth.approve_manifest(&full_workspace_manifest("ai-dual"));
+
+    let assert_ui_mcp_match = |view_label: &str| {
+        let view = store.read_view();
+        let mcp_tools = view.active_mcp_tools(&full_token, None);
+        let ui_root = view.project_view();
+        let main_panel = &ui_root.children[0];
+
+        let mcp_enabled: BTreeSet<String> = mcp_tools.into_iter().map(|t| t.name).collect();
+        let ui_enabled: BTreeSet<String> = main_panel
+            .children
+            .iter()
+            .filter(|n| n.enabled)
+            .map(|n| n.id.trim_start_matches("btn:").to_string())
+            .collect();
+
+        assert_eq!(
+            mcp_enabled, ui_enabled,
+            "Dual Projection mismatch at stage: {view_label}"
+        );
+    };
+
+    // 初期状態（release_note 空なので publish_release は両方無効）
+    assert_ui_mcp_match("initial_empty_note");
+    assert!(
+        !store
+            .read_view()
+            .active_mcp_tools(&full_token, None)
+            .iter()
+            .any(|t| t.name == "workspace.publish_release")
+    );
+
+    // release_note を入力 -> publish_release が UI/MCP 両方で同時に有効化
+    store
+        .dispatch_human(
+            "human",
+            WorkspaceAction::SetReleaseNote {
+                note: "Ready".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_ui_mcp_match("note_filled");
+    assert!(
+        store
+            .read_view()
+            .active_mcp_tools(&full_token, None)
+            .iter()
+            .any(|t| t.name == "workspace.publish_release")
+    );
+
+    // workspace をロック -> 編集系・publish 系すべてが UI/MCP 両方で同時に無効化
+    store
+        .dispatch_human("human", WorkspaceAction::SetWorkspaceLock { locked: true })
+        .await
+        .unwrap();
+    assert_ui_mcp_match("workspace_locked");
+
+    store.shutdown().await;
+    let _ = handle.await;
+}
+
+#[tokio::test]
+async fn wasm_sandbox_capability_confinement_aot_and_fuel_limit() {
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let sandbox = WasmSandboxEngine::new().unwrap();
+
+    // 1. AOT 事前コンパイル + ゲストから Reversible & Irreversible 操作を連続実行
+    let cmd1 = r#"{"tool":"workspace.set_release_note","args":{"note":"from-wasm"}}"#;
+    let cmd2 = r#"{"tool":"workspace.publish_release","args":{"version":"3.0.0","target_endpoint":"https://edge"}}"#;
+    let cmd1_esc = cmd1.replace('\\', "\\\\").replace('"', "\\\"");
+    let cmd2_esc = cmd2.replace('\\', "\\\\").replace('"', "\\\"");
+    let agent_wat = format!(
+        r#"
+        (module
+            (import "os_mcp" "dispatch_action" (func $dispatch (param i32 i32) (result i32)))
+            (import "os_mcp" "read_state" (func $read_state (param i32 i32) (result i32)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "{cmd1_esc}")
+            (data (i32.const 200) "{cmd2_esc}")
+            (func (export "run") (result i32)
+                (local $rc1 i32)
+                (local $state_len i32)
+                (local.set $rc1 (call $dispatch (i32.const 0) (i32.const {len1})))
+                (if (i32.ne (local.get $rc1) (i32.const 0))
+                    (then (return (local.get $rc1)))
+                )
+                (local.set $state_len (call $read_state (i32.const 512) (i32.const 4096)))
+                (if (i32.le_s (local.get $state_len) (i32.const 0))
+                    (then (return (i32.const -99)))
+                )
+                (call $dispatch (i32.const 200) (i32.const {len2}))
+            )
+        )
+    "#,
+        len1 = cmd1.len(),
+        len2 = cmd2.len()
+    );
+
+    let aot_bytes = sandbox.precompile(agent_wat.as_bytes()).unwrap();
+    // SAFETY: `aot_bytes` は直前に同一 `WasmSandboxEngine::precompile` で生成された信頼済みバイト列。
+    let module = unsafe { sandbox.load_precompiled(&aot_bytes).unwrap() };
+
+    // 1a. Reversible までに縮小されたトークンを渡すと、2番目の Irreversible 呼び出しがホスト境界で拒否される
+    let root_token = auth.approve_manifest(&full_workspace_manifest("wasm-bot"));
+    let restricted = root_token
+        .attenuate(Caveat::MaxSideEffect(SideEffectLevel::Reversible))
+        .unwrap();
+    let rep_denied = sandbox
+        .run_guest(
+            module.clone(),
+            GuestRunConfig {
+                fuel_limit: 100_000,
+                agent_id: "wasm-bot".to_string(),
+                bound_token: restricted,
+                initial_branch: None,
+                entry_fn: "run".to_string(),
+            },
+            store.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rep_denied.return_code, HOST_RC_CAPABILITY_DENIED);
+    assert_eq!(rep_denied.dispatched_count, 2);
+
+    // 1b. フル権限トークンなら 1番目=OK(0), 2番目=AwaitingApproval(1) で凍結
+    let rep_ok = sandbox
+        .run_guest(
+            module,
+            GuestRunConfig {
+                fuel_limit: 100_000,
+                agent_id: "wasm-bot".to_string(),
+                bound_token: root_token.clone(),
+                initial_branch: None,
+                entry_fn: "run".to_string(),
+            },
+            store.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rep_ok.return_code, HOST_RC_AWAITING_APPROVAL);
+    assert!(rep_ok.fuel_consumed > 0);
+    assert!(rep_ok.active_branch.is_some());
+
+    // 2. 無限ループ Wasm ゲストは Fuel 上限で決定論的にトラップ
+    let inf_wat = r#"
+        (module
+            (memory (export "memory") 1)
+            (func (export "run") (result i32)
+                (loop $l (br $l))
+                (i32.const 0)
+            )
+        )
+    "#;
+    let inf_mod = sandbox.compile(inf_wat.as_bytes()).unwrap();
+    let err = sandbox
+        .run_guest(
+            inf_mod,
+            GuestRunConfig {
+                fuel_limit: 5_000,
+                agent_id: "wasm-bot".to_string(),
+                bound_token: root_token,
+                initial_branch: None,
+                entry_fn: "run".to_string(),
+            },
+            store.clone(),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        WasmSandboxError::OutOfFuel { fuel_limit: 5_000 }
+    ));
+    let _ = HOST_RC_OK;
+
+    store.shutdown().await;
+    let _ = handle.await;
+}
+
+#[tokio::test]
+async fn mcp_router_jsonrpc_dynamic_filtering_and_tool_call() {
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let router = McpRouter::new(store.clone());
+
+    let token = auth.approve_manifest(&full_workspace_manifest("mcp-client"));
+    let mut branch = None;
+
+    // 1. tools/list: 先頭2つは KVキャッシュ固定化用メタツール、publish_release は guard 未達で除外
+    let list_resp = router
+        .handle_request(
+            "mcp-client",
+            &token,
+            &mut branch,
+            JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: json!(1),
+                method: "tools/list".to_string(),
+                params: json!({}),
+            },
+        )
+        .await;
+    let tools = list_resp.result.unwrap()["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(tools[0]["name"], "os.inspect_state");
+    assert_eq!(tools[1]["name"], "os.get_branch_diff");
+    assert!(
+        !tools
+            .iter()
+            .any(|t| t["name"] == "workspace.publish_release")
+    );
+
+    // 2. tools/call: release_note を設定 -> ShadowBranch が作成される
+    let call_resp = router
+        .handle_request(
+            "mcp-client",
+            &token,
+            &mut branch,
+            JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: json!(2),
+                method: "tools/call".to_string(),
+                params: json!({
+                    "name": "workspace.set_release_note",
+                    "arguments": { "note": "MCP updated note" }
+                }),
+            },
+        )
+        .await;
+    assert!(call_resp.error.is_none());
+    assert!(branch.is_some());
+
+    // 3. 再度 tools/list: ShadowBranch の状態に対して guard が通り、publish_release が動的に出現！
+    let list_resp2 = router
+        .handle_request(
+            "mcp-client",
+            &token,
+            &mut branch,
+            JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: json!(3),
+                method: "tools/list".to_string(),
+                params: json!({}),
+            },
+        )
+        .await;
+    let tools2 = list_resp2.result.unwrap()["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        tools2
+            .iter()
+            .any(|t| t["name"] == "workspace.publish_release")
+    );
+
+    store.shutdown().await;
+    let _ = handle.await;
+}

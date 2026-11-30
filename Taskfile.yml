@@ -1,0 +1,49 @@
+version: '3'
+
+tasks:
+  fmt:
+    desc: Format all Rust code in the workspace
+    cmds:
+      - cargo fmt --all
+
+  fmt-check:
+    desc: Check Rust formatting without modifying files
+    cmds:
+      - cargo fmt --all -- --check
+
+  lint:
+    desc: Run Clippy with strict workspace lints (warnings denied)
+    cmds:
+      - cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    desc: Run all unit and integration tests in the workspace
+    cmds:
+      - cargo test --workspace
+
+  build:
+    desc: Build all crates in the workspace
+    cmds:
+      - cargo build --workspace
+
+  demo:
+    desc: Run the Penumbra OS Core boot demonstration
+    cmds:
+      - cargo run -p os_core_runtime
+
+  mcp:
+    desc: Start the Penumbra MCP JSON-RPC 2.0 stdio server
+    cmds:
+      - cargo run -p os_core_runtime -- --mcp-stdio
+
+  check:
+    desc: Run formatting check, Clippy lints, and tests (pre-PR gate)
+    deps: [fmt-check, lint, test]
+
+  verify:
+    desc: Full verification gate (format, lint, test, and build)
+    cmds:
+      - task: fmt-check
+      - task: lint
+      - task: test
+      - task: build

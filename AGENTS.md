@@ -1,0 +1,140 @@
+# Penumbra — AI-Native OS Development Guidelines (`AGENTS.md`)
+
+本ドキュメントは、Penumbra（AIネイティブOS）リポジトリにおける人間開発者および AI エージェント共通の開発ルール・ワークフロー・品質基準を定義する。
+アーキテクチャの全体設計は `architecture_docs_part1.md` 〜 `architecture_docs_part4.md` を正とする。
+
+---
+
+## 0. アーキテクチャ不変条件（Non-Negotiable Invariants）
+
+機能追加・リファクタリング時は、以下の4原則を絶対に破壊してはならない。
+
+1. **Object-Capability Model（OCap）の徹底**
+   - 暗黙の権限（Ambient Authority）を導入しない。すべての AI 操作は `CapabilityToken` の暗号検証と縮小委譲（Attenuation）を通過させる。
+   - Wasm サンドボックスのゲスト線形メモリに `CapabilityToken` や秘密鍵を絶対に露出させない（ホスト側 `Store` に封じ込める）。
+2. **不変状態（Immutable State）と副作用の完全分離**
+   - `StateDomain::transition` は完全に純粋・決定論的とし、非同期処理・外部 I/O・時刻取得・乱数生成を行わない。
+   - 副作用は必ず `Effect` データとして返し、承認後に非同期ワーカープール（`CancellationToken` 付き）で実行する。
+3. **単一ソースからのデュアル射影（Dual Projection）**
+   - 人間向け UI（`ViewNodeIr` の `enabled`）と AI 向け MCP（`McpToolSpec` の `guard_passed`）の判定条件を二重管理しない。必ず `os_ui_macros` により同一 AST 式から同時生成する。
+4. **トランザクション分離と人間中心の最終承認（Human-in-the-Loop）**
+   - AI の `Reversible` 操作は `ShadowBranch` に隔離し、`Main` を直接変更しない。
+   - `Irreversible` 操作は即実行を停止して `ShadowBranch` を凍結し、カーネル保護 UI（`Secure Chrome` / Layer 2）経由の人間承認なしにコミットしない。
+
+---
+
+## 1. ブランチ戦略・Gitワークフロー
+
+### 1.1 メインブランチ (`main`)
+- **常にビルド・テスト・Lintがすべてパスする安定版コードベース**として維持する。
+- `main` ブランチへの直接プッシュは**禁止**とする（初期セットアップ完了後は例外なし）。GitHub のブランチ保護（PR 必須・必須ステータスチェックの通過）でこれを強制する。
+- すべての機能開発・修正・ドキュメント変更は、必ず下記の命名規則に従った作業ブランチを作成し、**Pull Request (PR) 経由でのみ `main` にマージ**する。
+
+### 1.2 作業ブランチ命名規則
+Conventional なプレフィックスを用いた以下の命名規則を厳守する（`release-please` との親和性を保つため）：
+
+- `feat/<feature-name>`: 新機能開発（例: `feat/wgpu-compositor`, `feat/vfs-cow-overlay`, `feat/quic-action-sync`）
+- `fix/<bug-name>`: バグ修正（例: `fix/auto-rebase-guard`, `fix/wasm-fuel-accounting`, `fix/mcp-schema-filter`）
+- `refactor/<scope>`: リファクタリング（例: `refactor/capability-macaroon`, `refactor/store-envelope`）
+- `docs/<topic>`: ドキュメント追加・改訂（例: `docs/architecture-update`, `docs/agents-guidelines`）
+- `chore/<task>`: ビルド構成・CI/CD・Lint・Taskfile・依存パッケージ更新（例: `chore/lint-setup`, `chore/release-please`, `chore/ci-pipeline`）
+
+---
+
+## 2. コミットメッセージ規約 & Release Please 対応
+
+### 2.1 Conventional Commits の徹底
+コミットメッセージおよび PR タイトルは **Conventional Commits** 形式に完全準拠する。これにより **`release-please`** によるセマンティックバージョニング（SemVer）の自動判定と `CHANGELOG.md` の自動生成を可能にする。
+
+```text
+<type>(<optional scope>): <description>
+
+[optional body]
+
+[optional footer(s)]
+```
+
+#### 主な `<type>` 一覧とバージョニングへの影響
+| Type | 用途 | `release-please` での扱い |
+| :--- | :--- | :--- |
+| `feat` | 新機能の追加 | Minor バージョンアップ (`0.x.0`) / CHANGELOG記載 |
+| `fix` | バグ修正 | Patch バージョンアップ (`0.0.x`) / CHANGELOG記載 |
+| `perf` | パフォーマンス改善 | Patch バージョンアップ / CHANGELOG記載 |
+| `refactor` | 機能変更を伴わないコード改善 | CHANGELOG非表示（または設定により内部変更枠） |
+| `docs` | ドキュメントのみの変更 | リリーストリガー対象外 |
+| `test` | テストコードの追加・修正 | リリーストリガー対象外 |
+| `chore` | ビルド・ツール・Lint・依存関係の更新 | リリーストリガー対象外 |
+
+#### 推奨 `<scope>` 一覧
+- `capability`: OCap トークン・Macaroon 検証・マニフェスト
+- `store`: `OsCoreStore`・`ShadowBranch`・自動リベース・`Effect` 実行
+- `wasm`: `Wasmtime` サンドボックス・Fuel 制限・ホスト関数ゲートウェイ
+- `mcp`: MCP ルーター・動的ツールフィルタリング・JSON-RPC
+- `macros`: `os_ui_macros`・Dual Projection コード生成
+- `compositor`: `Taffy` レイアウト・`wgpu` コンポジタ・`Secure Chrome`
+- `net`: QUIC / gRPC 同期・Semantic L7 Gateway
+- `ci` / `deps` / `docs`: インフラ・依存関係・ドキュメント
+
+- **破壊的変更（Breaking Changes）**: `<type>!:`（例: `feat(store)!: change StateDomain::transition output signature`）またはフッターに `BREAKING CHANGE:` を記載する。
+
+---
+
+## 3. Pull Request (PR) とマージ方針
+
+1. **単一責任の原則 (Single Responsibility Principle)**:
+   - 1つの PR は1つの明確な目的（単一の機能追加、単一のバグ修正、または単一のリファクタリング）のみを扱い、**レビューしやすい小さな粒度**を維持する。
+   - 無関係なフォーマット変更や別機能の修正を同一 PR に混在させない。
+2. **PR タイトル**:
+   - Squash マージ時にそのまま `main` ブランチのコミットメッセージとなるため、**PR タイトル自体を Conventional Commits 形式（例: `feat(compositor): add 3-layer instanced wgpu pipeline`）で記述**する。
+3. **マージ方式**:
+   - 原則として **Squash and Merge** を採用する。作業ブランチ内の試行錯誤コミットを1つのクリーンな Conventional Commit に統合して `main` の履歴を美しく保ち、`release-please` が正確に解析できるようにする。
+4. **マージ前チェック**:
+   - PR 作成前およびマージ前に、必ず `task check`（または `task verify`）を実行し、すべてのビルド・型チェック・Lint・テストがパスしていることを確認する。
+
+---
+
+## 4. コーディング規約・Lint・安全ルール
+
+### 4.1 ワークスペース共通 Lint ポリシー
+ルート `Cargo.toml` の `[workspace.lints]` と `clippy.toml` / `rustfmt.toml` をすべてのクレートで継承する（各クレートの `Cargo.toml` に `[lints] workspace = true` を必須とする）。
+
+- **フォーマット**: `cargo fmt --all -- --check` 準拠（`rustfmt.toml` 固定）。
+- **Clippy**: `cargo clippy --workspace --all-targets -- -D warnings` が **警告ゼロ** で通ること（`clippy::all` + `clippy::pedantic` ベース）。
+- **`unsafe` 規律**:
+  - `unsafe_op_in_unsafe_fn = "deny"`、`clippy::undocumented_unsafe_blocks = "deny"`、`clippy::missing_safety_doc = "deny"` を強制する。
+  - やむを得ず `unsafe` を使う場合（例: AOT プリコンパイル済み Wasm バイナリのロード）は、不変条件を明記した `// SAFETY: ...` コメントを必ず直前に付与する。
+- **パニック・デッドロック防止**:
+  - プロダクションコードでの `.unwrap()` (`clippy::unwrap_used`)、`dbg!()`、`todo!()`、`unimplemented!()` を禁止し、`Result` / `?` または不変条件を明示した `.expect("...")` を使う（テストコード内は `clippy.toml` で許容）。
+  - `clippy::await_holding_lock = "deny"` により非同期タスク内でのロック保持デッドロックを防止する。
+- **公開 API 品質**:
+  - `missing_debug_implementations = "warn"` および `unreachable_pub = "warn"` を満たすこと。
+
+### 4.2 テスト基準
+- 新機能・バグ修正・セキュリティ境界の変更には、必ずユニットテストまたは統合テスト（`crates/os_core_runtime/tests/`）を追加する。
+- 特に Capability 検証、自動リベース競合、Wasm Fuel 制限、Dual Projection 一致性に関わる変更では、**正常系と拒否/異常系の両方**をテストする。
+
+---
+
+## 5. 開発・検証コマンド
+
+`Taskfile.yml`（[go-task](https://taskfile.dev/)）を標準タスクランナーとして使用する。
+
+| コマンド | 内容 | 等価な `cargo` コマンド |
+| :--- | :--- | :--- |
+| `task fmt` | コードフォーマット適用 | `cargo fmt --all` |
+| `task fmt-check` | フォーマット差分チェック | `cargo fmt --all -- --check` |
+| `task lint` | Clippy 厳格チェック（警告をエラー扱い） | `cargo clippy --workspace --all-targets -- -D warnings` |
+| `task test` | ワークスペース全テスト実行 | `cargo test --workspace` |
+| `task check` | `fmt-check` + `lint` + `test`（PR作成前必須） | — |
+| `task verify` | `fmt-check` + `lint` + `test` + `build`（マージ前必須） | — |
+| `task demo` | OS コアブートデモ実行 | `cargo run -p os_core_runtime` |
+| `task mcp` | MCP stdio サーバー起動 | `cargo run -p os_core_runtime -- --mcp-stdio` |
+
+---
+
+## 6. AI エージェント作業時のガードレール
+
+- **変更前の確認**: コード修正前に該当領域の設計書（`architecture_docs_part*.md`）と既存テストを確認し、設計意図に反する変更を避ける。
+- **スコープ厳守**: 依頼されたタスクに関係のないファイル編集・大規模リフォーマット・依存追加を勝手に行わない。
+- **検証の省略禁止**: コード変更後は必ず `task verify`（または少なくとも `task check`）を実行し、結果を根拠として報告する。
+- **機密情報の保護**: 秘密鍵・API トークン・本番資格情報をコードやテストフィクスチャにハードコードしない。

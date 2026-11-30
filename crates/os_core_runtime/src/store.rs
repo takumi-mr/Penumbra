@@ -1,0 +1,750 @@
+use crate::capability::{
+    CapabilityAuthority, CapabilityCheckRequest, CapabilityToken, SideEffectLevel, current_time_ms,
+};
+use crate::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
+use crate::runtime_model::{
+    BranchId, BranchStatus, DispatchOutcome, EffectId, Envelope, Origin, PendingEffect,
+    ShadowBranch, Snapshot, StoreError, StoreEvent,
+};
+use crate::workers::McpReadView;
+use arc_swap::ArcSwap;
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+use tracing::{debug, info, warn};
+use uuid::Uuid;
+
+/// 外部サブシステム（UI / MCP ルーター / Wasm ホスト関数）から
+/// `OsCoreStore` へ操作を送信し、ロックフリー読取ビューを取得するためのハンドル。
+pub struct StoreHandle<D: StateDomain> {
+    tx: mpsc::Sender<Envelope<D>>,
+    published: Arc<ArcSwap<Snapshot<D>>>,
+    events_tx: broadcast::Sender<StoreEvent>,
+}
+
+impl<D: StateDomain> std::fmt::Debug for StoreHandle<D> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoreHandle")
+            .field("domain", &D::domain_name())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<D: StateDomain> Clone for StoreHandle<D> {
+    fn clone(&self) -> Self {
+        Self {
+            tx: self.tx.clone(),
+            published: self.published.clone(),
+            events_tx: self.events_tx.clone(),
+        }
+    }
+}
+
+impl<D: StateDomain> StoreHandle<D> {
+    pub fn read_view(&self) -> McpReadView<D> {
+        McpReadView::new(self.published.clone())
+    }
+
+    pub fn snapshot(&self) -> Arc<Snapshot<D>> {
+        self.published.load_full()
+    }
+
+    pub fn subscribe_events(&self) -> broadcast::Receiver<StoreEvent> {
+        self.events_tx.subscribe()
+    }
+
+    /// 人間からの操作をディスパッチする（原則として即座に Main へ適用）。
+    pub async fn dispatch_human(
+        &self,
+        user_id: impl Into<String>,
+        action: D::Action,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        self.dispatch(
+            Origin::Human {
+                user_id: user_id.into(),
+            },
+            action,
+        )
+        .await
+    }
+
+    /// AI エージェントからの操作を `CapabilityToken` 付きでディスパッチする。
+    pub async fn dispatch_agent(
+        &self,
+        agent_id: impl Into<String>,
+        token: CapabilityToken,
+        branch_id: Option<BranchId>,
+        action: D::Action,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        self.dispatch(
+            Origin::Agent {
+                agent_id: agent_id.into(),
+                token: Box::new(token),
+                branch_id,
+            },
+            action,
+        )
+        .await
+    }
+
+    pub async fn dispatch(
+        &self,
+        origin: Origin,
+        action: D::Action,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(Envelope::DispatchAction {
+                origin,
+                action,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| StoreError::StoreClosed)?;
+        reply_rx.await.map_err(|_| StoreError::StoreClosed)?
+    }
+
+    /// Secure Chrome 経由で人間が `ShadowBranch` を承認し、Main へ原子的にコミット＋Effect発火を行う。
+    pub async fn approve_branch(
+        &self,
+        approver_user_id: impl Into<String>,
+        branch_id: BranchId,
+        expected_base_revision: Option<Revision>,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(Envelope::ApproveBranch {
+                approver_user_id: approver_user_id.into(),
+                branch_id,
+                expected_base_revision,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| StoreError::StoreClosed)?;
+        reply_rx.await.map_err(|_| StoreError::StoreClosed)?
+    }
+
+    /// 人間が `ShadowBranch` を却下し、ゼロコストでロールバックする。
+    pub async fn reject_branch(
+        &self,
+        user_id: impl Into<String>,
+        branch_id: BranchId,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(Envelope::RejectBranch {
+                user_id: user_id.into(),
+                branch_id,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| StoreError::StoreClosed)?;
+        reply_rx.await.map_err(|_| StoreError::StoreClosed)?
+    }
+
+    /// 実行中の非同期 Effect を `CancellationToken` で即時中断する。
+    pub async fn cancel_effect(
+        &self,
+        effect_id: EffectId,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(Envelope::CancelEffect {
+                effect_id,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| StoreError::StoreClosed)?;
+        reply_rx.await.map_err(|_| StoreError::StoreClosed)?
+    }
+
+    /// イベントループへシャットダウンを通知する。
+    pub async fn shutdown(&self) {
+        let _ = self.tx.send(Envelope::Shutdown).await;
+    }
+}
+
+/// 第3層 OSコアランタイムの中核：単一イベントループによる決定論的状態管理ストア。
+/// - 状態変更（Write）を単一ループで直列化しロック競合を排除
+/// - 読み取り（Read）は `ArcSwap` で全スレッドへロックフリー公開
+/// - AI の操作は Capability 検証のうえ `ShadowBranch` へ隔離し、人間操作時に自動リベース
+pub struct OsCoreStore<D: StateDomain> {
+    authority: Arc<CapabilityAuthority>,
+    revision: Revision,
+    hlc: HlcTimestamp,
+    main_state: D::State,
+    main_computed: D::Computed,
+    shadow_branches: im::OrdMap<BranchId, ShadowBranch<D>>,
+    /// トークンIDごとの累計消費済み副作用予算。
+    token_budget_used: HashMap<Uuid, u32>,
+    /// 実行中の非同期 Effect タスクに対するキャンセルトークン。
+    running_effects: HashMap<EffectId, CancellationToken>,
+    /// 統一 MPSC チャネル受信側。
+    rx: mpsc::Receiver<Envelope<D>>,
+    /// 非同期 Effect ワーカーが結果を戻すための内部送信側。
+    self_tx: mpsc::Sender<Envelope<D>>,
+    /// ロックフリー公開用スナップショット。
+    published: Arc<ArcSwap<Snapshot<D>>>,
+    /// 監査・UI 通知ブロードキャストチャネル。
+    events_tx: broadcast::Sender<StoreEvent>,
+}
+
+impl<D: StateDomain> std::fmt::Debug for OsCoreStore<D> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OsCoreStore")
+            .field("domain", &D::domain_name())
+            .field("revision", &self.revision)
+            .field("active_branches", &self.shadow_branches.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<D: StateDomain> OsCoreStore<D> {
+    /// 新しい `OsCoreStore` を起動し、ハンドルとバックグラウンド実行タスクを返す。
+    pub fn spawn(
+        authority: Arc<CapabilityAuthority>,
+        node_id: u32,
+        queue_capacity: usize,
+    ) -> (StoreHandle<D>, JoinHandle<()>) {
+        let (tx, rx) = mpsc::channel(queue_capacity.max(64));
+        let (events_tx, _) = broadcast::channel(256);
+
+        let main_state = D::initial_state();
+        let main_computed = D::compute(&main_state);
+        let revision = Revision(0);
+        let hlc = HlcTimestamp::new(node_id);
+
+        let initial_snapshot = Arc::new(Snapshot {
+            revision,
+            hlc,
+            main_state: main_state.clone(),
+            main_computed: main_computed.clone(),
+            shadow_branches: im::OrdMap::new(),
+        });
+        let published = Arc::new(ArcSwap::from(initial_snapshot));
+
+        let handle = StoreHandle {
+            tx: tx.clone(),
+            published: published.clone(),
+            events_tx: events_tx.clone(),
+        };
+
+        let store = Self {
+            authority,
+            revision,
+            hlc,
+            main_state,
+            main_computed,
+            shadow_branches: im::OrdMap::new(),
+            token_budget_used: HashMap::new(),
+            running_effects: HashMap::new(),
+            rx,
+            self_tx: tx,
+            published,
+            events_tx,
+        };
+
+        let join_handle = tokio::spawn(async move {
+            store.run_event_loop().await;
+        });
+
+        (handle, join_handle)
+    }
+
+    async fn run_event_loop(mut self) {
+        info!(domain = D::domain_name(), "OsCoreStore event loop started");
+        while let Some(envelope) = self.rx.recv().await {
+            match envelope {
+                Envelope::DispatchAction {
+                    origin,
+                    action,
+                    reply,
+                } => {
+                    let result = self.handle_dispatch(origin, action);
+                    let _ = reply.send(result);
+                }
+                Envelope::ApproveBranch {
+                    approver_user_id,
+                    branch_id,
+                    expected_base_revision,
+                    reply,
+                } => {
+                    let result =
+                        self.handle_approve(&approver_user_id, branch_id, expected_base_revision);
+                    let _ = reply.send(result);
+                }
+                Envelope::RejectBranch {
+                    user_id,
+                    branch_id,
+                    reply,
+                } => {
+                    let result = self.handle_reject(&user_id, branch_id);
+                    let _ = reply.send(result);
+                }
+                Envelope::CancelEffect { effect_id, reply } => {
+                    let was_running = if let Some(cancel) = self.running_effects.remove(&effect_id)
+                    {
+                        cancel.cancel();
+                        true
+                    } else {
+                        false
+                    };
+                    let _ = reply.send(Ok(DispatchOutcome::EffectCancelled {
+                        effect_id,
+                        was_running,
+                    }));
+                }
+                Envelope::InternalEffectCompleted { effect_id, result } => {
+                    self.handle_effect_completed(effect_id, result);
+                }
+                Envelope::Shutdown => {
+                    info!(domain = D::domain_name(), "OsCoreStore shutting down");
+                    for (_, cancel) in self.running_effects.drain() {
+                        cancel.cancel();
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    fn handle_dispatch(
+        &mut self,
+        origin: Origin,
+        action: D::Action,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        let meta = D::action_meta(&action);
+
+        match origin {
+            Origin::Human { user_id } => self.handle_human_action(&user_id, &action, meta),
+            Origin::System => self.handle_human_action("system", &action, meta),
+            Origin::Agent {
+                agent_id,
+                token,
+                branch_id,
+            } => self.handle_agent_action(agent_id, &token, branch_id, action, meta),
+        }
+    }
+
+    fn handle_human_action(
+        &mut self,
+        user_id: &str,
+        action: &D::Action,
+        meta: crate::core_types::ActionMeta,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        D::check_guard(&self.main_state, &self.main_computed, action)
+            .map_err(StoreError::GuardFailed)?;
+
+        let out = D::transition(&self.main_state, action);
+
+        if meta.side_effect == SideEffectLevel::ReadOnly {
+            return Ok(DispatchOutcome::ReadOnly {
+                revision: self.revision,
+                value: out.read_result.unwrap_or(serde_json::Value::Null),
+            });
+        }
+
+        // Main 状態を更新（構造共有のため低コスト）
+        self.main_state = out.new_state;
+        self.main_computed = D::compute(&self.main_state);
+        self.revision = self.revision.next();
+        self.hlc.tick();
+
+        let dispatched_effect = out
+            .pending_effect
+            .map(|effect| self.spawn_effect_worker(effect));
+
+        // 承認待ち・作業中の全 ShadowBranch に対して自動リベース（Auto-Rebase）を実行
+        self.auto_rebase_all();
+
+        self.publish_snapshot();
+        let _ = self.events_tx.send(StoreEvent::StateCommitted {
+            revision: self.revision,
+            origin_label: format!("Human:{user_id}"),
+            action_name: meta.name,
+        });
+
+        Ok(DispatchOutcome::CommittedToMain {
+            revision: self.revision,
+            dispatched_effect,
+        })
+    }
+
+    fn handle_agent_action(
+        &mut self,
+        agent_id: String,
+        token: &CapabilityToken,
+        requested_branch: Option<BranchId>,
+        action: D::Action,
+        meta: crate::core_types::ActionMeta,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        // 1. CapabilityToken の暗号署名・期限・スコープ・副作用上限・予算を厳格検証
+        let used_budget = *self.token_budget_used.get(&token.id).unwrap_or(&0);
+        let req = CapabilityCheckRequest {
+            caller_subject: &agent_id,
+            action: &meta.name,
+            resource: &meta.resource,
+            side_effect: meta.side_effect,
+            cost: meta.cost,
+            used_budget,
+            now_ms: current_time_ms(),
+        };
+        self.authority.verify(token, &req)?;
+
+        // 2. ReadOnly 操作は状態変更・分岐作成なしで即座に実行
+        if meta.side_effect == SideEffectLevel::ReadOnly {
+            let (state_ref, computed_ref) =
+                match requested_branch.and_then(|id| self.shadow_branches.get(&id)) {
+                    Some(branch) => (&branch.draft_state, &branch.draft_computed),
+                    None => (&self.main_state, &self.main_computed),
+                };
+            D::check_guard(state_ref, computed_ref, &action).map_err(StoreError::GuardFailed)?;
+            let out = D::transition(state_ref, &action);
+            return Ok(DispatchOutcome::ReadOnly {
+                revision: self.revision,
+                value: out.read_result.unwrap_or(serde_json::Value::Null),
+            });
+        }
+
+        // 3. ShadowBranch の取得または Main からの O(1) フォーク
+        let mut branch = if let Some(bid) = requested_branch {
+            let existing = self
+                .shadow_branches
+                .get(&bid)
+                .cloned()
+                .ok_or(StoreError::BranchNotFound(bid))?;
+            if existing.status == BranchStatus::AwaitingApproval {
+                return Err(StoreError::BranchFrozen(bid));
+            }
+            existing
+        } else {
+            ShadowBranch {
+                branch_id: BranchId::new(),
+                agent_id: agent_id.clone(),
+                base_revision: self.revision,
+                draft_state: self.main_state.clone(),
+                draft_computed: self.main_computed.clone(),
+                action_log: Vec::new(),
+                pending_effect: None,
+                diff: StateDiff::default(),
+                status: BranchStatus::Active,
+            }
+        };
+
+        // 4. `#[guard]` 条件を現在の draft 状態で検証
+        D::check_guard(&branch.draft_state, &branch.draft_computed, &action)
+            .map_err(StoreError::GuardFailed)?;
+
+        // 5. 純粋遷移を実行（副作用はまだ実行しない）
+        let out = D::transition(&branch.draft_state, &action);
+        branch.draft_state = out.new_state;
+        branch.draft_computed = D::compute(&branch.draft_state);
+        branch.diff = D::diff_states(&self.main_state, &branch.draft_state);
+
+        // 予算計上
+        *self.token_budget_used.entry(token.id).or_insert(0) += meta.cost;
+
+        let branch_id = branch.branch_id;
+
+        match meta.side_effect {
+            SideEffectLevel::ReadOnly => unreachable!(),
+            SideEffectLevel::Reversible => {
+                branch.action_log.push(action);
+                branch.status = BranchStatus::Active;
+                let diff = branch.diff.clone();
+                let base_rev = branch.base_revision;
+                self.shadow_branches.insert(branch_id, branch);
+                self.publish_snapshot();
+
+                let _ = self.events_tx.send(StoreEvent::ShadowUpdated {
+                    branch_id,
+                    agent_id,
+                    base_revision: base_rev,
+                    diff: diff.clone(),
+                });
+
+                Ok(DispatchOutcome::IsolatedInShadow {
+                    branch_id,
+                    base_revision: base_rev,
+                    diff,
+                })
+            }
+            SideEffectLevel::Irreversible => {
+                let effect_id = EffectId::new();
+                let effect = out.pending_effect.ok_or_else(|| {
+                    StoreError::GuardFailed(format!(
+                        "irreversible action '{}' did not emit a pending effect",
+                        meta.name
+                    ))
+                })?;
+
+                let pending = PendingEffect {
+                    effect_id,
+                    trigger_action: action,
+                    effect,
+                    risk_score: meta.risk_score,
+                    summary: meta.summary.clone(),
+                };
+                branch.pending_effect = Some(pending);
+                branch.status = BranchStatus::AwaitingApproval;
+                let diff = branch.diff.clone();
+                self.shadow_branches.insert(branch_id, branch);
+                self.publish_snapshot();
+
+                let _ = self.events_tx.send(StoreEvent::ApprovalRequired {
+                    branch_id,
+                    agent_id,
+                    effect_id,
+                    risk_score: meta.risk_score,
+                    summary: meta.summary.clone(),
+                    diff: diff.clone(),
+                });
+
+                Ok(DispatchOutcome::AwaitingApproval {
+                    branch_id,
+                    effect_id,
+                    risk_score: meta.risk_score,
+                    summary: meta.summary,
+                    diff,
+                    side_effect: SideEffectLevel::Irreversible,
+                })
+            }
+        }
+    }
+
+    fn handle_approve(
+        &mut self,
+        approver_user_id: &str,
+        branch_id: BranchId,
+        expected_base_revision: Option<Revision>,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        let branch = self
+            .shadow_branches
+            .get(&branch_id)
+            .cloned()
+            .ok_or(StoreError::BranchNotFound(branch_id))?;
+
+        if let Some(expected) = expected_base_revision {
+            if branch.base_revision != expected {
+                return Err(StoreError::ConflictError(format!(
+                    "branch base revision {:?} differs from expected {:?}",
+                    branch.base_revision, expected
+                )));
+            }
+        }
+
+        // 承認直前の最終 guard 検証（TOCTOU 対策）
+        if let Some(pending) = &branch.pending_effect {
+            // リプレイベースで直前状態を再構築して guard を確認
+            let mut pre_state = self.main_state.clone();
+            for act in &branch.action_log {
+                let pre_computed = D::compute(&pre_state);
+                D::check_guard(&pre_state, &pre_computed, act).map_err(|reason| {
+                    StoreError::ConflictError(format!("action guard failed at commit: {reason}"))
+                })?;
+                pre_state = D::transition(&pre_state, act).new_state;
+            }
+            let pre_computed = D::compute(&pre_state);
+            D::check_guard(&pre_state, &pre_computed, &pending.trigger_action).map_err(
+                |reason| {
+                    StoreError::ConflictError(format!(
+                        "pending effect guard failed at commit: {reason}"
+                    ))
+                },
+            )?;
+        }
+
+        // 原子的コミット：Main ポインタを O(1) で差し替え
+        self.main_state = branch.draft_state;
+        self.main_computed = branch.draft_computed;
+        self.revision = self.revision.next();
+        self.hlc.tick();
+        self.shadow_branches.remove(&branch_id);
+
+        let dispatched_effect = branch
+            .pending_effect
+            .map(|pending| self.spawn_effect_worker_with_id(pending.effect_id, pending.effect));
+
+        // 他の残存 ShadowBranch があれば新 Main 上へ自動リベース
+        self.auto_rebase_all();
+
+        self.publish_snapshot();
+        info!(
+            approver = %approver_user_id,
+            branch = ?branch_id,
+            revision = self.revision.0,
+            "ShadowBranch approved and committed to Main"
+        );
+        let _ = self.events_tx.send(StoreEvent::BranchApproved {
+            branch_id,
+            new_revision: self.revision,
+            dispatched_effect,
+        });
+
+        Ok(DispatchOutcome::Approved {
+            branch_id,
+            revision: self.revision,
+            dispatched_effect,
+        })
+    }
+
+    fn handle_reject(
+        &mut self,
+        user_id: &str,
+        branch_id: BranchId,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        let removed = self.shadow_branches.remove(&branch_id);
+        if removed.is_none() {
+            return Err(StoreError::BranchNotFound(branch_id));
+        }
+        self.publish_snapshot();
+        info!(user = %user_id, branch = ?branch_id, "ShadowBranch rejected and rolled back");
+        let _ = self
+            .events_tx
+            .send(StoreEvent::BranchRejected { branch_id });
+        Ok(DispatchOutcome::Rejected { branch_id })
+    }
+
+    fn handle_effect_completed(
+        &mut self,
+        effect_id: EffectId,
+        result: Result<D::EffectResult, String>,
+    ) {
+        self.running_effects.remove(&effect_id);
+        match result {
+            Ok(effect_result) => {
+                self.main_state = D::apply_effect_result(&self.main_state, effect_result);
+                self.main_computed = D::compute(&self.main_state);
+                self.revision = self.revision.next();
+                self.hlc.tick();
+                self.auto_rebase_all();
+                self.publish_snapshot();
+                let _ = self.events_tx.send(StoreEvent::EffectCompleted {
+                    effect_id,
+                    new_revision: self.revision,
+                });
+            }
+            Err(error) => {
+                warn!(effect = ?effect_id, error = %error, "Async effect failed");
+                let _ = self
+                    .events_tx
+                    .send(StoreEvent::EffectFailed { effect_id, error });
+            }
+        }
+    }
+
+    /// 人間操作や Effect 完了で Main が進んだとき、全 `ShadowBranch` を新しい Main リビジョン上へ自動リベースする。
+    /// `#[guard]` 条件が崩れたブランチは破棄し、`BranchConflicted` イベントで AI へ再計画を促す。
+    fn auto_rebase_all(&mut self) {
+        let branch_ids: Vec<BranchId> = self.shadow_branches.keys().copied().collect();
+        for bid in branch_ids {
+            let Some(mut branch) = self.shadow_branches.get(&bid).cloned() else {
+                continue;
+            };
+
+            let mut replayed_state = self.main_state.clone();
+            let mut conflict_reason: Option<String> = None;
+
+            // 1. Reversible 操作ログを順番にリプレイ
+            for act in &branch.action_log {
+                let cur_computed = D::compute(&replayed_state);
+                if let Err(reason) = D::check_guard(&replayed_state, &cur_computed, act) {
+                    conflict_reason = Some(format!(
+                        "guard violated during replay of action '{}': {reason}",
+                        D::action_meta(act).name
+                    ));
+                    break;
+                }
+                replayed_state = D::transition(&replayed_state, act).new_state;
+            }
+
+            // 2. 保留中の Irreversible Effect があれば、リベース後状態で guard と遷移を再評価
+            if conflict_reason.is_none() {
+                if let Some(pending) = &mut branch.pending_effect {
+                    let pre_computed = D::compute(&replayed_state);
+                    match D::check_guard(&replayed_state, &pre_computed, &pending.trigger_action) {
+                        Ok(()) => {
+                            let out = D::transition(&replayed_state, &pending.trigger_action);
+                            replayed_state = out.new_state;
+                            if let Some(refreshed_effect) = out.pending_effect {
+                                pending.effect = refreshed_effect;
+                            }
+                        }
+                        Err(reason) => {
+                            conflict_reason = Some(format!(
+                                "pending effect guard invalidated by concurrent Main update: {reason}"
+                            ));
+                        }
+                    }
+                }
+            }
+
+            if let Some(reason) = conflict_reason {
+                warn!(
+                    branch = ?bid,
+                    agent = %branch.agent_id,
+                    reason = %reason,
+                    "ShadowBranch conflicted during auto-rebase; discarding branch"
+                );
+                self.shadow_branches.remove(&bid);
+                let _ = self.events_tx.send(StoreEvent::BranchConflicted {
+                    branch_id: bid,
+                    agent_id: branch.agent_id,
+                    reason,
+                });
+            } else {
+                let replayed_actions = branch.action_log.len();
+                branch.base_revision = self.revision;
+                branch.draft_computed = D::compute(&replayed_state);
+                branch.diff = D::diff_states(&self.main_state, &replayed_state);
+                branch.draft_state = replayed_state;
+                self.shadow_branches.insert(bid, branch);
+                debug!(
+                    branch = ?bid,
+                    new_base_revision = self.revision.0,
+                    replayed_actions,
+                    "ShadowBranch auto-rebased cleanly"
+                );
+                let _ = self.events_tx.send(StoreEvent::BranchRebased {
+                    branch_id: bid,
+                    new_base_revision: self.revision,
+                    replayed_actions,
+                });
+            }
+        }
+    }
+
+    fn spawn_effect_worker(&mut self, effect: D::Effect) -> EffectId {
+        let effect_id = EffectId::new();
+        self.spawn_effect_worker_with_id(effect_id, effect)
+    }
+
+    fn spawn_effect_worker_with_id(&mut self, effect_id: EffectId, effect: D::Effect) -> EffectId {
+        let cancel = CancellationToken::new();
+        self.running_effects.insert(effect_id, cancel.clone());
+        let tx = self.self_tx.clone();
+
+        tokio::spawn(async move {
+            let fut = D::execute_effect(effect, cancel);
+            let result = fut.await;
+            let _ = tx
+                .send(Envelope::InternalEffectCompleted { effect_id, result })
+                .await;
+        });
+
+        effect_id
+    }
+
+    fn publish_snapshot(&self) {
+        let snapshot = Arc::new(Snapshot {
+            revision: self.revision,
+            hlc: self.hlc,
+            main_state: self.main_state.clone(),
+            main_computed: self.main_computed.clone(),
+            shadow_branches: self.shadow_branches.clone(),
+        });
+        self.published.store(snapshot);
+    }
+}
