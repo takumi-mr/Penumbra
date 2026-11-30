@@ -10,6 +10,7 @@ use os_core_runtime::core_types::{
     DiffKind, HlcTimestamp, Revision, StateDiff, StateDomain, ViewNodeIr,
 };
 use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
+use os_core_runtime::gpu_compositor::{DirtyFrameTracker, GpuCompositor, RenderedFrame};
 use os_core_runtime::layout_engine::{
     ComputedNodeRect, LayoutError, LayoutRect, RetainedLayoutEngine,
 };
@@ -698,4 +699,46 @@ fn miri_scene_ir_buckets_diff_overlay_secure_chrome_and_spoof_rejection() {
         builder.build_frame(engine.computed_nodes(), 0.0, 720.0, false, 0),
         Err(SceneError::InvalidViewport { .. })
     ));
+}
+
+#[test]
+fn miri_compositor_dirty_tracker_and_wgsl_contract() {
+    let mut tracker = DirtyFrameTracker::default();
+    assert!(tracker.needs_render(Revision(0), 0, (1280, 720)));
+
+    tracker.record_rendered(Revision(0), 0, (1280, 720), 12);
+    assert!(!tracker.needs_render(Revision(0), 0, (1280, 720)));
+    tracker.record_skipped();
+    assert_eq!(tracker.stats().frames_rendered, 1);
+    assert_eq!(tracker.stats().frames_skipped_clean, 1);
+    assert_eq!(tracker.stats().last_instance_count, 12);
+
+    // リビジョン変化・Shadow フィンガープリント変化・リサイズはいずれも再描画を要求
+    assert!(tracker.needs_render(Revision(1), 0, (1280, 720)));
+    assert!(tracker.needs_render(Revision(0), 42, (1280, 720)));
+    assert!(tracker.needs_render(Revision(0), 0, (800, 600)));
+
+    // WGSL シェーダ契約の検証
+    assert!(GpuCompositor::SHADER_WGSL.contains("fn vs_main"));
+    assert!(GpuCompositor::SHADER_WGSL.contains("fn fs_main"));
+    assert!(GpuCompositor::SHADER_WGSL.contains("ndc_bounds"));
+    assert!(GpuCompositor::SHADER_WGSL.contains("layer_tag"));
+
+    // RenderedFrame::pixel_at の境界チェック
+    let frame = RenderedFrame {
+        width: 2,
+        height: 2,
+        rgba_pixels: vec![
+            10, 20, 30, 255, // (0, 0)
+            40, 50, 60, 255, // (1, 0)
+            70, 80, 90, 255, // (0, 1)
+            100, 110, 120, 255, // (1, 1)
+        ],
+        instance_count: 1,
+        secure_chrome_active: false,
+    };
+    assert_eq!(frame.pixel_at(0, 0), Some([10, 20, 30, 255]));
+    assert_eq!(frame.pixel_at(1, 1), Some([100, 110, 120, 255]));
+    assert_eq!(frame.pixel_at(2, 0), None);
+    assert_eq!(frame.pixel_at(0, 2), None);
 }
