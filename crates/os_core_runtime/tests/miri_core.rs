@@ -742,3 +742,204 @@ fn miri_compositor_dirty_tracker_and_wgsl_contract() {
     assert_eq!(frame.pixel_at(2, 0), None);
     assert_eq!(frame.pixel_at(0, 2), None);
 }
+
+#[os_ui_macros::ui_component(domain = "release_gate", runtime = os_core_runtime)]
+mod release_gate_component {
+    use os_core_runtime::capability::SideEffectLevel;
+    use serde::{Deserialize, Serialize};
+    use serde_json::json;
+
+    #[state]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub(super) struct GateState {
+        pub(super) locked: bool,
+        pub(super) approvals: u32,
+        pub(super) tests_passed: bool,
+        pub(super) notes_ready: bool,
+    }
+
+    #[computed]
+    fn can_edit(state: &GateState) -> bool {
+        !state.locked
+    }
+
+    #[computed]
+    fn has_quorum(state: &GateState) -> bool {
+        state.approvals >= 2
+    }
+
+    #[computed]
+    fn tests_ok(state: &GateState) -> bool {
+        state.tests_passed
+    }
+
+    #[computed]
+    fn docs_ok(state: &GateState) -> bool {
+        state.notes_ready
+    }
+
+    #[computed(deps(can_edit, has_quorum))]
+    fn governance_ok(_state: &GateState, can_edit: &bool, has_quorum: &bool) -> bool {
+        *can_edit && *has_quorum
+    }
+
+    #[computed(deps(tests_ok, docs_ok))]
+    fn verification_ok(_state: &GateState, tests_ok: &bool, docs_ok: &bool) -> bool {
+        *tests_ok && *docs_ok
+    }
+
+    #[computed(deps(governance_ok, verification_ok))]
+    fn ready_to_publish(_state: &GateState, governance_ok: &bool, verification_ok: &bool) -> bool {
+        *governance_ok && *verification_ok
+    }
+
+    #[actions]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub(super) enum GateAction {
+        #[action(
+            tool = "release_gate.inspect",
+            label = "Inspect Gate",
+            description = "Read-only release gate inspection",
+            side_effect = SideEffectLevel::ReadOnly,
+            guard = true,
+            guard_reason = "always allowed",
+            schema = json!({ "type": "object", "properties": {} }),
+        )]
+        Inspect,
+        #[action(
+            tool = "release_gate.mark_tests",
+            label = "Mark Tests",
+            description = "Update verification status",
+            side_effect = SideEffectLevel::Reversible,
+            guard = computed.can_edit,
+            guard_reason = "gate is locked",
+            schema = json!({ "type": "object", "properties": { "passed": { "type": "boolean" } } }),
+        )]
+        MarkTests(bool),
+        #[action(
+            tool = "release_gate.publish",
+            label = "Publish Release",
+            description = "Irreversible publish trigger",
+            side_effect = SideEffectLevel::Irreversible,
+            guard = computed.ready_to_publish,
+            guard_reason = "release prerequisites not met",
+            schema = json!({ "type": "object", "properties": {} }),
+        )]
+        Publish {},
+    }
+}
+
+#[test]
+fn miri_ui_component_macro_dag_dual_projection_and_scene_ir() {
+    use release_gate_component::{
+        COMPUTED_DAG_LEVELS, DOMAIN_NAME, GateAction, GateState, action_side_effect,
+        action_tool_name, check_guard, evaluate_computed, project_mcp_tools, project_view_tree,
+    };
+
+    assert_eq!(DOMAIN_NAME, "release_gate");
+    assert_eq!(
+        COMPUTED_DAG_LEVELS,
+        &[
+            &["can_edit", "has_quorum", "tests_ok", "docs_ok"][..],
+            &["governance_ok", "verification_ok"][..],
+            &["ready_to_publish"][..],
+        ]
+    );
+
+    let base = GateState {
+        locked: false,
+        approvals: 2,
+        tests_passed: false,
+        notes_ready: true,
+    };
+    let ready = GateState {
+        tests_passed: true,
+        ..base.clone()
+    };
+    let locked = GateState {
+        locked: true,
+        ..ready.clone()
+    };
+
+    let c_base = evaluate_computed(&base);
+    let c_ready = evaluate_computed(&ready);
+    let c_locked = evaluate_computed(&locked);
+
+    assert!(c_base.can_edit);
+    assert!(c_base.governance_ok);
+    assert!(!c_base.verification_ok);
+    assert!(!c_base.ready_to_publish);
+    assert!(c_ready.verification_ok);
+    assert!(c_ready.ready_to_publish);
+    assert!(!c_locked.can_edit);
+    assert!(!c_locked.ready_to_publish);
+
+    assert_eq!(
+        action_side_effect(&GateAction::Inspect),
+        SideEffectLevel::ReadOnly
+    );
+    assert_eq!(
+        action_tool_name(&GateAction::MarkTests(true)),
+        "release_gate.mark_tests"
+    );
+
+    // Dual Projection 一致性チェック (locked / base / ready の全状態)
+    let sample_actions = [
+        ("release_gate.inspect", GateAction::Inspect),
+        ("release_gate.mark_tests", GateAction::MarkTests(true)),
+        ("release_gate.publish", GateAction::Publish {}),
+    ];
+    for (st, comp) in [(&locked, &c_locked), (&base, &c_base), (&ready, &c_ready)] {
+        let mcp = project_mcp_tools(st, comp);
+        let tree = project_view_tree(st, comp, 0, "Main", None);
+        assert_eq!(tree.id, "root:release_gate");
+        assert_eq!(mcp.len(), 3);
+        assert_eq!(tree.children.len(), 3);
+        for ((tool_name, action), (mcp_spec, btn)) in sample_actions
+            .iter()
+            .zip(mcp.iter().zip(tree.children.iter()))
+        {
+            assert_eq!(mcp_spec.name, *tool_name);
+            assert_eq!(btn.id, format!("btn:{tool_name}"));
+            assert_eq!(mcp_spec.guard_passed, btn.enabled);
+            assert_eq!(mcp_spec.guard_passed, check_guard(st, comp, action).is_ok());
+        }
+    }
+
+    // project_view_tree -> RetainedLayoutEngine -> SceneIrBuilder パイプライン検証
+    let main_tree = project_view_tree(&base, &c_base, 0, "Main Gate", None);
+    let shadow_tree = project_view_tree(&ready, &c_ready, 1, "Shadow Draft", Some("+1".into()));
+    let screen = ViewNodeIr {
+        id: "root:screen".to_string(),
+        kind: "Screen".to_string(),
+        label: "Release Screen".to_string(),
+        enabled: true,
+        layer_tag: 0,
+        diff_badge: None,
+        children: vec![main_tree, shadow_tree],
+    };
+
+    let mut layout = RetainedLayoutEngine::new();
+    layout
+        .sync_and_compute(&screen, 1280.0, 720.0)
+        .expect("macro ViewNodeIr tree must lay out without ID collisions");
+
+    let builder = SceneIrBuilder::default();
+    let frame = builder
+        .build_frame(layout.computed_nodes(), 1280.0, 720.0, true, 1)
+        .expect("macro SceneFrame must build without Secure Chrome spoof errors");
+
+    assert_eq!(
+        frame.diff_summary.changed_button_ids,
+        vec!["btn:release_gate.publish".to_string()]
+    );
+    assert!(frame.diff_summary.secure_chrome_injected);
+    assert!(
+        frame
+            .buckets
+            .shadow_diff_layer
+            .iter()
+            .any(|q| (q.flags & QUAD_FLAG_HATCH_PATTERN) != 0)
+    );
+    assert_ne!(frame.buckets.secure_chrome_layer.len(), 0);
+}

@@ -51,7 +51,7 @@
 
 ### 残タスク（M1 拡張・実戦強化）
 - [x] `feat/cli-approval-console`: 対話型 CLI 承認コンソール（外部 MCP クライアント接続中に別ペイン/入力からリアルタイムに `ShadowBranch` 差分確認・Approve/Reject できる仕組み）
-- [x] `feat/wasm-component-wit`: Wasmtime Component Model / WIT インターフェース定義のサポート（`wit/penumbra-os.wit` の `agent` ワールド・`run_component_guest`・`bindgen!` 不使用の安全な手動結線、[ADR-0024](docs/adr/0024-wasm-component-model-without-bindgen.md)）
+- [x] `feat/wasm-component-wit`: Wasmtime Component Model / WIT インターフェース定義のサポート（`wit/penumbra-os.wit` の `agent` ワールド・`run_component_guest`・`bindgen!` 不使用の安全な手動結線、[ADR-0025](docs/adr/0025-wasm-component-model-without-bindgen.md)）
 - [ ] `feat/vfs-cow-overlay`: VFS インメモリ CoW オーバーレイ（ファイル操作の `ShadowBranch` トランザクション隔離と Tree-sitter AST 意味単位マージ）
 - [ ] `feat/multi-domain-saga`: 複数 `OsCoreStore` ドメイン間の補償トランザクション（Saga パターン）調停
 - [x] `feat/risk-escalation`: 未知外部宛先・異常値検知に基づく動的リスクエスカレーションと自動承認ポリシー
@@ -62,7 +62,7 @@
 
 > **Goal**: 既存OS上のウィンドウアプリ（`wgpu` + `winit`）として、単一の宣言的定義から `Taffy` レイアウトと 3 レイヤー Instanced GPU コンポジタ（確定UI + AIハッチング差分 + `Secure Chrome`）を 120fps で合成描画する。
 
-- [ ] `feat/ui-component-macro`: `#[ui_component]` Procedural Macro の完全版パイプライン（Parse → 循環参照検出 & Computed DAG 階層化 → State / Rayon Computed / MCP / ViewNodeIR 同時生成）
+- [x] `feat/ui-component-macro`: `#[ui_component]` Procedural Macro の完全版パイプライン（Parse → 循環参照検出 & Computed DAG 階層化 → State / Rayon Computed / MCP / ViewNodeIR 同時生成）
 - [x] `feat/taffy-layout-engine`: `layout_engine.rs` — `Taffy` Retained Tree による Dirty ノード差分レイアウト計算（Flexbox / Grid）とヒットテスト逆変換
 - [x] `feat/scene-ir`: `scene_ir.rs` — `Main` / `ShadowBranch` 差分抽出、DFS 平坦化（スクリーン座標 → NDC 変換）、Z レイヤーバケット分割、`Secure Chrome`（Layer 2）の配列最後尾強制挿入
 - [x] `feat/wgpu-compositor`: `gpu_compositor.rs` + `compositor.wgsl` — `wgpu` HAL 初期化、120Hz Dirty-Rect 描画ループ、1回の Instanced Draw Call による 3 レイヤー合成（Layer 1 の WGSL 差分ハッチング模様含む）
