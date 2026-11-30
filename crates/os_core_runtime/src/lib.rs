@@ -8,6 +8,7 @@ pub mod risk;
 pub mod runtime_model;
 pub mod scene_ir;
 pub mod store;
+pub mod wasm_component;
 pub mod wasm_sandbox;
 pub mod workers;
 
@@ -41,5 +42,6 @@ pub use scene_ir::{
     SceneIrBuilder, SecureChromeConfig, encode_instances_bytes,
 };
 pub use store::{OsCoreStore, StoreHandle};
+pub use wasm_component::{AGENT_ENTRY, ComponentRunConfig, ComponentRunReport, MCP_INTERFACE};
 pub use wasm_sandbox::{GuestRunConfig, WasmRunReport, WasmSandboxEngine, WasmSandboxError};
 pub use workers::{McpReadView, parallel_compute_2, parallel_compute_3, parallel_map_slice};

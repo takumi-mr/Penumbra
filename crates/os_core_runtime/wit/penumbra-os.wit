@@ -1,0 +1,38 @@
+/// Penumbra OS guest interface (Wasm Component Model).
+///
+/// Guests (AI tools / plugins) are built against the `agent` world, for example with
+/// `wit-bindgen` / `cargo component`, and are executed by `WasmSandboxEngine::run_component_guest`.
+///
+/// Constraints (ADR-0023):
+/// - Only structural, built-in canonical types are used (string, bool, s32, tuple, result).
+///   Nominal types (record / variant / enum / flags / resource) would require derive-generated
+///   `unsafe impl`s on the host, which `unsafe_code = "forbid"` does not allow.
+/// - The capability token is bound host-side and is never passed to the guest.
+/// - Changing this file changes the guest ABI. Keep it in sync with
+///   `crates/os_core_runtime/src/wasm_component.rs` (`MCP_INTERFACE` and the `func_wrap` signatures).
+package penumbra:os@0.1.0;
+
+/// Host-provided MCP gateway, the only way a guest can affect OS state.
+interface mcp {
+    /// Dispatch an MCP tool call on behalf of the guest's bound capability token.
+    ///
+    /// - `tool`: MCP tool name, for example `workspace.set_release_note`.
+    /// - `args-json`: JSON object with the tool arguments (an empty string means `{}`).
+    ///
+    /// Returns `ok((awaiting-approval, outcome-json))`, where `outcome-json` is the serialized
+    /// `DispatchOutcome`, or `err((code, message))`, where `code` is one of the `HOST_RC_*`
+    /// error codes: -2 parse error, -3 capability denied, -4 guard failed, -5 internal error.
+    dispatch-action: func(tool: string, args-json: string) -> result<tuple<bool, string>, tuple<s32, string>>;
+
+    /// Read the current state as JSON. This is the guest's active ShadowBranch draft if one
+    /// exists, otherwise Main.
+    read-state: func() -> string;
+}
+
+/// An agent guest imports the MCP gateway and exports a single entry point.
+world agent {
+    import mcp;
+
+    /// Run the agent task. `err(message)` reports a guest-level failure to the host.
+    export run: func() -> result<_, string>;
+}

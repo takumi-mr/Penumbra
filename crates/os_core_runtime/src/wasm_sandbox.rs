@@ -15,6 +15,15 @@ pub const HOST_RC_CAPABILITY_DENIED: i32 = -3;
 pub const HOST_RC_GUARD_FAILED: i32 = -4;
 pub const HOST_RC_INTERNAL_ERROR: i32 = -5;
 
+/// `StoreError` をゲストへ返すホスト戻り値コードへ変換する（コアモジュール ABI と Component ABI で共通）。
+pub(crate) fn store_error_code(err: &StoreError) -> i32 {
+    match err {
+        StoreError::CapabilityDenied(_) => HOST_RC_CAPABILITY_DENIED,
+        StoreError::GuardFailed(_) => HOST_RC_GUARD_FAILED,
+        _ => HOST_RC_INTERNAL_ERROR,
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum WasmSandboxError {
     #[error("wasmtime engine initialization failed: {0}")]
@@ -80,7 +89,7 @@ pub struct GuestRunConfig {
 /// - ホスト関数ゲートウェイを介した Object-Capability 注入
 #[derive(Clone)]
 pub struct WasmSandboxEngine {
-    engine: Engine,
+    pub(crate) engine: Engine,
 }
 
 impl std::fmt::Debug for WasmSandboxEngine {
@@ -95,6 +104,8 @@ impl WasmSandboxEngine {
     pub fn new() -> Result<Self, WasmSandboxError> {
         let mut config = Config::new();
         config.consume_fuel(true);
+        // コアモジュール（`run_guest`）と Component（`run_component_guest`）の両方を同一 Engine で扱う（ADR-0023）。
+        config.wasm_component_model(true);
         let engine =
             Engine::new(&config).map_err(|e| WasmSandboxError::EngineInit(e.to_string()))?;
         Ok(Self { engine })
@@ -212,11 +223,7 @@ impl WasmSandboxEngine {
                                 rc
                             }
                             Err(err) => {
-                                let rc = match &err {
-                                    StoreError::CapabilityDenied(_) => HOST_RC_CAPABILITY_DENIED,
-                                    StoreError::GuardFailed(_) => HOST_RC_GUARD_FAILED,
-                                    _ => HOST_RC_INTERNAL_ERROR,
-                                };
+                                let rc = store_error_code(&err);
                                 host_mut.last_response = serde_json::to_vec(
                                     &serde_json::json!({"error": err.to_string()}),
                                 )
