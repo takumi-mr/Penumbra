@@ -799,7 +799,7 @@ fn parallel_helpers_return_results_in_order() {
     assert_eq!(squares, vec![1, 4, 9, 16]);
 
     let empty: Vec<u32> = parallel_map_slice(&[] as &[u32], |x| *x);
-    assert!(empty.is_empty());
+    assert_eq!(empty, Vec::<u32>::new());
 }
 
 #[test]
