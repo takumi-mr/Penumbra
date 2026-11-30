@@ -166,6 +166,7 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 - **迷ったとき**: 「半年後に来た人が『なぜこうなっている？』と疑問に思い、その答えがコードや PR から自明でない」なら作成する。
 
 - **配置と命名**: `docs/adr/NNNN-kebab-case-title.md`（4桁ゼロ埋めの連番）。[`docs/adr/template.md`](docs/adr/template.md) をコピーして作成し、[`docs/adr/README.md`](docs/adr/README.md) の一覧に追記する。
+  - CI（ADR Guard）は、番号の重複・タイトル（`# ADR-NNNN:`）とファイル名の番号の不一致・一覧への記載漏れ・ファイルと一覧の Status 不一致を検出する（[ADR-0027](docs/adr/0027-adr-numbering-and-index-consistency-checks.md)）。並行 PR と番号が衝突した場合は、後からマージする側が次の空き番号に振り直し、参照箇所も更新する。Status を変更したら一覧の Status も同じ PR で更新する。
 - **言語**: ADR は **英語** で記述する。
 - **構成**: 以下の4項目を **簡潔に** まとめる。
   - **Status**（ステータス）: `Proposed` / `Accepted` / `Deprecated` / `Superseded by ADR-XXXX`

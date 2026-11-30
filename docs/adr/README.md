@@ -23,7 +23,7 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0014](0014-development-workflow-and-release-automation.md) | Development workflow, CI gating and release automation | Accepted |
 | [0015](0015-replace-im-with-imbl.md) | Replace `im` with `imbl` for persistent data structures | Accepted |
 | [0016](0016-edge-cloud-sync-and-semantic-l7-gateway.md) | Edge–cloud sync over QUIC/gRPC and a Semantic L7 gateway | Proposed |
-| [0017](0017-wgpu-three-layer-compositor.md) | `wgpu` three-layer instanced compositor | Proposed |
+| [0017](0017-wgpu-three-layer-compositor.md) | `wgpu` three-layer instanced compositor | Accepted |
 | [0018](0018-enforce-adr-immutability-in-ci.md) | Enforce ADR immutability in CI | Superseded by 0020 |
 | [0019](0019-scene-ir-builder-with-spoof-rejection.md) | Scene IR builder with Secure Chrome spoof rejection and safe instance encoding | Accepted |
 | [0020](0020-run-adr-guard-from-base-via-pull-request-target.md) | Run ADR Guard from the base branch via `pull_request_target` | Accepted |
@@ -33,3 +33,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0024](0024-ui-component-proc-macro-pipeline.md) | `#[ui_component]` 4-stage procedural macro pipeline with Computed DAG and Dual Projection | Accepted |
 | [0025](0025-wasm-component-model-without-bindgen.md) | Wasm Component Model guests via a WIT world, bound without `bindgen!` | Accepted |
 | [0026](0026-winit-surface-compositor-and-secure-chrome-input-routing.md) | `winit` surface presentation and modal `Secure Chrome` input routing | Accepted |
+| [0027](0027-adr-numbering-and-index-consistency-checks.md) | CI checks for ADR numbering and index consistency | Accepted |
