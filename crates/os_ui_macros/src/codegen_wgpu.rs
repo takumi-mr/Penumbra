@@ -9,7 +9,7 @@ use quote::quote;
 pub(crate) fn generate_wgpu_projection(analyzed: &AnalyzedComponent) -> TokenStream {
     let ir = &analyzed.ir;
     let export_vis = item_visibility(&ir.mod_vis);
-    let runtime = &ir.runtime_path;
+    let core = &ir.core_path;
     let state_ident = &ir.state_struct.ident;
 
     let ui_entries: Vec<TokenStream> = ir
@@ -27,7 +27,7 @@ pub(crate) fn generate_wgpu_projection(analyzed: &AnalyzedComponent) -> TokenStr
                         1 => format!("shadow:btn:{}", #tool_name),
                         other => format!("layer{other}:btn:{}", #tool_name),
                     };
-                    #runtime::core_types::ViewNodeIr {
+                    #core::ViewNodeIr {
                         id: node_id,
                         kind: "ActionButton".to_string(),
                         label: #label.to_string(),
@@ -49,7 +49,7 @@ pub(crate) fn generate_wgpu_projection(analyzed: &AnalyzedComponent) -> TokenStr
             state: &#state_ident,
             computed: &Computed,
             layer_tag: u8,
-        ) -> Vec<#runtime::core_types::ViewNodeIr> {
+        ) -> Vec<#core::ViewNodeIr> {
             vec![
                 #(#ui_entries),*
             ]
@@ -64,13 +64,13 @@ pub(crate) fn generate_wgpu_projection(analyzed: &AnalyzedComponent) -> TokenStr
             layer_tag: u8,
             title: &str,
             diff_badge: Option<String>,
-        ) -> #runtime::core_types::ViewNodeIr {
+        ) -> #core::ViewNodeIr {
             let root_id = match layer_tag {
                 0 => format!("root:{DOMAIN_NAME}"),
                 1 => format!("shadow:root:{DOMAIN_NAME}"),
                 other => format!("layer{other}:root:{DOMAIN_NAME}"),
             };
-            #runtime::core_types::ViewNodeIr {
+            #core::ViewNodeIr {
                 id: root_id,
                 kind: "Panel".to_string(),
                 label: title.to_string(),

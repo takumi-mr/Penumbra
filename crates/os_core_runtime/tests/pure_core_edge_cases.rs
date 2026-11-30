@@ -851,3 +851,118 @@ fn read_view_projects_from_requested_branch_or_main() {
         .collect();
     assert_eq!(active, vec!["workspace.inspect_summary".to_string()]);
 }
+
+// ---------------------------------------------------------------------------
+// マクロのコア型パス上書き（ADR-0032）
+// 既定は `::penumbra_core` だが、`core` 引数で再エクスポート元（ここでは `os_core_runtime`）を指定できる。
+// ---------------------------------------------------------------------------
+
+mod dual_core_override {
+    use os_core_runtime::capability::SideEffectLevel;
+    use serde_json::json;
+
+    #[derive(Debug, Clone)]
+    pub(super) struct CounterState {
+        pub(super) n: u32,
+    }
+
+    #[derive(Debug, Clone)]
+    pub(super) struct CounterComputed;
+
+    #[derive(Debug, Clone)]
+    pub(super) enum CounterAction {
+        Inc,
+    }
+
+    os_ui_macros::define_dual_actions! {
+        module: projection,
+        core: os_core_runtime,
+        state: CounterState,
+        computed: CounterComputed,
+        action: CounterAction,
+        actions: {
+            Inc {
+                tool: "counter.inc",
+                label: "Inc",
+                description: "Increment the counter.",
+                side_effect: SideEffectLevel::Reversible,
+                guard: state.n < 3,
+                guard_reason: "counter is at its maximum",
+                schema: json!({ "type": "object" }),
+            },
+        }
+    }
+}
+
+#[os_ui_macros::ui_component(domain = "core_override", runtime = os_core_runtime, core = os_core_runtime)]
+mod core_override_component {
+    use os_core_runtime::capability::SideEffectLevel;
+    use serde::{Deserialize, Serialize};
+    use serde_json::json;
+
+    #[state]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub(super) struct ToggleState {
+        pub(super) locked: bool,
+    }
+
+    #[computed]
+    fn can_edit(state: &ToggleState) -> bool {
+        !state.locked
+    }
+
+    #[actions]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub(super) enum ToggleAction {
+        #[action(
+            tool = "toggle.flip",
+            label = "Flip",
+            description = "Flip the toggle.",
+            side_effect = SideEffectLevel::Reversible,
+            guard = computed.can_edit,
+            guard_reason = "toggle is locked",
+            schema = json!({ "type": "object" }),
+        )]
+        Flip,
+    }
+}
+
+#[test]
+fn macros_accept_core_path_override_and_keep_dual_projection_consistent() {
+    use dual_core_override::{CounterAction, CounterComputed, CounterState, projection};
+
+    for (n, expected) in [(0, true), (3, false)] {
+        let state = CounterState { n };
+        let tools: Vec<os_core_runtime::McpToolSpec> =
+            projection::project_mcp_tools(&state, &CounterComputed);
+        let buttons: Vec<os_core_runtime::ViewNodeIr> =
+            projection::project_action_buttons(&state, &CounterComputed, 0);
+        assert_eq!(tools[0].guard_passed, expected);
+        assert_eq!(buttons[0].enabled, expected);
+        assert_eq!(
+            projection::check_guard(&state, &CounterComputed, &CounterAction::Inc).is_ok(),
+            expected
+        );
+        if !expected {
+            assert_eq!(
+                tools[0].guard_reason.as_deref(),
+                Some("counter is at its maximum")
+            );
+        }
+    }
+
+    for (locked, expected) in [(false, true), (true, false)] {
+        let state = core_override_component::ToggleState { locked };
+        let computed = core_override_component::evaluate_computed(&state);
+        let tools = core_override_component::project_mcp_tools(&state, &computed);
+        let view = core_override_component::project_view_tree(&state, &computed, 0, "Toggle", None);
+        assert_eq!(tools[0].guard_passed, expected);
+        assert_eq!(view.children[0].enabled, expected);
+        assert_eq!(
+            core_override_component::action_side_effect(
+                &core_override_component::ToggleAction::Flip
+            ),
+            SideEffectLevel::Reversible
+        );
+    }
+}
