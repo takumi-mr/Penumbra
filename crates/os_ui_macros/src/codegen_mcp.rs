@@ -9,7 +9,7 @@ use quote::quote;
 pub(crate) fn generate_mcp_projection(analyzed: &AnalyzedComponent) -> TokenStream {
     let ir = &analyzed.ir;
     let export_vis = item_visibility(&ir.mod_vis);
-    let runtime = &ir.runtime_path;
+    let core = &ir.core_path;
     let state_ident = &ir.state_struct.ident;
 
     let mcp_entries: Vec<TokenStream> = ir
@@ -25,7 +25,7 @@ pub(crate) fn generate_mcp_projection(analyzed: &AnalyzedComponent) -> TokenStre
             quote! {
                 {
                     let passed: bool = (#guard_expr);
-                    #runtime::core_types::McpToolSpec {
+                    #core::McpToolSpec {
                         name: #tool_name.to_string(),
                         description: #description.to_string(),
                         side_effect: #side_effect,
@@ -48,7 +48,7 @@ pub(crate) fn generate_mcp_projection(analyzed: &AnalyzedComponent) -> TokenStre
         #export_vis fn project_mcp_tools(
             state: &#state_ident,
             computed: &Computed,
-        ) -> Vec<#runtime::core_types::McpToolSpec> {
+        ) -> Vec<#core::McpToolSpec> {
             vec![
                 #(#mcp_entries),*
             ]

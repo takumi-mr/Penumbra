@@ -8,7 +8,7 @@ use proc_macro::TokenStream;
 use quote::quote;
 use std::collections::HashSet;
 use syn::parse::{Parse, ParseStream};
-use syn::{Expr, Ident, ItemMod, LitStr, Token, Type, braced, parse_macro_input};
+use syn::{Expr, Ident, ItemMod, LitStr, Path, Token, Type, braced, parse_macro_input};
 
 /// 4段階コンパイルパイプライン（Parse → Analyze DAG/Security → Codegen State/Computed/MCP/wgpu）
 /// を備えた宣言的 UI コンポーネント属性マクロ。
@@ -57,6 +57,8 @@ struct DualActionIr {
 
 struct DualProjectionInput {
     module_ident: Ident,
+    /// 純粋コア型を公開するクレートのパス（既定: `::penumbra_core`、ADR-0032）。
+    core_path: Path,
     state_ty: Type,
     computed_ty: Type,
     action_ty: Type,
@@ -66,6 +68,7 @@ struct DualProjectionInput {
 impl Parse for DualProjectionInput {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         let mut module_ident = None;
+        let mut core_path = None;
         let mut state_ty = None;
         let mut computed_ty = None;
         let mut action_ty = None;
@@ -77,6 +80,16 @@ impl Parse for DualProjectionInput {
             match key.to_string().as_str() {
                 "module" => {
                     module_ident = Some(input.parse()?);
+                    let _ = input.parse::<Token![,]>();
+                }
+                "core" => {
+                    if core_path.is_some() {
+                        return Err(syn::Error::new(
+                            key.span(),
+                            "duplicate 'core' field in define_dual_actions!",
+                        ));
+                    }
+                    core_path = Some(input.parse()?);
                     let _ = input.parse::<Token![,]>();
                 }
                 "state" => {
@@ -111,6 +124,7 @@ impl Parse for DualProjectionInput {
 
         Ok(Self {
             module_ident: module_ident.ok_or_else(|| input.error("missing 'module' field"))?,
+            core_path: core_path.unwrap_or_else(parser::default_core_path),
             state_ty: state_ty.ok_or_else(|| input.error("missing 'state' field"))?,
             computed_ty: computed_ty.ok_or_else(|| input.error("missing 'computed' field"))?,
             action_ty: action_ty.ok_or_else(|| input.error("missing 'action' field"))?,
@@ -206,6 +220,7 @@ pub fn define_dual_actions(input: TokenStream) -> TokenStream {
     }
 
     let mod_ident = &parsed.module_ident;
+    let core = &parsed.core_path;
     let state_ty = &parsed.state_ty;
     let computed_ty = &parsed.computed_ty;
     let action_ty = &parsed.action_ty;
@@ -239,7 +254,7 @@ pub fn define_dual_actions(input: TokenStream) -> TokenStream {
         mcp_entries.push(quote! {
             {
                 let passed: bool = (#guard_expr);
-                crate::core_types::McpToolSpec {
+                #core::McpToolSpec {
                     name: #tool_name.to_string(),
                     description: #description.to_string(),
                     side_effect: #side_effect,
@@ -259,7 +274,7 @@ pub fn define_dual_actions(input: TokenStream) -> TokenStream {
                     1 => format!("shadow:btn:{}", #tool_name),
                     other => format!("layer{other}:btn:{}", #tool_name),
                 };
-                crate::core_types::ViewNodeIr {
+                #core::ViewNodeIr {
                     id: node_id,
                     kind: "ActionButton".to_string(),
                     label: #label.to_string(),
@@ -291,7 +306,7 @@ pub fn define_dual_actions(input: TokenStream) -> TokenStream {
             pub fn project_mcp_tools(
                 state: &#state_ty,
                 computed: &#computed_ty,
-            ) -> Vec<crate::core_types::McpToolSpec> {
+            ) -> Vec<#core::McpToolSpec> {
                 vec![
                     #(#mcp_entries),*
                 ]
@@ -302,7 +317,7 @@ pub fn define_dual_actions(input: TokenStream) -> TokenStream {
                 state: &#state_ty,
                 computed: &#computed_ty,
                 layer_tag: u8,
-            ) -> Vec<crate::core_types::ViewNodeIr> {
+            ) -> Vec<#core::ViewNodeIr> {
                 vec![
                     #(#ui_entries),*
                 ]

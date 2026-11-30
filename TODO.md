@@ -19,7 +19,7 @@
 > **Goal**: 純粋コアの非依存性（tokio・I/O・描画系なし）をクレート境界と CI で保証し、M3〜M5 の追加クレートを載せられる構成にする。各ステップは独立した `refactor/` PR とする。
 
 - [x] `refactor/core-crate-split`: `penumbra_capability` / `penumbra_core` の切り出し、`StateDomain` から `execute_effect` を `EffectExecutor` へ分離、`task core-purity` の CI 組み込み
-- [ ] `refactor/macro-core-paths`: `os_ui_macros` の生成パスを `crate::core_types::` から `::penumbra_core::` へ変更（外部クレートからマクロを使えるようにする）
+- [x] `refactor/macro-core-paths`: `os_ui_macros` の生成パスを `crate::core_types::` から `::penumbra_core::` へ変更し、`core` 引数で上書き可能にする（外部クレートからマクロを使えるようにする、[ADR-0032](docs/adr/0032-macros-reference-core-types-via-penumbra-core.md)）
 - [ ] `refactor/runtime-crate-split`: `penumbra_store`（store・workers・Envelope・EffectExecutor）/ `penumbra_vfs` / `penumbra_wasm` / `penumbra_mcp` の切り出し
 - [ ] `refactor/ui-crate-split`: `penumbra_scene`（layout_engine・scene_ir）/ `penumbra_compositor`（wgpu・frame_snapshot は `testing` feature）/ `penumbra_shell`（winit）の切り出し、デモを `examples/` へ移動
 - [ ] `refactor/miri-and-tests`: Miri 対象を純粋クレートに限定、統合テストを単一バイナリへ集約

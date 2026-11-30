@@ -463,4 +463,28 @@ mod tests {
         );
         assert!(missing_actions.is_err());
     }
+
+    #[test]
+    fn component_args_core_path_default_override_and_duplicate() {
+        let defaults: ComponentArgs = syn::parse2(quote! { domain = "d" }).unwrap();
+        let core = &defaults.core;
+        assert_eq!(
+            quote!(#core).to_string(),
+            quote!(::penumbra_core).to_string()
+        );
+        let runtime = &defaults.runtime;
+        assert_eq!(quote!(#runtime).to_string(), "crate");
+
+        let overridden: ComponentArgs =
+            syn::parse2(quote! { core = my_facade::core, runtime = my_runtime }).unwrap();
+        let core = &overridden.core;
+        assert_eq!(
+            quote!(#core).to_string(),
+            quote!(my_facade::core).to_string()
+        );
+
+        let duplicate = syn::parse2::<ComponentArgs>(quote! { core = a, core = b });
+        let err = duplicate.err().expect("duplicate 'core' must be rejected");
+        assert!(err.to_string().contains("duplicate 'core'"));
+    }
 }

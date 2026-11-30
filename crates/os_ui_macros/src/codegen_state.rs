@@ -68,6 +68,7 @@ pub(crate) fn generate_state_and_computed(analyzed: &AnalyzedComponent) -> Token
     let ir = &analyzed.ir;
     let export_vis = item_visibility(&ir.mod_vis);
     let runtime = &ir.runtime_path;
+    let core = &ir.core_path;
     let domain_lit = &ir.domain_name;
 
     let state_struct = &ir.state_struct;
@@ -219,7 +220,7 @@ pub(crate) fn generate_state_and_computed(analyzed: &AnalyzedComponent) -> Token
         /// アクションバリアントに対応する `SideEffectLevel` を返す。
         #export_vis fn action_side_effect(
             action: &#action_ident,
-        ) -> #runtime::capability::SideEffectLevel {
+        ) -> #core::SideEffectLevel {
             match action {
                 #(#side_effect_arms)*
             }

@@ -6,16 +6,26 @@ use syn::{
     Path, ReturnType, Token, Type, Visibility, parenthesized, parse_quote,
 };
 
+/// 純粋コア型を参照する既定のクレートパス（ADR-0032）。
+pub(crate) fn default_core_path() -> Path {
+    parse_quote!(::penumbra_core)
+}
+
 /// `#[ui_component(...)]` モジュール属性の引数。
 pub(crate) struct ComponentArgs {
     pub(crate) domain: Option<LitStr>,
+    /// 並列 `Computed` ヘルパー（`workers::parallel_compute_*`）を持つランタイムクレートのパス（既定: `crate`）。
     pub(crate) runtime: Path,
+    /// 純粋コア型（`McpToolSpec` / `ViewNodeIr` / `SideEffectLevel`）を公開するクレートのパス
+    /// （既定: `::penumbra_core`、ADR-0032）。
+    pub(crate) core: Path,
 }
 
 impl Parse for ComponentArgs {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         let mut domain = None;
         let mut runtime = None;
+        let mut core = None;
 
         while !input.is_empty() {
             let key: Ident = input.parse()?;
@@ -39,6 +49,15 @@ impl Parse for ComponentArgs {
                     }
                     runtime = Some(input.parse()?);
                 }
+                "core" => {
+                    if core.is_some() {
+                        return Err(syn::Error::new(
+                            key.span(),
+                            "duplicate 'core' argument in #[ui_component]",
+                        ));
+                    }
+                    core = Some(input.parse()?);
+                }
                 other => {
                     return Err(syn::Error::new(
                         key.span(),
@@ -54,6 +73,7 @@ impl Parse for ComponentArgs {
         Ok(Self {
             domain,
             runtime: runtime.unwrap_or_else(|| parse_quote!(crate)),
+            core: core.unwrap_or_else(default_core_path),
         })
     }
 }
@@ -88,6 +108,7 @@ pub(crate) struct ComponentIr {
     pub(crate) domain_name: String,
     pub(crate) domain_span: Span,
     pub(crate) runtime_path: Path,
+    pub(crate) core_path: Path,
     pub(crate) state_struct: ItemStruct,
     pub(crate) action_enum: ItemEnum,
     pub(crate) actions: Vec<ActionIr>,
@@ -390,6 +411,7 @@ pub(crate) fn parse_component(args: ComponentArgs, item_mod: ItemMod) -> syn::Re
         domain_name,
         domain_span,
         runtime_path: args.runtime,
+        core_path: args.core,
         state_struct,
         action_enum,
         actions,
