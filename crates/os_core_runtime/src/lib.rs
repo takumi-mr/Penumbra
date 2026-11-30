@@ -2,6 +2,7 @@ pub mod capability;
 pub mod core_types;
 pub mod demo_domain;
 pub mod mcp_router;
+pub mod risk;
 pub mod runtime_model;
 pub mod store;
 pub mod wasm_sandbox;
@@ -16,6 +17,9 @@ pub use core_types::{
     TransitionOutput, ViewNodeIr,
 };
 pub use mcp_router::{JsonRpcRequest, JsonRpcResponse, McpRouter};
+pub use risk::{
+    RiskAssessment, RiskDecision, RiskEvalContext, RiskEvaluator, RiskFactor, RiskPolicy,
+};
 pub use runtime_model::{
     BranchId, BranchStatus, DispatchOutcome, EffectId, Envelope, Origin, PendingEffect,
     ShadowBranch, Snapshot, StoreError, StoreEvent,
