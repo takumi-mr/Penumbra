@@ -16,6 +16,12 @@ pub enum CompositorError {
     NoAdapterAvailable,
     #[error("failed to request wgpu device: {0}")]
     DeviceRequest(String),
+    #[error("failed to create wgpu surface: {0}")]
+    SurfaceCreation(String),
+    #[error("failed to acquire surface texture: {0}")]
+    SurfaceAcquire(String),
+    #[error("winit window error: {0}")]
+    Window(String),
     #[error("invalid render target size ({width}x{height})")]
     InvalidTargetSize { width: u32, height: u32 },
     #[error("failed to read back rendered frame buffer: {0}")]
@@ -170,25 +176,72 @@ impl GpuCompositor {
     /// ハードウェアアダプタが見つからない場合はソフトウェアフォールバックアダプタへ自動切替する。
     pub async fn new_headless() -> Result<Self, CompositorError> {
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
-        let adapter = match instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: None,
-                force_fallback_adapter: false,
-            })
-            .await
-        {
-            Some(a) => a,
-            None => instance
-                .request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::LowPower,
-                    compatible_surface: None,
-                    force_fallback_adapter: true,
-                })
-                .await
-                .ok_or(CompositorError::NoAdapterAvailable)?,
+        let adapter = request_adapter_with_fallback(&instance, None).await?;
+        Self::from_adapter_and_format(adapter, wgpu::TextureFormat::Rgba8Unorm).await
+    }
+
+    /// ウィンドウの `wgpu::Surface` へ直接描画する `GpuCompositor` と `SurfaceConfiguration` を初期化する。
+    pub async fn new_for_surface(
+        instance: &wgpu::Instance,
+        surface: &wgpu::Surface<'_>,
+        width: u32,
+        height: u32,
+    ) -> Result<(Self, wgpu::SurfaceConfiguration), CompositorError> {
+        let adapter = request_adapter_with_fallback(instance, Some(surface)).await?;
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(wgpu::TextureFormat::is_srgb)
+            .or_else(|| caps.formats.first().copied())
+            .ok_or(CompositorError::NoAdapterAvailable)?;
+        let alpha_mode = caps
+            .alpha_modes
+            .first()
+            .copied()
+            .unwrap_or(wgpu::CompositeAlphaMode::Opaque);
+        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::AutoVsync) {
+            wgpu::PresentMode::AutoVsync
+        } else {
+            caps.present_modes
+                .first()
+                .copied()
+                .unwrap_or(wgpu::PresentMode::Fifo)
         };
 
+        let compositor = Self::from_adapter_and_format(adapter, format).await?;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: width.max(1),
+            height: height.max(1),
+            present_mode,
+            desired_maximum_frame_latency: 2,
+            alpha_mode,
+            view_formats: Vec::new(),
+        };
+        surface.configure(&compositor.device, &config);
+        Ok((compositor, config))
+    }
+
+    /// サーフェス解像度を安全に再設定する（最小 1x1 保証）。
+    pub fn configure_surface(
+        &self,
+        surface: &wgpu::Surface<'_>,
+        config: &mut wgpu::SurfaceConfiguration,
+        width: u32,
+        height: u32,
+    ) {
+        config.width = width.max(1);
+        config.height = height.max(1);
+        surface.configure(&self.device, config);
+    }
+
+    async fn from_adapter_and_format(
+        adapter: wgpu::Adapter,
+        target_format: wgpu::TextureFormat,
+    ) -> Result<Self, CompositorError> {
         let adapter_info = adapter.get_info();
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor::default(), None)
@@ -287,7 +340,7 @@ impl GpuCompositor {
                 entry_point: Some("fs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    format: target_format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -358,17 +411,23 @@ impl GpuCompositor {
         self.instance_capacity = next_capacity;
     }
 
-    /// `SceneFrame` を単一の `Instanced Draw Call` でオフスクリーン描画し、RGBA8 ピクセル列を返す。
-    pub async fn render_scene_headless(
-        &mut self,
-        frame: &SceneFrame,
-    ) -> Result<RenderedFrame, CompositorError> {
-        let width = frame.viewport_width.round() as u32;
-        let height = frame.viewport_height.round() as u32;
+    /// ロックフリー `McpReadView` に対し、現在フレームの再描画が必要かを判定する。
+    pub fn check_needs_render<D: StateDomain>(
+        &self,
+        view: &McpReadView<D>,
+        width: u32,
+        height: u32,
+    ) -> bool {
         if width == 0 || height == 0 {
-            return Err(CompositorError::InvalidTargetSize { width, height });
+            return false;
         }
+        let snap = view.snapshot();
+        let shadow_fp = DirtyFrameTracker::compute_shadow_fingerprint(&snap);
+        self.dirty_tracker
+            .needs_render(snap.revision, shadow_fp, (width, height))
+    }
 
+    fn upload_frame_buffers(&mut self, frame: &SceneFrame) -> usize {
         let uniform_bytes = encode_viewport_uniform(frame.viewport_width, frame.viewport_height);
         self.queue
             .write_buffer(&self.uniform_buffer, 0, &uniform_bytes);
@@ -380,6 +439,103 @@ impl GpuCompositor {
             self.queue
                 .write_buffer(&self.instance_buffer, 0, &gpu_bytes);
         }
+        instance_count
+    }
+
+    fn encode_frame_into_target(
+        &self,
+        instance_count: usize,
+        target_view: &wgpu::TextureView,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("penumbra_3layer_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 0.06,
+                        g: 0.08,
+                        b: 0.11,
+                        a: 1.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            occlusion_query_set: None,
+            timestamp_writes: None,
+        });
+
+        if instance_count > 0 {
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+            pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
+            // 3 レイヤー（Main + Shadow Diff + Secure Chrome）を 1 回の Instanced Draw Call で合成
+            pass.draw(0..6, 0..instance_count as u32);
+        }
+    }
+
+    fn build_scene_for_view<D: StateDomain>(
+        &mut self,
+        view: &McpReadView<D>,
+        width: u32,
+        height: u32,
+        force: bool,
+    ) -> Result<Option<(Revision, u64, SceneFrame)>, CompositorError> {
+        if width == 0 || height == 0 {
+            return Err(CompositorError::InvalidTargetSize { width, height });
+        }
+
+        let snap = view.snapshot();
+        let shadow_fp = DirtyFrameTracker::compute_shadow_fingerprint(&snap);
+        let viewport = (width, height);
+
+        if !force
+            && !self
+                .dirty_tracker
+                .needs_render(snap.revision, shadow_fp, viewport)
+        {
+            self.dirty_tracker.record_skipped();
+            return Ok(None);
+        }
+
+        let width_f32 = u16::try_from(width)
+            .map(f32::from)
+            .map_err(|_| CompositorError::InvalidTargetSize { width, height })?;
+        let height_f32 = u16::try_from(height)
+            .map(f32::from)
+            .map_err(|_| CompositorError::InvalidTargetSize { width, height })?;
+
+        let ir = view.project_view();
+        self.layout_engine
+            .sync_and_compute(&ir, width_f32, height_f32)?;
+
+        let diff_count = snap.primary_shadow().map_or(0, |b| b.diff.entries.len());
+        let scene = self.scene_builder.build_frame(
+            self.layout_engine.computed_nodes(),
+            width_f32,
+            height_f32,
+            snap.has_pending_approval(),
+            diff_count,
+        )?;
+
+        Ok(Some((snap.revision, shadow_fp, scene)))
+    }
+
+    /// `SceneFrame` を単一の `Instanced Draw Call` でオフスクリーン描画し、RGBA8 ピクセル列を返す。
+    pub async fn render_scene_headless(
+        &mut self,
+        frame: &SceneFrame,
+    ) -> Result<RenderedFrame, CompositorError> {
+        let width = frame.viewport_width.round() as u32;
+        let height = frame.viewport_height.round() as u32;
+        if width == 0 || height == 0 {
+            return Err(CompositorError::InvalidTargetSize { width, height });
+        }
+
+        let instance_count = self.upload_frame_buffers(frame);
 
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("penumbra_offscreen_target"),
@@ -415,35 +571,7 @@ impl GpuCompositor {
                 label: Some("penumbra_compositor_encoder"),
             });
 
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("penumbra_3layer_pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &texture_view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.06,
-                            g: 0.08,
-                            b: 0.11,
-                            a: 1.0,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                occlusion_query_set: None,
-                timestamp_writes: None,
-            });
-
-            if instance_count > 0 {
-                pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-                pass.set_vertex_buffer(0, self.instance_buffer.slice(..));
-                // 3 レイヤー（Main + Shadow Diff + Secure Chrome）を 1 回の Instanced Draw Call で合成
-                pass.draw(0..6, 0..instance_count as u32);
-            }
-        }
+        self.encode_frame_into_target(instance_count, &texture_view, &mut encoder);
 
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
@@ -518,53 +646,85 @@ impl GpuCompositor {
         height: u32,
         force: bool,
     ) -> Result<Option<RenderedFrame>, CompositorError> {
-        if width == 0 || height == 0 {
-            return Err(CompositorError::InvalidTargetSize { width, height });
-        }
-
-        let snap = view.snapshot();
-        let shadow_fp = DirtyFrameTracker::compute_shadow_fingerprint(&snap);
-        let viewport = (width, height);
-
-        if !force
-            && !self
-                .dirty_tracker
-                .needs_render(snap.revision, shadow_fp, viewport)
-        {
-            self.dirty_tracker.record_skipped();
+        let Some((revision, shadow_fp, scene)) =
+            self.build_scene_for_view(view, width, height, force)?
+        else {
             return Ok(None);
-        }
-
-        let width_f32 = u16::try_from(width)
-            .map(f32::from)
-            .map_err(|_| CompositorError::InvalidTargetSize { width, height })?;
-        let height_f32 = u16::try_from(height)
-            .map(f32::from)
-            .map_err(|_| CompositorError::InvalidTargetSize { width, height })?;
-
-        let ir = view.project_view();
-        self.layout_engine
-            .sync_and_compute(&ir, width_f32, height_f32)?;
-
-        let diff_count = snap.primary_shadow().map_or(0, |b| b.diff.entries.len());
-        let scene = self.scene_builder.build_frame(
-            self.layout_engine.computed_nodes(),
-            width_f32,
-            height_f32,
-            snap.has_pending_approval(),
-            diff_count,
-        )?;
+        };
 
         let rendered = self.render_scene_headless(&scene).await?;
         self.dirty_tracker.record_rendered(
-            snap.revision,
+            revision,
             shadow_fp,
-            viewport,
+            (width, height),
             scene.instance_count(),
         );
 
         Ok(Some(rendered))
     }
+
+    /// `McpReadView` の最新状態をウィンドウサーフェスへ単一 Instanced Draw Call で描画・表示する。
+    pub fn present_from_read_view<D: StateDomain>(
+        &mut self,
+        surface: &wgpu::Surface<'_>,
+        view: &McpReadView<D>,
+        width: u32,
+        height: u32,
+        force: bool,
+    ) -> Result<Option<usize>, CompositorError> {
+        let Some((revision, shadow_fp, scene)) =
+            self.build_scene_for_view(view, width, height, force)?
+        else {
+            return Ok(None);
+        };
+
+        let instance_count = self.upload_frame_buffers(&scene);
+        let output = surface
+            .get_current_texture()
+            .map_err(|e| CompositorError::SurfaceAcquire(e.to_string()))?;
+        let texture_view = output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("penumbra_surface_encoder"),
+            });
+        self.encode_frame_into_target(instance_count, &texture_view, &mut encoder);
+
+        self.queue.submit(Some(encoder.finish()));
+        output.present();
+
+        self.dirty_tracker
+            .record_rendered(revision, shadow_fp, (width, height), instance_count);
+        Ok(Some(instance_count))
+    }
+}
+
+async fn request_adapter_with_fallback(
+    instance: &wgpu::Instance,
+    compatible_surface: Option<&wgpu::Surface<'_>>,
+) -> Result<wgpu::Adapter, CompositorError> {
+    if let Some(a) = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface,
+            force_fallback_adapter: false,
+        })
+        .await
+    {
+        return Ok(a);
+    }
+
+    instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface,
+            force_fallback_adapter: true,
+        })
+        .await
+        .ok_or(CompositorError::NoAdapterAvailable)
 }
 
 fn encode_viewport_uniform(width: f32, height: f32) -> [u8; 16] {

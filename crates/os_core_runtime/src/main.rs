@@ -2,15 +2,14 @@ use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
 use os_core_runtime::{
     ApprovalConsole, ApprovalConsoleServer, CapabilityAuthority, CapabilityManifest, Caveat,
     DispatchOutcome, GuestRunConfig, McpRouter, OsCoreStore, SideEffectLevel, StoreEvent,
-    WasmSandboxEngine, WasmSandboxError, run_console_client,
+    WasmSandboxEngine, WasmSandboxError, run_console_client, run_mini_app_window,
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     let is_mcp_stdio = args.iter().any(|a| a == "--mcp-stdio");
 
@@ -32,22 +31,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .init();
     }
 
-    if is_mcp_stdio {
-        let approval_addr =
-            arg_value(&args, "--approval-addr").unwrap_or_else(|| "127.0.0.1:0".to_string());
-        let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
-        run_mcp_stdio(approval_addr, user_id).await?;
-    } else if let Some(addr) = arg_value(&args, "--approve-console") {
-        let token = arg_value(&args, "--token");
-        run_console_client(&addr, token.as_deref()).await?;
-    } else if args.iter().any(|a| a == "--interactive") {
-        let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
-        run_interactive_console(user_id).await?;
-    } else {
-        run_core_boot_demo().await?;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+
+    if args.iter().any(|a| a == "--mini-app") {
+        run_mini_app_window(&rt)?;
+        return Ok(());
     }
 
-    Ok(())
+    rt.block_on(async move {
+        if is_mcp_stdio {
+            let approval_addr =
+                arg_value(&args, "--approval-addr").unwrap_or_else(|| "127.0.0.1:0".to_string());
+            let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
+            run_mcp_stdio(approval_addr, user_id).await
+        } else if let Some(addr) = arg_value(&args, "--approve-console") {
+            let token = arg_value(&args, "--token");
+            run_console_client(&addr, token.as_deref())
+                .await
+                .map_err(Into::into)
+        } else if args.iter().any(|a| a == "--interactive") {
+            let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
+            run_interactive_console(user_id).await
+        } else {
+            run_core_boot_demo().await
+        }
+    })
 }
 
 fn arg_value(args: &[String], flag: &str) -> Option<String> {

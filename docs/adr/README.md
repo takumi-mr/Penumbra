@@ -32,3 +32,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0023](0023-headless-wgpu-compositor-and-wgsl-shader.md) | Headless `wgpu` three-layer compositor and WGSL hatching shader | Accepted |
 | [0024](0024-ui-component-proc-macro-pipeline.md) | `#[ui_component]` 4-stage procedural macro pipeline with Computed DAG and Dual Projection | Accepted |
 | [0025](0025-wasm-component-model-without-bindgen.md) | Wasm Component Model guests via a WIT world, bound without `bindgen!` | Accepted |
+| [0026](0026-winit-surface-compositor-and-secure-chrome-input-routing.md) | `winit` surface presentation and modal `Secure Chrome` input routing | Accepted |
