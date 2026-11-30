@@ -27,19 +27,12 @@ tasks:
       - cargo test --workspace
 
   miri:
-    desc: Run Miri on the pure/light crates (works on Windows too; ADR-0034)
+    desc: Run Miri on every crate except the penumbrad binary (same command as CI, works on Windows; ADR-0038)
     env:
       MIRIFLAGS: "-Zmiri-disable-isolation"
     cmds:
-      - cargo +nightly miri test -p penumbra_capability -p penumbra_core -p penumbra_vfs -p penumbra_demo -p penumbra_scene -p penumbra_compositor -p penumbra_shell -p penumbra_net -p penumbra_console -p os_ui_macros
-
-  miri-full:
-    desc: Run Miri on the whole workspace, as CI does (Linux/macOS only; cargo-miri's argfile limit breaks it on Windows)
-    platforms: [linux, darwin]
-    env:
-      MIRIFLAGS: "-Zmiri-disable-isolation"
-    cmds:
-      - cargo +nightly miri test --workspace
+      - bash .github/scripts/check-miri-scope.sh
+      - cargo +nightly miri test --workspace --exclude penumbrad
 
   build:
     desc: Build all crates in the workspace
@@ -76,12 +69,11 @@ tasks:
     deps: [fmt-check, lint, core-purity, test]
 
   verify:
-    desc: Full verification gate (format, lint, layering, test, miri, miri-full on Linux/macOS, and build)
+    desc: Full verification gate (format, lint, layering, test, miri, and build)
     cmds:
       - task: fmt-check
       - task: lint
       - task: core-purity
       - task: test
       - task: miri
-      - task: miri-full
       - task: build
