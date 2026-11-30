@@ -1,14 +1,50 @@
 //! `TenantRegistry` の統合テスト（ADR-0039）。
 //! tokio ランタイムを使うため Miri 非対象（`#[cfg_attr(miri, ignore)]` で明示）。
 
-use penumbra_capability::CapabilityAuthority;
+use penumbra_capability::{
+    CapabilityAuthority, CapabilityManifest, CapabilityToken, SideEffectLevel,
+};
+use penumbra_core::risk::RiskPolicy;
+use penumbra_core::runtime_model::{DispatchOutcome, StoreError};
 use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
-use penumbra_store::TenantRegistry;
+use penumbra_store::{StoreHandle, TenantRegistry};
 use std::sync::Arc;
 
 fn make_registry() -> TenantRegistry<WorkspaceDomain> {
     let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
     TenantRegistry::new(auth, 64)
+}
+
+/// `workspace.set_lock` を許可する AI エージェント用トークンを発行する。
+fn agent_token(auth: &CapabilityAuthority, subject: &str) -> CapabilityToken {
+    auth.approve_manifest(&CapabilityManifest {
+        task_name: "TenantRegistry policy test".to_string(),
+        justification: "Exercise per-tenant RiskPolicy".to_string(),
+        requested_subject: subject.to_string(),
+        requested_actions: ["workspace.set_lock"]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+        resource_prefix: "/workspace".to_string(),
+        max_side_effect: SideEffectLevel::Reversible,
+        ttl_ms: 60_000,
+        max_effect_budget: 20,
+    })
+}
+
+/// AI エージェントとして `SetWorkspaceLock`（Reversible、基礎リスクスコア 30）を送る。
+async fn dispatch_lock(
+    handle: &StoreHandle<WorkspaceDomain>,
+    token: CapabilityToken,
+) -> Result<DispatchOutcome<WorkspaceDomain>, StoreError> {
+    handle
+        .dispatch_agent(
+            "ai-agent",
+            token,
+            None,
+            WorkspaceAction::SetWorkspaceLock { locked: true },
+        )
+        .await
 }
 
 fn add_task(id: &str, title: &str) -> WorkspaceAction {
@@ -178,7 +214,6 @@ async fn shutdown_all_empties_registry() {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime")]
 async fn get_or_create_with_policy_is_idempotent() {
-    use penumbra_core::risk::RiskPolicy;
     let reg = make_registry();
 
     // 低閾値ポリシーで作成
@@ -202,6 +237,95 @@ async fn get_or_create_with_policy_is_idempotent() {
         "same store returned on second call"
     );
     assert_eq!(reg.len().await, 1);
+}
+
+// ─── テナントごとの RiskPolicy 適用 ─────────────────────────────────────────
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires tokio runtime")]
+async fn custom_escalate_threshold_applies_only_to_its_tenant() {
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let reg = TenantRegistry::<WorkspaceDomain>::new(auth.clone(), 64);
+    let token = agent_token(&auth, "ai-agent");
+
+    // eve だけ閾値 10 → スコア 30 の Reversible 操作は人間承認へエスカレーション
+    let strict = RiskPolicy {
+        escalate_threshold: 10,
+        ..RiskPolicy::default()
+    };
+    let eve = reg.get_or_create_with_policy("eve", strict).await;
+    // alice はデフォルト（閾値 70）→ 同じ操作は ShadowBranch へ隔離されるだけ
+    let alice = reg.get_or_create("alice").await;
+
+    let eve_out = dispatch_lock(&eve, token.clone())
+        .await
+        .expect("eve dispatch");
+    assert!(
+        matches!(
+            eve_out,
+            DispatchOutcome::AwaitingApproval { risk_score: 30, .. }
+        ),
+        "eve's custom policy must escalate, got {eve_out:?}"
+    );
+
+    let alice_out = dispatch_lock(&alice, token.clone())
+        .await
+        .expect("alice dispatch");
+    assert!(
+        matches!(alice_out, DispatchOutcome::IsolatedInShadow { .. }),
+        "alice must keep the default policy, got {alice_out:?}"
+    );
+
+    // 既存テナントに別ポリシーを渡しても置き換わらない（冪等性）
+    let eve_again = reg
+        .get_or_create_with_policy("eve", RiskPolicy::default())
+        .await;
+    let again_out = dispatch_lock(&eve_again, token)
+        .await
+        .expect("eve second dispatch");
+    assert!(
+        matches!(again_out, DispatchOutcome::AwaitingApproval { .. }),
+        "eve's original policy must stay in effect, got {again_out:?}"
+    );
+
+    // どちらも Main は変更されない
+    assert!(!eve.snapshot().main_state.workspace_locked);
+    assert!(!alice.snapshot().main_state.workspace_locked);
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires tokio runtime")]
+async fn custom_hard_deny_threshold_rejects_only_in_its_tenant() {
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let reg = TenantRegistry::<WorkspaceDomain>::new(auth.clone(), 64);
+    let token = agent_token(&auth, "ai-agent");
+
+    // mallory は即時拒否閾値 20 → スコア 30 の操作は拒否
+    let deny = RiskPolicy {
+        hard_deny_threshold: Some(20),
+        ..RiskPolicy::default()
+    };
+    let mallory = reg.get_or_create_with_policy("mallory", deny).await;
+    let bob = reg.get_or_create("bob").await;
+
+    let err = dispatch_lock(&mallory, token.clone())
+        .await
+        .expect_err("mallory's policy must deny");
+    assert!(
+        matches!(err, StoreError::RiskPolicyDenied { score: 30, .. }),
+        "unexpected error: {err:?}"
+    );
+    let mallory_snap = mallory.snapshot();
+    assert_eq!(mallory_snap.shadow_branches.len(), 0);
+    assert!(!mallory_snap.main_state.workspace_locked);
+
+    // bob（デフォルト、即時拒否なし）では同じトークン・同じ操作が通る
+    let bob_out = dispatch_lock(&bob, token).await.expect("bob dispatch");
+    assert!(
+        matches!(bob_out, DispatchOutcome::IsolatedInShadow { .. }),
+        "bob must keep the default policy, got {bob_out:?}"
+    );
+    assert_eq!(bob.snapshot().shadow_branches.len(), 1);
 }
 
 // ─── 並行 get_or_create の競合安全性 ─────────────────────────────────────────
