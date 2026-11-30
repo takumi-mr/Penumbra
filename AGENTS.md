@@ -103,7 +103,7 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 - **Clippy**: `cargo clippy --workspace --all-targets -- -D warnings` が **警告ゼロ** で通ること（`clippy::all` + `clippy::pedantic` ベース）。
 - **メモリ安全の強制（`unsafe` 完全禁止 + Miri）**:
   - ルート `Cargo.toml` の `[workspace.lints.rust]` で `unsafe_code = "forbid"` を強制し、メモリ安全でないコードを書けないようにする（クレート内での `#[allow(unsafe_code)]` も不可）。
-  - 純粋 Rust コアロジック（Capability 検証・不変状態遷移・差分抽出・Dual Projection・HLC 等）は `task miri`（軽量クレートのみ、Windows でも実行可）と `task miri-full`（ワークスペース全体、CI と同じ。Linux / macOS のみ）で未定義動作（UB）が無いことを継続検証する（[ADR-0034](docs/adr/0034-miri-scope-and-test-colocation.md)）。
+  - 純粋 Rust コアロジック（Capability 検証・不変状態遷移・差分抽出・Dual Projection・HLC 等）は `task miri`（軽量クレートのみ、Windows でも実行可。UI クレートを含む）と `task miri-full`（ワークスペース全体、CI と同じ。Linux / macOS のみ）で未定義動作（UB）が無いことを継続検証する（[ADR-0034](docs/adr/0034-miri-scope-and-test-colocation.md)）。
 - **パニック・デッドロック防止**:
   - プロダクションコードでの `.unwrap()` (`clippy::unwrap_used`)、`dbg!()`、`todo!()`、`unimplemented!()` を禁止し、`Result` / `?` または不変条件を明示した `.expect("...")` を使う（テストコード内は `clippy.toml` で許容）。
   - `clippy::await_holding_lock = "deny"` により非同期タスク内でのロック保持デッドロックを防止する。
@@ -127,7 +127,7 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 | `task fmt-check` | フォーマット差分チェック | `cargo fmt --all -- --check` |
 | `task lint` | Clippy 厳格チェック（`unsafe_code = "forbid"`・警告エラー扱い） | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `task test` | ワークスペース全テスト実行 | `cargo test --workspace` |
-| `task miri` | Miri による UB チェック（軽量クレートのみ。Windows でも動作） | `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test -p penumbra_capability -p penumbra_core -p penumbra_vfs -p penumbra_demo -p os_ui_macros` |
+| `task miri` | Miri による UB チェック（軽量クレートのみ。Windows でも動作） | `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test -p penumbra_capability -p penumbra_core -p penumbra_vfs -p penumbra_demo -p penumbra_scene -p penumbra_compositor -p penumbra_shell -p os_ui_macros` |
 | `task miri-full` | Miri による UB チェック（ワークスペース全体、CI と同一。Linux / macOS のみ） | `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --workspace` |
 | `task core-purity` | クレート依存の層構造チェック（[ADR-0030](docs/adr/0030-split-pure-core-into-dependency-layered-crates.md) / [ADR-0033](docs/adr/0033-extract-runtime-layer-crates.md)） | `bash .github/scripts/check-core-purity.sh` |
 | `task check` | `fmt-check` + `lint` + `core-purity` + `test`（高速プレチェック） | — |

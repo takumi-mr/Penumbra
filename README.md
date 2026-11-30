@@ -45,8 +45,11 @@ Penumbra/
     ├── domains/penumbra_demo/         # リファレンスドメイン (WorkspaceDomain)・純粋コアのテストの土台
     ├── sandbox/penumbra_wasm/         # Wasmtime Fuel制限・Capabilityホスト封じ込め・Component Model（wit/）
     ├── mcp/penumbra_mcp/              # JSON-RPC 2.0 MCPルーター・動的ツールフィルタリング
+    ├── ui/penumbra_scene/             # Taffy レイアウト・ヒットテスト・Scene IR（GPU 非依存）
+    ├── ui/penumbra_compositor/        # wgpu 3 レイヤーコンポジタ・WGSL・フレームスナップショット
+    ├── ui/penumbra_shell/             # winit ウィンドウシェル（ミニアプリ・Secure Chrome クリック承認）
     ├── os_ui_macros/                  # Dual Projection Procedural Macro
-    └── os_core_runtime/               # 統合バイナリ・UI/コンポジタ・L7 Gateway（分離済みクレートを再エクスポートする移行用ファサードを含む）
+    └── os_core_runtime/               # 統合バイナリ・承認コンソール・L7 Gateway（分離済みクレートを再エクスポートする移行用ファサードを含む）
         ├── src/
         │   └── main.rs                # ブートデモ & --mcp-stdio サーバー
         └── tests/it/                  # クロスクレート統合テスト（単一バイナリ。純粋テストは各クレートの tests/ に配置）

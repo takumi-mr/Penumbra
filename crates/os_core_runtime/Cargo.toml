@@ -8,18 +8,18 @@ license.workspace = true
 [dependencies]
 os_ui_macros = { path = "../os_ui_macros" }
 penumbra_capability = { path = "../core/penumbra_capability" }
+penumbra_compositor = { path = "../ui/penumbra_compositor" }
 penumbra_core = { path = "../core/penumbra_core" }
 penumbra_demo = { path = "../domains/penumbra_demo" }
 penumbra_mcp = { path = "../mcp/penumbra_mcp" }
+penumbra_scene = { path = "../ui/penumbra_scene" }
+penumbra_shell = { path = "../ui/penumbra_shell" }
 penumbra_store = { path = "../runtime/penumbra_store" }
 penumbra_vfs = { path = "../domains/penumbra_vfs" }
 penumbra_wasm = { path = "../sandbox/penumbra_wasm" }
 tokio.workspace = true
 tokio-util.workspace = true
 imbl.workspace = true
-taffy.workspace = true
-wgpu.workspace = true
-winit.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 hex.workspace = true

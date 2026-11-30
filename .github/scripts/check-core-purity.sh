@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
-# Verify the crate dependency layering (ADR-0030, ADR-0033).
+# Verify the crate dependency layering (ADR-0030, ADR-0033, ADR-0035).
 #
 #   penumbra_capability <- penumbra_core <- penumbra_store <- {penumbra_demo, penumbra_vfs, penumbra_wasm, penumbra_mcp} <- os_core_runtime
+#   penumbra_core <- penumbra_scene <- penumbra_compositor <- penumbra_shell <- os_core_runtime
 #
 # - Pure core crates must not (transitively) depend on async runtimes,
 #   parallel runtimes or rendering stacks.
 # - Runtime-layer crates must not depend on rendering / HTTP stacks, on
 #   their siblings, or on anything above them.
+# - penumbra_scene is GPU- and runtime-free (core + taffy only); the
+#   compositor and shell must not reach into the wasm / vfs / mcp crates.
 # Usage: bash .github/scripts/check-core-purity.sh
 set -euo pipefail
 
 PURE_FORBIDDEN="tokio tokio-util rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber"
-UPPER_LAYERS="penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp os_core_runtime"
-RUNTIME_FORBIDDEN="wgpu winit taffy hyper rustls tracing-subscriber os_core_runtime"
+UPPER_LAYERS="penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell os_core_runtime"
+RUNTIME_FORBIDDEN="wgpu winit taffy hyper rustls tracing-subscriber penumbra_scene penumbra_compositor penumbra_shell os_core_runtime"
+SCENE_FORBIDDEN="tokio tokio-util rayon arc-swap wasmtime wgpu winit hyper rustls tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_compositor penumbra_shell os_core_runtime"
+UI_FORBIDDEN="wasmtime hyper rustls tracing-subscriber penumbra_vfs penumbra_wasm penumbra_mcp os_core_runtime"
 
 # crate|space-separated forbidden packages
 RULES=(
@@ -23,6 +28,9 @@ RULES=(
   "penumbra_vfs|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_wasm penumbra_mcp"
   "penumbra_wasm|$RUNTIME_FORBIDDEN penumbra_demo penumbra_vfs penumbra_mcp"
   "penumbra_mcp|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_vfs penumbra_wasm"
+  "penumbra_scene|$SCENE_FORBIDDEN"
+  "penumbra_compositor|$UI_FORBIDDEN winit penumbra_demo penumbra_shell"
+  "penumbra_shell|$UI_FORBIDDEN"
 )
 
 status=0
@@ -32,7 +40,7 @@ for rule in "${RULES[@]}"; do
   deps=$(cargo tree -p "$crate" -e normal --prefix none --format '{p}' | awk '{print $1}' | sort -u)
   for bad in $forbidden; do
     if grep -qx "$bad" <<<"$deps"; then
-      echo "::error::$crate must not depend on '$bad' (ADR-0030 / ADR-0033). Path:"
+      echo "::error::$crate must not depend on '$bad' (ADR-0030 / ADR-0033 / ADR-0035). Path:"
       cargo tree -p "$crate" -e normal -i "$bad" || true
       status=1
     fi
@@ -40,6 +48,6 @@ for rule in "${RULES[@]}"; do
 done
 
 if [ "$status" -eq 0 ]; then
-  echo "Crate layering OK: ${#RULES[@]} crates checked (pure core + runtime layer)."
+  echo "Crate layering OK: ${#RULES[@]} crates checked (pure core, runtime and UI layers)."
 fi
 exit "$status"

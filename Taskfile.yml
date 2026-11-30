@@ -31,7 +31,7 @@ tasks:
     env:
       MIRIFLAGS: "-Zmiri-disable-isolation"
     cmds:
-      - cargo +nightly miri test -p penumbra_capability -p penumbra_core -p penumbra_vfs -p penumbra_demo -p os_ui_macros
+      - cargo +nightly miri test -p penumbra_capability -p penumbra_core -p penumbra_vfs -p penumbra_demo -p penumbra_scene -p penumbra_compositor -p penumbra_shell -p os_ui_macros
 
   miri-full:
     desc: Run Miri on the whole workspace, as CI does (Linux/macOS only; cargo-miri's argfile limit breaks it on Windows)

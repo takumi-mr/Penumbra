@@ -1,0 +1,24 @@
+[package]
+name = "penumbra_scene"
+description = "GPU-independent scene pipeline: Taffy retained layout, hit testing and Scene IR with Secure Chrome enforcement."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_core = { path = "../../core/penumbra_core" }
+serde.workspace = true
+taffy.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_demo = { path = "../../domains/penumbra_demo" }
+penumbra_store = { path = "../../runtime/penumbra_store" }
+os_ui_macros = { path = "../../os_ui_macros" }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

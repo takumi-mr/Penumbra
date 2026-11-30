@@ -1,21 +1,19 @@
 // コアとランタイムは独立クレートへ分離済み（ADR-0030 / ADR-0033）。既存パスを保つため再エクスポートする。
 pub use penumbra_capability as capability;
+pub use penumbra_compositor::{frame_snapshot, gpu_compositor};
 pub use penumbra_core::{core_types, risk};
 pub use penumbra_demo as demo_domain;
 pub use penumbra_mcp as mcp_router;
+pub use penumbra_scene::{layout_engine, scene_ir};
+pub use penumbra_shell as mini_app;
 pub use penumbra_store as store;
 pub use penumbra_store::workers;
 pub use penumbra_vfs as vfs;
 pub use penumbra_wasm::{component as wasm_component, sandbox as wasm_sandbox};
 
 pub mod approval_console;
-pub mod frame_snapshot;
-pub mod gpu_compositor;
 pub mod l7_gateway;
-pub mod layout_engine;
-pub mod mini_app;
 pub mod runtime_model;
-pub mod scene_ir;
 
 pub use approval_console::{
     ApprovalConsole, ApprovalConsoleServer, ConsoleCommand, ConsoleExecutionResult,

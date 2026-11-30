@@ -23,9 +23,9 @@
 - [x] `refactor/runtime-crate-split`: `penumbra_store`（store・workers・Envelope・EffectExecutor）/ `penumbra_vfs` / `penumbra_wasm` / `penumbra_mcp` の切り出しと層チェックの拡張（[ADR-0033](docs/adr/0033-extract-runtime-layer-crates.md)）
 - [ ] `refactor/net-crate-split`: `l7_gateway` を `penumbra_net` へ切り出し（M4 の QUIC / gRPC 同期もここに載せる）
 - [ ] `refactor/console-crate-split`: `approval_console` の置き場所を決めて切り出し（`bins/penumbrad` 側か独立クレートか）
-- [ ] `refactor/ui-crate-split`: `penumbra_scene`（layout_engine・scene_ir）/ `penumbra_compositor`（wgpu・frame_snapshot は `testing` feature）/ `penumbra_shell`（winit）の切り出し、デモを `examples/` へ移動
+- [x] `refactor/ui-crate-split`: `penumbra_scene`（layout_engine・scene_ir）/ `penumbra_compositor`（gpu_compositor・WGSL・frame_snapshot）/ `penumbra_shell`（mini_app・winit）の切り出し。UI の Miri テストを各クレートへ移し `task miri` の対象に追加（[ADR-0035](docs/adr/0035-extract-ui-layer-crates.md)）
 - [x] `refactor/miri-and-tests`: `penumbra_demo` の切り出し、純粋テストを各クレートの `tests/` へ移動、残りのクロスクレートテストを `tests/it/` の単一バイナリへ集約、`task miri`（軽量クレート・Windows 可）/ `task miri-full`（CI 相当）の二段化（[ADR-0034](docs/adr/0034-miri-scope-and-test-colocation.md)）
-  - 残課題: layout / scene / compositor / mini-app / frame snapshot / approval console / L7 Gateway の Miri テストは `miri-full`（CI）でのみ実行される。`refactor/ui-crate-split` と `refactor/net-crate-split` で軽量クレートへ移し、`task miri` の対象に加える
+  - 残課題: approval console / L7 Gateway / `core_integration` の Miri テスト（計 7 件）は `miri-full`（CI）でのみ実行される。`refactor/net-crate-split` と `refactor/console-crate-split` で軽量クレートへ移し、`task miri` の対象に加える
 - [ ] `refactor/remove-runtime-facade`: `os_core_runtime` の再エクスポート用ファサードを廃止し、`bins/penumbrad` へ置換
 
 ---

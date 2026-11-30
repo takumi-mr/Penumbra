@@ -1,4 +1,4 @@
-use crate::core_types::ViewNodeIr;
+use penumbra_core::core_types::ViewNodeIr;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use taffy::prelude::*;

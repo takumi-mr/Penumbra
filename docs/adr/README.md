@@ -41,3 +41,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0032](0032-macros-reference-core-types-via-penumbra-core.md) | Procedural macros reference core types via `::penumbra_core` | Accepted |
 | [0033](0033-extract-runtime-layer-crates.md) | Extract the runtime-layer crates and enforce their layering | Accepted |
 | [0034](0034-miri-scope-and-test-colocation.md) | Two-tier Miri scope and test colocation | Accepted |
+| [0035](0035-extract-ui-layer-crates.md) | Extract the UI-layer crates | Accepted |

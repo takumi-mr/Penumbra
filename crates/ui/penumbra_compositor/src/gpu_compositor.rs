@@ -1,10 +1,10 @@
-use crate::core_types::{Revision, StateDomain};
-use crate::layout_engine::{HitTestResult, LayoutError, RetainedLayoutEngine};
-use crate::runtime_model::{BranchStatus, Snapshot};
-use crate::scene_ir::{
+use penumbra_core::core_types::{Revision, StateDomain};
+use penumbra_core::runtime_model::{BranchStatus, Snapshot};
+use penumbra_scene::layout_engine::{HitTestResult, LayoutError, RetainedLayoutEngine};
+use penumbra_scene::scene_ir::{
     QUAD_INSTANCE_BYTE_SIZE, QuadInstance, SceneError, SceneFrame, SceneIrBuilder,
 };
-use crate::workers::McpReadView;
+use penumbra_store::workers::McpReadView;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::oneshot;
