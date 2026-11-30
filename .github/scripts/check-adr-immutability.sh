@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enforces ADR immutability (see docs/adr/0020-run-adr-guard-from-base-via-pull-request-target.md).
+# Enforces ADR immutability (ADR-0020) and repository-wide ADR consistency (ADR-0026).
 #
 # For every docs/adr/NNNN-*.md file that is "Accepted" at the merge base, the only
 # permitted change is the Status line moving to "Deprecated" or
@@ -83,8 +83,57 @@ while IFS=$'\t' read -r change path new_path; do
   fail "$path" "Accepted ADR content must not be edited. Write a new ADR that supersedes it, or add the 'adr-amend' label for typo/link fixes."
 done < <(git diff --name-status -M "$merge_base" "$head_ref" -- docs/adr)
 
+# --- Repository-wide consistency at HEAD (ADR-0026) ---------------------------------
+# - ADR numbers are unique and match the "# ADR-NNNN:" title
+# - every ADR has a Status line and is listed in docs/adr/README.md with the same status
+# - every index row links to an existing file
+
+# "Superseded by [ADR-0020](0020-x.md)" -> "Superseded by 0020"
+normalize_status() {
+  sed -E 's/\[([^]]*)\]\([^)]*\)/\1/g; s/ADR-([0-9]{4})/\1/g; s/[[:space:]]+$//'
+}
+
+index_path=docs/adr/README.md
+index_content="$(git show "$head_ref:$index_path" 2>/dev/null || true)"
+declare -A seen_numbers=()
+
+while read -r path; do
+  file="${path#docs/adr/}"
+  num="${file:0:4}"
+
+  if [[ -n "${seen_numbers[$num]:-}" ]]; then
+    fail "$path" "Duplicate ADR number $num (also used by ${seen_numbers[$num]}). Renumber to the next free number."
+  else
+    seen_numbers[$num]="$path"
+  fi
+
+  title="$(git show "$head_ref:$path" | head -n 1)"
+  [[ "$title" == "# ADR-$num:"* ]] || fail "$path" "Title must start with '# ADR-$num:' (got: '$title')."
+
+  file_status="$(status_of "$head_ref" "$path" | normalize_status)"
+  if [[ -z "$file_status" ]]; then
+    fail "$path" "Missing '- **Status:**' line."
+    continue
+  fi
+
+  row="$(grep -F "| [$num]($file) |" <<<"$index_content" || true)"
+  if [[ -z "$row" ]]; then
+    fail "$index_path" "ADR $num ($file) is not listed in the index."
+    continue
+  fi
+  index_status="$(awk -F'|' '{print $4}' <<<"$row" | sed -E 's/^[[:space:]]+//' | normalize_status)"
+  [[ "$index_status" == "$file_status" ]] \
+    || fail "$index_path" "Status of ADR $num differs: file='$file_status', index='$index_status'."
+done < <(git ls-tree --name-only "$head_ref" docs/adr/ | grep -E '^docs/adr/[0-9]{4}-.*\.md$')
+
+while read -r linked; do
+  [[ -n "$linked" ]] || continue
+  git cat-file -e "$head_ref:docs/adr/$linked" 2>/dev/null \
+    || fail "$index_path" "Index links to missing file '$linked'."
+done < <(grep -oE '^\| \[[0-9]{4}\]\([^)]+\)' <<<"$index_content" | sed -E 's/.*\(([^)]+)\)$/\1/')
+
 if (( failures > 0 )); then
-  echo "ADR immutability check failed with $failures violation(s)."
+  echo "ADR check failed with $failures violation(s)."
   exit 1
 fi
 echo "ADR immutability check passed."
