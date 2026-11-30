@@ -1,24 +1,48 @@
 use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
 use os_core_runtime::{
-    CapabilityAuthority, CapabilityManifest, Caveat, DispatchOutcome, GuestRunConfig, McpRouter,
-    OsCoreStore, SideEffectLevel, StoreEvent, WasmSandboxEngine, WasmSandboxError,
+    ApprovalConsole, ApprovalConsoleServer, CapabilityAuthority, CapabilityManifest, Caveat,
+    DispatchOutcome, GuestRunConfig, McpRouter, OsCoreStore, SideEffectLevel, StoreEvent,
+    WasmSandboxEngine, WasmSandboxError, run_console_client,
 };
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 use tracing::info;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "os_core_runtime=info".into()),
-        )
-        .init();
-
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|a| a == "--mcp-stdio") {
-        run_mcp_stdio().await?;
+    let is_mcp_stdio = args.iter().any(|a| a == "--mcp-stdio");
+
+    // --mcp-stdio 時は JSON-RPC 2.0 用の stdout を汚さないようログを stderr へ強制出力する
+    if is_mcp_stdio {
+        tracing_subscriber::fmt()
+            .with_writer(std::io::stderr)
+            .with_env_filter(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| "os_core_runtime=info".into()),
+            )
+            .init();
+    } else {
+        tracing_subscriber::fmt()
+            .with_env_filter(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| "os_core_runtime=info".into()),
+            )
+            .init();
+    }
+
+    if is_mcp_stdio {
+        let approval_addr =
+            arg_value(&args, "--approval-addr").unwrap_or_else(|| "127.0.0.1:0".to_string());
+        let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
+        run_mcp_stdio(approval_addr, user_id).await?;
+    } else if let Some(addr) = arg_value(&args, "--approve-console") {
+        let token = arg_value(&args, "--token");
+        run_console_client(&addr, token.as_deref()).await?;
+    } else if args.iter().any(|a| a == "--interactive") {
+        let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
+        run_interactive_console(user_id).await?;
     } else {
         run_core_boot_demo().await?;
     }
@@ -26,10 +50,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn arg_value(args: &[String], flag: &str) -> Option<String> {
+    args.windows(2)
+        .find(|pair| pair[0] == flag)
+        .map(|pair| pair[1].clone())
+}
+
 /// 外部 LLM クライアントから stdio JSON-RPC 2.0 で接続できる MCP サーバーモード。
-async fn run_mcp_stdio() -> Result<(), Box<dyn std::error::Error>> {
+/// 並行してループバック専用の認証付き承認コンソールを起動し、別ターミナルから人間承認を受け付ける。
+async fn run_mcp_stdio(
+    approval_addr: String,
+    user_id: String,
+) -> Result<(), Box<dyn std::error::Error>> {
     let authority = Arc::new(CapabilityAuthority::new_ephemeral("penumbra-kernel"));
-    let (store, _loop_handle) = OsCoreStore::<WorkspaceDomain>::spawn(authority.clone(), 1, 256);
+    let (store, loop_handle) = OsCoreStore::<WorkspaceDomain>::spawn(authority.clone(), 1, 256);
 
     let manifest = CapabilityManifest {
         task_name: "External MCP Client Session".to_string(),
@@ -53,9 +87,40 @@ async fn run_mcp_stdio() -> Result<(), Box<dyn std::error::Error>> {
     let token = authority.approve_manifest(&manifest);
     let router = McpRouter::new(store.clone());
 
+    let shutdown = CancellationToken::new();
+    let console = ApprovalConsole::new(store.clone(), user_id);
+    let auth_token = ApprovalConsoleServer::<WorkspaceDomain>::generate_ephemeral_token();
+    let server =
+        ApprovalConsoleServer::bind(&approval_addr, console, Some(auth_token.clone())).await?;
+    let bound_addr = server.local_addr();
+    let server_handle = server.spawn(shutdown.clone());
+
+    eprintln!(
+        "[Penumbra] Approval Console listening on {bound_addr}\n\
+         [Penumbra] Connect from another terminal:\n\
+         \x20 cargo run -p os_core_runtime -- --approve-console {bound_addr} --token {auth_token}"
+    );
     info!("Penumbra MCP stdio server ready (domain=workspace)");
+
     router.serve_stdio("mcp-agent".to_string(), token).await?;
+    shutdown.cancel();
+    let _ = server_handle.await;
     store.shutdown().await;
+    let _ = loop_handle.await;
+    Ok(())
+}
+
+/// 単体でローカル対話型承認コンソールを起動するモード。
+async fn run_interactive_console(user_id: String) -> Result<(), Box<dyn std::error::Error>> {
+    let authority = Arc::new(CapabilityAuthority::new_ephemeral("penumbra-kernel"));
+    let (store, loop_handle) = OsCoreStore::<WorkspaceDomain>::spawn(authority, 1, 256);
+    let console = ApprovalConsole::new(store.clone(), user_id);
+    let cancel = CancellationToken::new();
+    console
+        .serve_stream(tokio::io::stdin(), tokio::io::stdout(), cancel)
+        .await?;
+    store.shutdown().await;
+    let _ = loop_handle.await;
     Ok(())
 }
 

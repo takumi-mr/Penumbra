@@ -50,7 +50,7 @@
 - [x] 統合テスト＆Miri UB テスト（`core_integration.rs` / `miri_core.rs`）＋ブートデモ
 
 ### 残タスク（M1 拡張・実戦強化）
-- [ ] `feat/cli-approval-console`: 対話型 CLI 承認コンソール（外部 MCP クライアント接続中に別ペイン/入力からリアルタイムに `ShadowBranch` 差分確認・Approve/Reject できる仕組み）
+- [x] `feat/cli-approval-console`: 対話型 CLI 承認コンソール（外部 MCP クライアント接続中に別ペイン/入力からリアルタイムに `ShadowBranch` 差分確認・Approve/Reject できる仕組み）
 - [ ] `feat/wasm-component-wit`: Wasmtime Component Model / WIT インターフェース定義のサポート
 - [ ] `feat/vfs-cow-overlay`: VFS インメモリ CoW オーバーレイ（ファイル操作の `ShadowBranch` トランザクション隔離と Tree-sitter AST 意味単位マージ）
 - [ ] `feat/multi-domain-saga`: 複数 `OsCoreStore` ドメイン間の補償トランザクション（Saga パターン）調停
