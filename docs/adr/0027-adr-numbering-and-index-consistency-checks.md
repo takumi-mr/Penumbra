@@ -1,4 +1,4 @@
-# ADR-0026: CI checks for ADR numbering and index consistency
+# ADR-0027: CI checks for ADR numbering and index consistency
 
 - **Status:** Accepted
 - **Date:** 2026-11-30

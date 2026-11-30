@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enforces ADR immutability (ADR-0020) and repository-wide ADR consistency (ADR-0026).
+# Enforces ADR immutability (ADR-0020) and repository-wide ADR consistency (ADR-0027).
 #
 # For every docs/adr/NNNN-*.md file that is "Accepted" at the merge base, the only
 # permitted change is the Status line moving to "Deprecated" or
@@ -83,7 +83,7 @@ while IFS=$'\t' read -r change path new_path; do
   fail "$path" "Accepted ADR content must not be edited. Write a new ADR that supersedes it, or add the 'adr-amend' label for typo/link fixes."
 done < <(git diff --name-status -M "$merge_base" "$head_ref" -- docs/adr)
 
-# --- Repository-wide consistency at HEAD (ADR-0026) ---------------------------------
+# --- Repository-wide consistency at HEAD (ADR-0027) ---------------------------------
 # - ADR numbers are unique and match the "# ADR-NNNN:" title
 # - every ADR has a Status line and is listed in docs/adr/README.md with the same status
 # - every index row links to an existing file
