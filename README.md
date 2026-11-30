@@ -107,7 +107,7 @@ task miri     # Miri による未定義動作(UB)検査のみ実行
 1. `Format Check`（`cargo fmt --all -- --check`）
 2. `Clippy Lint`（`cargo clippy --workspace --all-targets -- -D warnings`、`unsafe_code = "forbid"`）
 3. `Test & Build`（`cargo test --workspace` + `cargo build --workspace`）
-4. `Miri UB Check`（`MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --workspace`）
+4. `Miri UB Check`（`MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --workspace --exclude penumbrad`）
 
 ### GitHub リポジトリ推奨設定
 - **Settings → Branches → Branch protection rules (`main`)**:

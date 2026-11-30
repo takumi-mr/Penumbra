@@ -27,6 +27,9 @@
 - [x] `refactor/miri-and-tests`: `penumbra_demo` の切り出し、純粋テストを各クレートの `tests/` へ移動、残りのクロスクレートテストを `tests/it/` の単一バイナリへ集約、`task miri`（軽量クレート・Windows 可）/ `task miri-full`（CI 相当）の二段化（[ADR-0034](docs/adr/0034-miri-scope-and-test-colocation.md)）
   - 解消済み: 残っていた 7 件の Miri テストも `penumbra_net` / `penumbra_console` / `penumbra_capability` へ移り、Miri が実行する 55 件はすべて `task miri` の対象になった
 - [x] `refactor/remove-runtime-facade`: `os_core_runtime` の再エクスポート用ファサードを廃止し、`bins/penumbrad` へ置換（[ADR-0037](docs/adr/0037-replace-runtime-facade-with-penumbrad-binary.md)）
+- [x] `chore/miri-single-tier`: `task miri-full` を廃止し、`task miri` を `--workspace --exclude penumbrad`（CI と同一コマンド）に一本化。`penumbrad` のテストが Miri で ignore されていることを `check-miri-scope.sh` で検証（[ADR-0038](docs/adr/0038-single-miri-tier.md)）
+
+---
 
 ## マルチユーザーサポート（[ADR-0039](docs/adr/0039-tenant-registry-for-per-user-store-isolation.md)）
 
@@ -35,6 +38,8 @@
 - [x] `feat/tenant-registry`: `TenantRegistry<D>` — ユーザーごとの `OsCoreStore` ライフサイクル管理（`get_or_create` / `remove` / `shutdown_all`）
 
 ---
+
+## Milestone 0：開発基盤・安全Lint・CI / Release 自動化
 
 - [x] Rust ワークスペース構築（`os_ui_macros` / `os_core_runtime`。後に複数クレートへ分割し、`penumbrad` に置換）
 - [x] 厳格 Lint / Format 設定（`unsafe_code = "forbid"`, `clippy::pedantic`, `rustfmt.toml`, `clippy.toml`）

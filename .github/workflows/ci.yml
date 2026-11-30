@@ -129,7 +129,10 @@ jobs:
         with:
           key: miri
       - if: needs.changes.outputs.rust == 'true'
+        name: Check Miri scope (ADR-0038)
+        run: bash .github/scripts/check-miri-scope.sh
+      - if: needs.changes.outputs.rust == 'true'
         name: Run Miri tests
         env:
           MIRIFLAGS: "-Zmiri-disable-isolation"
-        run: cargo +nightly miri test --workspace
+        run: cargo +nightly miri test --workspace --exclude penumbrad
