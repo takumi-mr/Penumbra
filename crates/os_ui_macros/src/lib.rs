@@ -215,8 +215,13 @@ pub fn define_dual_actions(input: TokenStream) -> TokenStream {
         ui_entries.push(quote! {
             {
                 let enabled: bool = (#guard_expr);
+                let node_id = match layer_tag {
+                    0 => format!("btn:{}", #tool_name),
+                    1 => format!("shadow:btn:{}", #tool_name),
+                    other => format!("layer{other}:btn:{}", #tool_name),
+                };
                 crate::core_types::ViewNodeIr {
-                    id: format!("btn:{}", #tool_name),
+                    id: node_id,
                     kind: "ActionButton".to_string(),
                     label: #label.to_string(),
                     enabled,

@@ -8,7 +8,7 @@
 ## Current Focus（次に取り組むタスク）
 
 - [x] **M1 仕上げ / 品質強化**: リモートリポジトリ接続・GitHub ブランチ保護設定（`Format Check` / `Clippy Lint` / `Test & Build` / `Miri UB Check` 必須化）＋ `.gitattributes`（LF統一）＋ docs-only CI スキップ対応
-- [ ] **M2 着手**: `feat/taffy-layout-engine` — `Taffy` Retained Tree レイアウト＆ヒットテスト逆変換の実装
+- [x] **M2 着手**: `feat/taffy-layout-engine` — `Taffy` Retained Tree レイアウト＆ヒットテスト逆変換の実装
 - [ ] **M2 着手**: `feat/wgpu-compositor` — `wgpu` + `winit` による 3 レイヤー（Layer 0 Main / Layer 1 Shadow Diff ハッチング / Layer 2 `Secure Chrome`）合成描画
 
 ---
@@ -63,7 +63,7 @@
 > **Goal**: 既存OS上のウィンドウアプリ（`wgpu` + `winit`）として、単一の宣言的定義から `Taffy` レイアウトと 3 レイヤー Instanced GPU コンポジタ（確定UI + AIハッチング差分 + `Secure Chrome`）を 120fps で合成描画する。
 
 - [ ] `feat/ui-component-macro`: `#[ui_component]` Procedural Macro の完全版パイプライン（Parse → 循環参照検出 & Computed DAG 階層化 → State / Rayon Computed / MCP / ViewNodeIR 同時生成）
-- [ ] `feat/taffy-layout-engine`: `layout_engine.rs` — `Taffy` Retained Tree による Dirty ノード差分レイアウト計算（Flexbox / Grid）とヒットテスト逆変換
+- [x] `feat/taffy-layout-engine`: `layout_engine.rs` — `Taffy` Retained Tree による Dirty ノード差分レイアウト計算（Flexbox / Grid）とヒットテスト逆変換
 - [ ] `feat/scene-ir`: `scene_ir.rs` — `Main` / `ShadowBranch` 差分抽出、DFS 平坦化（スクリーン座標 → NDC 変換）、Z レイヤーバケット分割、`Secure Chrome`（Layer 2）の配列最後尾強制挿入
 - [ ] `feat/wgpu-compositor`: `gpu_compositor.rs` + `compositor.wgsl` — `wgpu` HAL 初期化、120Hz Dirty-Rect 描画ループ、1回の Instanced Draw Call による 3 レイヤー合成（Layer 1 の WGSL 差分ハッチング模様含む）
 - [ ] `feat/compositor-mini-app`: 確定UI操作・AIプレビュー差分表示・`Secure Chrome` クリック承認を実演する実用ミニアプリの構築

@@ -94,9 +94,9 @@ pub struct McpToolSpec {
     pub guard_reason: Option<String>,
 }
 
-/// Dual Projection の人間向け射影（Pixel Projection）のシーン中間表現（ViewNodeIR）。
-/// Milestone 2 の Taffy レイアウト・wgpu コンポジタへそのまま入力可能な構造。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Dual Projection の人間向け射影（Pixel Projection）のシーン中間表現（`ViewNodeIr`）。
+/// Milestone 2 の `Taffy` レイアウト・`wgpu` コンポジタへそのまま入力可能な構造。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewNodeIr {
     pub id: String,
     pub kind: String,
