@@ -6,8 +6,11 @@ use os_core_runtime::capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityError, CapabilityManifest, Caveat,
     SideEffectLevel,
 };
-use os_core_runtime::core_types::{DiffKind, HlcTimestamp, Revision, StateDiff, StateDomain};
+use os_core_runtime::core_types::{
+    DiffKind, HlcTimestamp, Revision, StateDiff, StateDomain, ViewNodeIr,
+};
 use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
+use os_core_runtime::layout_engine::{LayoutError, RetainedLayoutEngine};
 use os_core_runtime::risk::{
     RiskAssessment, RiskDecision, RiskEvalContext, RiskEvaluator, RiskFactor, RiskPolicy,
 };
@@ -132,7 +135,11 @@ fn miri_pure_transition_im_structural_sharing_diff_and_dual_projection() {
         .children
         .iter()
         .filter(|n| n.enabled)
-        .map(|n| n.id.trim_start_matches("btn:").to_string())
+        .map(|n| {
+            n.id.trim_start_matches("shadow:")
+                .trim_start_matches("btn:")
+                .to_string()
+        })
         .collect();
     assert_eq!(mcp_ok, ui_ok);
 
@@ -463,4 +470,122 @@ fn miri_persistent_collections_shift_split_and_structural_sharing() {
     assert_eq!(vector.len(), 72);
     assert_eq!(vector.front(), Some(&999));
     assert_eq!(vector.back(), Some(&777));
+}
+
+#[test]
+fn miri_taffy_retained_layout_dirty_update_and_secure_chrome_hit_test() {
+    let base = WorkspaceDomain::initial_state();
+    let base_comp = WorkspaceDomain::compute(&base);
+    let view_main_only = WorkspaceDomain::project_view(&base, &base_comp, None, false);
+
+    let mut engine = RetainedLayoutEngine::new();
+
+    // 1. 初回同期（Layer 0 のみ）
+    let s1 = engine
+        .sync_and_compute(&view_main_only, 1280.0, 720.0)
+        .unwrap();
+    assert!(s1.created_nodes > 0);
+    assert!(s1.layout_recomputed);
+    assert!(!engine.has_secure_chrome());
+
+    let root_rect = engine.node_rect("root:workspace").unwrap().rect;
+    assert!((root_rect.width - 1280.0).abs() < 0.01);
+    assert!((root_rect.height - 720.0).abs() < 0.01);
+    let ndc = root_rect.to_ndc(1280.0, 720.0);
+    assert!((ndc[0] - (-1.0)).abs() < 0.01);
+    assert!((ndc[1] - 1.0).abs() < 0.01);
+    assert!((ndc[2] - 1.0).abs() < 0.01);
+    assert!((ndc[3] - (-1.0)).abs() < 0.01);
+
+    // 2. 同一ツリー・同一ビューポート再同期時は再計算スキップ
+    let s2 = engine
+        .sync_and_compute(&view_main_only, 1280.0, 720.0)
+        .unwrap();
+    assert_eq!(s2.created_nodes, 0);
+    assert_eq!(s2.updated_nodes, 0);
+    assert_eq!(s2.removed_nodes, 0);
+    assert_eq!(s2.reused_clean_nodes, engine.computed_nodes().len());
+    assert!(!s2.layout_recomputed);
+
+    // 3. Layer 1 (ShadowOverlay) + Layer 2 (SecureChromeApprovalGate) 展開
+    let draft = WorkspaceDomain::transition(
+        &base,
+        &WorkspaceAction::SetReleaseNote {
+            note: "Taffy layout check".to_string(),
+        },
+    )
+    .new_state;
+    let draft_comp = WorkspaceDomain::compute(&draft);
+    let view_with_chrome =
+        WorkspaceDomain::project_view(&base, &base_comp, Some((&draft, &draft_comp)), true);
+
+    let s3 = engine
+        .sync_and_compute(&view_with_chrome, 1280.0, 720.0)
+        .unwrap();
+    assert!(s3.reused_clean_nodes > 0);
+    assert!(s3.created_nodes > 0);
+    assert!(s3.layout_recomputed);
+    assert!(engine.has_secure_chrome());
+    assert_eq!(engine.computed_nodes().last().unwrap().layer_tag, 2);
+
+    // 4. Secure Chrome 内の Approve ボタン中心へのヒットテストが成功
+    let approve_rect = engine.node_rect("kernel:btn_approve").unwrap().rect;
+    let cx = approve_rect.x + approve_rect.width * 0.5;
+    let cy = approve_rect.y + approve_rect.height * 0.5;
+    let hit = engine
+        .hit_test_interactive(cx, cy)
+        .expect("approve button should be clickable");
+    assert_eq!(hit.node_id, "kernel:btn_approve");
+    assert_eq!(hit.layer_tag, 2);
+    assert!(hit.local_x > 0.0 && hit.local_y > 0.0);
+
+    // 5. Secure Chrome 展開中は Layer 0 ボタンへのクリックがモーダル遮断される
+    let add_rect = engine.node_rect("btn:workspace.add_task").unwrap().rect;
+    let add_center_x = add_rect.x + add_rect.width * 0.5;
+    let add_center_y = add_rect.y + add_rect.height * 0.5;
+    assert!(
+        engine
+            .hit_test_interactive(add_center_x, add_center_y)
+            .is_none()
+    );
+
+    // 6. Secure Chrome 解除後は背景 Layer 0 ボタンが再びクリック可能に復帰
+    let s4 = engine
+        .sync_and_compute(&view_main_only, 1280.0, 720.0)
+        .unwrap();
+    assert!(s4.removed_nodes > 0);
+    assert!(!engine.has_secure_chrome());
+    let hit_main = engine
+        .hit_test_interactive(add_center_x, add_center_y)
+        .expect("Layer 0 button should be clickable once Secure Chrome closes");
+    assert_eq!(hit_main.node_id, "btn:workspace.add_task");
+    assert_eq!(hit_main.layer_tag, 0);
+
+    // 7. エラー系（不正ビューポート・重複 ID）
+    assert!(matches!(
+        engine.sync_and_compute(&view_main_only, 0.0, 720.0),
+        Err(LayoutError::InvalidViewport { .. })
+    ));
+
+    let dup_tree = ViewNodeIr {
+        id: "dup".to_string(),
+        kind: "RootWindow".to_string(),
+        label: "root".to_string(),
+        enabled: true,
+        layer_tag: 0,
+        diff_badge: None,
+        children: vec![ViewNodeIr {
+            id: "dup".to_string(),
+            kind: "ActionButton".to_string(),
+            label: "child".to_string(),
+            enabled: true,
+            layer_tag: 0,
+            diff_badge: None,
+            children: vec![],
+        }],
+    };
+    assert!(matches!(
+        engine.sync_and_compute(&dup_tree, 800.0, 600.0),
+        Err(LayoutError::DuplicateNodeId(id)) if id == "dup"
+    ));
 }
