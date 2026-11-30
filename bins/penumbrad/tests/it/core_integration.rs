@@ -1063,9 +1063,17 @@ async fn scene_ir_pipeline_end_to_end_from_store_to_gpu_instance_bytes() {
     let _ = store_handle.await;
 }
 
+/// GPU を使うテストを直列化するロック。
+///
+/// CI のソフトウェア Vulkan（lavapipe）は、同一プロセス内で複数のデバイスを同時に作成・描画すると
+/// SIGSEGV で落ちることがある。GPU テストは他のテストとは並列に走らせてよいが、GPU テスト同士は
+/// 並列にしない。`tokio::sync::Mutex` はランタイムをまたいで使え、`.await` をまたいで保持できる。
+static GPU_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires wgpu GPU/driver unsupported under Miri")]
 async fn wgpu_headless_compositor_renders_3_layers_and_secure_chrome_border() {
+    let _gpu = GPU_TEST_LOCK.lock().await;
     let mut compositor = match GpuCompositor::new_headless().await {
         Ok(c) => c,
         Err(CompositorError::NoAdapterAvailable) => return,
@@ -1667,6 +1675,7 @@ async fn ui_component_macro_end_to_end_with_store_mcp_rebase_and_scene_ir() {
     ignore = "requires wgpu GPU/software adapter and tokio runtime unsupported under Miri"
 )]
 async fn compositor_mini_app_full_lifecycle_click_hatching_and_secure_chrome_approval() {
+    let _gpu = GPU_TEST_LOCK.lock().await;
     let mut compositor = match GpuCompositor::new_headless().await {
         Ok(c) => c,
         Err(CompositorError::NoAdapterAvailable) => {
@@ -1894,6 +1903,7 @@ async fn compositor_mini_app_full_lifecycle_click_hatching_and_secure_chrome_app
     ignore = "requires wgpu GPU/software adapter and tokio runtime unsupported under Miri"
 )]
 async fn wgpu_headless_compositor_frame_snapshot_regression_test() {
+    let _gpu = GPU_TEST_LOCK.lock().await;
     let mut compositor = match GpuCompositor::new_headless().await {
         Ok(c) => c,
         Err(CompositorError::NoAdapterAvailable) => {
