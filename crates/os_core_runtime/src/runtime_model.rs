@@ -260,8 +260,9 @@ pub enum DispatchOutcome<D: StateDomain> {
         was_running: bool,
     },
     /// 将来のドメイン固有拡張用マーカー。
+    #[doc(hidden)]
     #[serde(skip)]
-    _Marker(std::marker::PhantomData<D>),
+    DomainMarker(std::marker::PhantomData<D>),
 }
 
 impl<D: StateDomain> Clone for DispatchOutcome<D> {
@@ -321,7 +322,7 @@ impl<D: StateDomain> Clone for DispatchOutcome<D> {
                 effect_id: *effect_id,
                 was_running: *was_running,
             },
-            Self::_Marker(_) => Self::_Marker(std::marker::PhantomData),
+            Self::DomainMarker(_) => Self::DomainMarker(std::marker::PhantomData),
         }
     }
 }

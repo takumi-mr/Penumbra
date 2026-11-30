@@ -1,0 +1,11 @@
+# Enforce LF line endings across Windows/macOS/Linux to match rustfmt.toml (newline_style = "Unix")
+* text=auto eol=lf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.wasm binary
+*.pdf binary
