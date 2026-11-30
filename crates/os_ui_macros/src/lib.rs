@@ -1,8 +1,47 @@
+mod analyze;
+mod codegen_mcp;
+mod codegen_state;
+mod codegen_wgpu;
+mod parser;
+
 use proc_macro::TokenStream;
 use quote::quote;
 use std::collections::HashSet;
 use syn::parse::{Parse, ParseStream};
-use syn::{Expr, Ident, LitStr, Token, Type, braced, parse_macro_input};
+use syn::{Expr, Ident, ItemMod, LitStr, Token, Type, braced, parse_macro_input};
+
+/// 4段階コンパイルパイプライン（Parse → Analyze DAG/Security → Codegen State/Computed/MCP/wgpu）
+/// を備えた宣言的 UI コンポーネント属性マクロ。
+#[proc_macro_attribute]
+pub fn ui_component(attr: TokenStream, item: TokenStream) -> TokenStream {
+    let args = parse_macro_input!(attr as parser::ComponentArgs);
+    let item_mod = parse_macro_input!(item as ItemMod);
+
+    let analyzed =
+        match parser::parse_component(args, item_mod).and_then(analyze::analyze_component) {
+            Ok(ok) => ok,
+            Err(err) => return err.to_compile_error().into(),
+        };
+
+    let state_and_computed = codegen_state::generate_state_and_computed(&analyzed);
+    let mcp_projection = codegen_mcp::generate_mcp_projection(&analyzed);
+    let wgpu_projection = codegen_wgpu::generate_wgpu_projection(&analyzed);
+
+    let mod_attrs = &analyzed.ir.mod_attrs;
+    let mod_vis = &analyzed.ir.mod_vis;
+    let mod_ident = &analyzed.ir.mod_ident;
+
+    let expanded = quote! {
+        #(#mod_attrs)*
+        #mod_vis mod #mod_ident {
+            #state_and_computed
+            #mcp_projection
+            #wgpu_projection
+        }
+    };
+
+    expanded.into()
+}
 
 /// Dual Projection の単一アクション仕様（Parse Pass の中間表現 `ComponentIR`）。
 struct DualActionIr {

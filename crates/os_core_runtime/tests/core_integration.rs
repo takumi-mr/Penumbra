@@ -3,13 +3,17 @@ use os_core_runtime::capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityError, CapabilityManifest, Caveat,
     SideEffectLevel, current_time_ms,
 };
+use os_core_runtime::core_types::{
+    ActionMeta, DiffEntry, DiffKind, McpToolSpec, StateDiff, StateDomain, TransitionOutput,
+    ViewNodeIr,
+};
 use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
 use os_core_runtime::gpu_compositor::{CompositorError, GpuCompositor};
 use os_core_runtime::layout_engine::RetainedLayoutEngine;
 use os_core_runtime::mcp_router::{JsonRpcRequest, McpRouter};
 use os_core_runtime::risk::{RiskFactor, RiskPolicy};
 use os_core_runtime::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
-use os_core_runtime::scene_ir::{QUAD_INSTANCE_BYTE_SIZE, SceneIrBuilder};
+use os_core_runtime::scene_ir::{QUAD_FLAG_HATCH_PATTERN, QUAD_INSTANCE_BYTE_SIZE, SceneIrBuilder};
 use os_core_runtime::store::OsCoreStore;
 use os_core_runtime::wasm_sandbox::{
     GuestRunConfig, HOST_RC_AWAITING_APPROVAL, HOST_RC_CAPABILITY_DENIED, HOST_RC_OK,
@@ -1254,6 +1258,479 @@ async fn wgpu_headless_compositor_renders_3_layers_and_secure_chrome_border() {
     assert!(
         corner4[0] < 90,
         "expected dark perimeter after approval, got {corner4:?}"
+    );
+
+    store.shutdown().await;
+    let _ = store_handle.await;
+}
+
+#[os_ui_macros::ui_component(domain = "deploy_gate", runtime = os_core_runtime)]
+mod deploy_gate_ui {
+    use os_core_runtime::capability::SideEffectLevel;
+    use serde::{Deserialize, Serialize};
+    use serde_json::json;
+
+    #[state]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub(super) struct DeployState {
+        pub(super) env_name: String,
+        pub(super) tag: String,
+        pub(super) checks_green: bool,
+        pub(super) deployed_tag: Option<String>,
+    }
+
+    #[computed]
+    fn has_tag(state: &DeployState) -> bool {
+        !state.tag.trim().is_empty()
+    }
+
+    #[computed]
+    fn env_valid(state: &DeployState) -> bool {
+        !state.env_name.trim().is_empty()
+    }
+
+    #[computed(deps(has_tag, env_valid))]
+    fn can_deploy(state: &DeployState, has_tag: &bool, env_valid: &bool) -> bool {
+        *has_tag && *env_valid && state.checks_green
+    }
+
+    #[actions]
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    pub(super) enum DeployAction {
+        #[action(
+            tool = "deploy_gate.inspect",
+            label = "Inspect Deploy",
+            description = "Inspect deploy state",
+            side_effect = SideEffectLevel::ReadOnly,
+            guard = true,
+            guard_reason = "always allowed",
+            schema = json!({ "type": "object", "properties": {} }),
+        )]
+        Inspect,
+        #[action(
+            tool = "deploy_gate.set_tag",
+            label = "Set Release Tag",
+            description = "Set candidate tag (Reversible)",
+            side_effect = SideEffectLevel::Reversible,
+            guard = computed.env_valid,
+            guard_reason = "environment name must not be empty",
+            schema = json!({
+                "type": "object",
+                "required": ["tag"],
+                "properties": { "tag": { "type": "string" } }
+            }),
+        )]
+        SetTag { tag: String },
+        #[action(
+            tool = "deploy_gate.set_checks",
+            label = "Set Checks",
+            description = "Set CI check state",
+            side_effect = SideEffectLevel::Reversible,
+            guard = true,
+            guard_reason = "always allowed",
+            schema = json!({
+                "type": "object",
+                "required": ["green"],
+                "properties": { "green": { "type": "boolean" } }
+            }),
+        )]
+        SetChecks { green: bool },
+        #[action(
+            tool = "deploy_gate.deploy",
+            label = "Deploy Now",
+            description = "Deploy release tag (Irreversible)",
+            side_effect = SideEffectLevel::Irreversible,
+            guard = computed.can_deploy,
+            guard_reason = "tag, environment, and green checks required",
+            schema = json!({ "type": "object", "properties": {} }),
+        )]
+        Deploy,
+    }
+}
+
+#[derive(Debug)]
+struct DeployDomain;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum DeployEffect {
+    PushTag { tag: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum DeployEffectResult {
+    Pushed { tag: String },
+}
+
+impl StateDomain for DeployDomain {
+    type State = deploy_gate_ui::DeployState;
+    type Computed = deploy_gate_ui::Computed;
+    type Action = deploy_gate_ui::DeployAction;
+    type Effect = DeployEffect;
+    type EffectResult = DeployEffectResult;
+
+    fn domain_name() -> &'static str {
+        deploy_gate_ui::DOMAIN_NAME
+    }
+
+    fn initial_state() -> Self::State {
+        deploy_gate_ui::DeployState {
+            env_name: "staging".to_string(),
+            tag: String::new(),
+            checks_green: false,
+            deployed_tag: None,
+        }
+    }
+
+    fn compute(state: &Self::State) -> Self::Computed {
+        deploy_gate_ui::evaluate_computed(state)
+    }
+
+    fn action_meta(action: &Self::Action) -> ActionMeta {
+        let name = deploy_gate_ui::action_tool_name(action).to_string();
+        let side_effect = deploy_gate_ui::action_side_effect(action);
+        ActionMeta {
+            name,
+            resource: "/deploy_gate".to_string(),
+            side_effect,
+            cost: u32::from(side_effect != SideEffectLevel::ReadOnly),
+            risk_score: match side_effect {
+                SideEffectLevel::ReadOnly => 0,
+                SideEffectLevel::Reversible => 20,
+                SideEffectLevel::Irreversible => 75,
+            },
+            summary: format!("deploy action {action:?}"),
+            external_destination: None,
+            monetary_amount: None,
+        }
+    }
+
+    fn check_guard(
+        state: &Self::State,
+        computed: &Self::Computed,
+        action: &Self::Action,
+    ) -> Result<(), String> {
+        deploy_gate_ui::check_guard(state, computed, action)
+    }
+
+    fn transition(state: &Self::State, action: &Self::Action) -> TransitionOutput<Self> {
+        match action {
+            deploy_gate_ui::DeployAction::Inspect => TransitionOutput {
+                new_state: state.clone(),
+                pending_effect: None,
+                read_result: Some(json!({
+                    "env": state.env_name,
+                    "tag": state.tag,
+                    "checks_green": state.checks_green,
+                })),
+            },
+            deploy_gate_ui::DeployAction::SetTag { tag } => {
+                let mut next = state.clone();
+                next.tag.clone_from(tag);
+                TransitionOutput {
+                    new_state: next,
+                    pending_effect: None,
+                    read_result: None,
+                }
+            }
+            deploy_gate_ui::DeployAction::SetChecks { green } => {
+                let mut next = state.clone();
+                next.checks_green = *green;
+                TransitionOutput {
+                    new_state: next,
+                    pending_effect: None,
+                    read_result: None,
+                }
+            }
+            deploy_gate_ui::DeployAction::Deploy => TransitionOutput {
+                new_state: state.clone(),
+                pending_effect: Some(DeployEffect::PushTag {
+                    tag: state.tag.clone(),
+                }),
+                read_result: None,
+            },
+        }
+    }
+
+    fn apply_effect_result(state: &Self::State, result: Self::EffectResult) -> Self::State {
+        let mut next = state.clone();
+        match result {
+            DeployEffectResult::Pushed { tag } => next.deployed_tag = Some(tag),
+        }
+        next
+    }
+
+    fn execute_effect(
+        effect: Self::Effect,
+        cancel: CancellationToken,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Self::EffectResult, String>> + Send>,
+    > {
+        Box::pin(async move {
+            if cancel.is_cancelled() {
+                return Err("cancelled".to_string());
+            }
+            match effect {
+                DeployEffect::PushTag { tag } => Ok(DeployEffectResult::Pushed { tag }),
+            }
+        })
+    }
+
+    fn diff_states(base: &Self::State, draft: &Self::State) -> StateDiff {
+        let mut entries = Vec::new();
+        if base.tag != draft.tag {
+            entries.push(DiffEntry {
+                path: "/deploy_gate/tag".to_string(),
+                kind: DiffKind::Modified,
+                before: Some(base.tag.clone()),
+                after: Some(draft.tag.clone()),
+            });
+        }
+        if base.checks_green != draft.checks_green {
+            entries.push(DiffEntry {
+                path: "/deploy_gate/checks_green".to_string(),
+                kind: DiffKind::Modified,
+                before: Some(base.checks_green.to_string()),
+                after: Some(draft.checks_green.to_string()),
+            });
+        }
+        StateDiff { entries }
+    }
+
+    fn project_mcp_tools(state: &Self::State, computed: &Self::Computed) -> Vec<McpToolSpec> {
+        deploy_gate_ui::project_mcp_tools(state, computed)
+    }
+
+    fn project_view(
+        main: &Self::State,
+        main_computed: &Self::Computed,
+        shadow: Option<(&Self::State, &Self::Computed)>,
+        awaiting_approval: bool,
+    ) -> ViewNodeIr {
+        let mut children = vec![deploy_gate_ui::project_view_tree(
+            main,
+            main_computed,
+            0,
+            "Deploy Main",
+            None,
+        )];
+        if let Some((draft, draft_computed)) = shadow {
+            children.push(deploy_gate_ui::project_view_tree(
+                draft,
+                draft_computed,
+                1,
+                "Deploy Shadow",
+                Some("AI Preview".to_string()),
+            ));
+        }
+        ViewNodeIr {
+            id: "root:deploy_screen".to_string(),
+            kind: "Screen".to_string(),
+            label: "Deploy Gate".to_string(),
+            enabled: true,
+            layer_tag: 0,
+            diff_badge: awaiting_approval.then(|| "APPROVAL".to_string()),
+            children,
+        }
+    }
+
+    fn parse_mcp_call(tool_name: &str, args: serde_json::Value) -> Result<Self::Action, String> {
+        match tool_name {
+            "deploy_gate.inspect" => Ok(deploy_gate_ui::DeployAction::Inspect),
+            "deploy_gate.set_tag" => Ok(deploy_gate_ui::DeployAction::SetTag {
+                tag: args["tag"]
+                    .as_str()
+                    .ok_or_else(|| "missing tag".to_string())?
+                    .to_string(),
+            }),
+            "deploy_gate.set_checks" => Ok(deploy_gate_ui::DeployAction::SetChecks {
+                green: args["green"]
+                    .as_bool()
+                    .ok_or_else(|| "missing green".to_string())?,
+            }),
+            "deploy_gate.deploy" => Ok(deploy_gate_ui::DeployAction::Deploy),
+            other => Err(format!("unknown deploy tool '{other}'")),
+        }
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
+async fn ui_component_macro_end_to_end_with_store_mcp_rebase_and_scene_ir() {
+    let authority = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let (store, store_handle) = OsCoreStore::<DeployDomain>::spawn(authority.clone(), 1, 64);
+    let mut events = store.subscribe_events();
+    let router = McpRouter::new(store.clone());
+    let mut active_branch = None;
+
+    let manifest = CapabilityManifest {
+        task_name: "Macro Domain Test".to_string(),
+        justification: "Exercise #[ui_component] domain with Store, MCP, and SceneIR".to_string(),
+        requested_subject: "macro-bot".to_string(),
+        requested_actions: [
+            "deploy_gate.inspect",
+            "deploy_gate.set_tag",
+            "deploy_gate.set_checks",
+            "deploy_gate.deploy",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect(),
+        resource_prefix: "/deploy_gate".to_string(),
+        max_side_effect: SideEffectLevel::Irreversible,
+        ttl_ms: 60_000,
+        max_effect_budget: 20,
+    };
+    let token = authority.approve_manifest(&manifest);
+
+    // 1. 初期状態では checks_green = false & tag empty -> deploy_gate.deploy は MCP から非表示
+    let list_before = router
+        .handle_request(
+            "macro-bot",
+            &token,
+            &mut active_branch,
+            JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: json!(1),
+                method: "tools/list".to_string(),
+                params: json!({}),
+            },
+        )
+        .await;
+    let tools_before = list_before.result.unwrap()["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert!(!tools_before.iter().any(|t| t == "deploy_gate.deploy"));
+
+    // 2. AI が ShadowBranch で tag="v3.0.0" を設定し、並行して人間が checks_green=true を設定（自動リベース）
+    let call_tag = router
+        .handle_request(
+            "macro-bot",
+            &token,
+            &mut active_branch,
+            JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: json!(2),
+                method: "tools/call".to_string(),
+                params: json!({
+                    "name": "deploy_gate.set_tag",
+                    "arguments": { "tag": "v3.0.0" }
+                }),
+            },
+        )
+        .await;
+    assert!(call_tag.error.is_none());
+
+    store
+        .dispatch_human(
+            "takumi",
+            deploy_gate_ui::DeployAction::SetChecks { green: true },
+        )
+        .await
+        .unwrap();
+
+    let snap_rebased = store.read_view().snapshot();
+    let (&branch_id, branch) = snap_rebased.shadow_branches.iter().next().unwrap();
+    assert_eq!(active_branch, Some(branch_id));
+    assert!(branch.draft_computed.can_deploy);
+    assert_eq!(branch.draft_state.tag, "v3.0.0");
+    assert!(branch.draft_state.checks_green);
+
+    // 3. Rebase 後は MCP 上でも deploy_gate.deploy が活性化し、UI SceneIr でも Layer 1 ハッチング差分が出現
+    let list_rebased = router
+        .handle_request(
+            "macro-bot",
+            &token,
+            &mut active_branch,
+            JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: json!(3),
+                method: "tools/list".to_string(),
+                params: json!({}),
+            },
+        )
+        .await;
+    let tools_rebased = list_rebased.result.unwrap()["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert!(tools_rebased.iter().any(|t| t == "deploy_gate.deploy"));
+
+    let screen = DeployDomain::project_view(
+        &snap_rebased.main_state,
+        &snap_rebased.main_computed,
+        Some((&branch.draft_state, &branch.draft_computed)),
+        false,
+    );
+    let mut layout = RetainedLayoutEngine::new();
+    layout.sync_and_compute(&screen, 1280.0, 720.0).unwrap();
+    let scene = SceneIrBuilder::default()
+        .build_frame(
+            layout.computed_nodes(),
+            1280.0,
+            720.0,
+            false,
+            branch.diff.entries.len(),
+        )
+        .unwrap();
+    assert_eq!(
+        scene.diff_summary.changed_button_ids,
+        vec!["btn:deploy_gate.deploy".to_string()]
+    );
+    assert!(
+        scene
+            .buckets
+            .shadow_diff_layer
+            .iter()
+            .any(|q| (q.flags & QUAD_FLAG_HATCH_PATTERN) != 0)
+    );
+
+    // 4. AI が Irreversible な deploy を発行 -> ShadowBranch 凍結 -> 人間承認で Effect 完了
+    let call_deploy = router
+        .handle_request(
+            "macro-bot",
+            &token,
+            &mut active_branch,
+            JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: json!(4),
+                method: "tools/call".to_string(),
+                params: json!({
+                    "name": "deploy_gate.deploy",
+                    "arguments": {}
+                }),
+            },
+        )
+        .await;
+    assert!(call_deploy.error.is_none());
+    let deploy_structured = &call_deploy.result.unwrap()["structuredContent"];
+    assert!(deploy_structured.get("AwaitingApproval").is_some());
+    assert!(store.read_view().snapshot().has_pending_approval());
+
+    store
+        .approve_branch("takumi", branch_id, None)
+        .await
+        .unwrap();
+
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if let Ok(StoreEvent::EffectCompleted { .. }) = events.recv().await {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("deploy effect should complete");
+
+    let final_snap = store.read_view().snapshot();
+    assert_eq!(
+        final_snap.main_state.deployed_tag.as_deref(),
+        Some("v3.0.0")
     );
 
     store.shutdown().await;
