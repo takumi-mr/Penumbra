@@ -1,8 +1,8 @@
 //! VFS インメモリ `CoW` オーバーレイの純粋ロジックテスト（ADR-0028・Miri 検査対象）。
 //! パス検証・3方向マージ・純粋遷移・自動リベース相当のリプレイ・Dual Projection 一致を検証する。
 
-use os_core_runtime::core_types::{DiffKind, StateDomain};
-use os_core_runtime::vfs::{
+use penumbra_core::core_types::{DiffKind, StateDomain};
+use penumbra_vfs::{
     LineMerger, SemanticMerger, VfsAction, VfsDomain, VfsEffect, VfsEffectResult, VfsState,
     content_hash, normalize_path,
 };

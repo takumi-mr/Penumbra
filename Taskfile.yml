@@ -27,7 +27,15 @@ tasks:
       - cargo test --workspace
 
   miri:
-    desc: Run Miri undefined behavior checks on pure Rust core tests
+    desc: Run Miri on the pure/light crates (works on Windows too; ADR-0034)
+    env:
+      MIRIFLAGS: "-Zmiri-disable-isolation"
+    cmds:
+      - cargo +nightly miri test -p penumbra_capability -p penumbra_core -p penumbra_vfs -p penumbra_demo -p os_ui_macros
+
+  miri-full:
+    desc: Run Miri on the whole workspace, as CI does (Linux/macOS only; cargo-miri's argfile limit breaks it on Windows)
+    platforms: [linux, darwin]
     env:
       MIRIFLAGS: "-Zmiri-disable-isolation"
     cmds:
@@ -68,11 +76,12 @@ tasks:
     deps: [fmt-check, lint, core-purity, test]
 
   verify:
-    desc: Full verification gate (format, lint, test, miri, and build)
+    desc: Full verification gate (format, lint, layering, test, miri, miri-full on Linux/macOS, and build)
     cmds:
       - task: fmt-check
       - task: lint
       - task: core-purity
       - task: test
       - task: miri
+      - task: miri-full
       - task: build

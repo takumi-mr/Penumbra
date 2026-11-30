@@ -24,8 +24,8 @@
 - [ ] `refactor/net-crate-split`: `l7_gateway` を `penumbra_net` へ切り出し（M4 の QUIC / gRPC 同期もここに載せる）
 - [ ] `refactor/console-crate-split`: `approval_console` の置き場所を決めて切り出し（`bins/penumbrad` 側か独立クレートか）
 - [ ] `refactor/ui-crate-split`: `penumbra_scene`（layout_engine・scene_ir）/ `penumbra_compositor`（wgpu・frame_snapshot は `testing` feature）/ `penumbra_shell`（winit）の切り出し、デモを `examples/` へ移動
-- [ ] `refactor/miri-and-tests`: Miri 対象を純粋クレートに限定、統合テストを単一バイナリへ集約
-  - **優先度高**: Windows ローカルでは `task miri` が `cargo uses an argfile to invoke rustc, which is not supported by cargo-miri` で失敗する（nightly cargo の build-dir 構成で依存ごとに `-L` が付き、wasmtime / wgpu をリンクするテストのコマンドラインが 32K 文字を超えるため）。CI（Linux）は影響なし。L7 Gateway（#24）で依存が増えたため、短い `CARGO_TARGET_DIR` を指定しても超過する（`-L` 220 個・約 35K 文字）。当面は CI の `Miri UB Check` か WSL / Linux で実行すること
+- [x] `refactor/miri-and-tests`: `penumbra_demo` の切り出し、純粋テストを各クレートの `tests/` へ移動、残りのクロスクレートテストを `tests/it/` の単一バイナリへ集約、`task miri`（軽量クレート・Windows 可）/ `task miri-full`（CI 相当）の二段化（[ADR-0034](docs/adr/0034-miri-scope-and-test-colocation.md)）
+  - 残課題: layout / scene / compositor / mini-app / frame snapshot / approval console / L7 Gateway の Miri テストは `miri-full`（CI）でのみ実行される。`refactor/ui-crate-split` と `refactor/net-crate-split` で軽量クレートへ移し、`task miri` の対象に加える
 - [ ] `refactor/remove-runtime-facade`: `os_core_runtime` の再エクスポート用ファサードを廃止し、`bins/penumbrad` へ置換
 
 ---

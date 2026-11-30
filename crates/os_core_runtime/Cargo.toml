@@ -9,6 +9,7 @@ license.workspace = true
 os_ui_macros = { path = "../os_ui_macros" }
 penumbra_capability = { path = "../core/penumbra_capability" }
 penumbra_core = { path = "../core/penumbra_core" }
+penumbra_demo = { path = "../domains/penumbra_demo" }
 penumbra_mcp = { path = "../mcp/penumbra_mcp" }
 penumbra_store = { path = "../runtime/penumbra_store" }
 penumbra_vfs = { path = "../domains/penumbra_vfs" }
