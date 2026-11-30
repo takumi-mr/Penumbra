@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Verify the crate dependency layering (ADR-0030, ADR-0033, ADR-0035, ADR-0036).
+# Verify the crate dependency layering (ADR-0030, ADR-0033, ADR-0035, ADR-0036, ADR-0040).
 #
 #   penumbra_capability <- penumbra_core <- penumbra_store <- {penumbra_demo, penumbra_vfs, penumbra_wasm, penumbra_mcp} <- penumbrad
 #   penumbra_core <- penumbra_scene <- penumbra_compositor <- penumbra_shell <- penumbrad
 #   penumbra_capability <- penumbra_net <- penumbrad
 #   penumbra_store <- penumbra_console <- penumbrad
+#   penumbra_lockdown <- penumbrad  (host syscall lockdown, no penumbra_* dependencies; ADR-0040)
 #
 # - Pure core crates must not (transitively) depend on async runtimes,
 #   parallel runtimes or rendering stacks.
@@ -16,12 +17,17 @@
 set -euo pipefail
 
 PURE_FORBIDDEN="tokio tokio-util rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber"
-UPPER_LAYERS="penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
-RUNTIME_FORBIDDEN="wgpu winit taffy hyper rustls tracing-subscriber penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
-SCENE_FORBIDDEN="tokio tokio-util rayon arc-swap wasmtime wgpu winit hyper rustls tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
-UI_FORBIDDEN="wasmtime hyper rustls tracing-subscriber penumbra_vfs penumbra_wasm penumbra_mcp penumbra_net penumbra_console penumbrad"
-NET_FORBIDDEN="rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_console penumbrad"
-CONSOLE_FORBIDDEN="wasmtime wgpu winit taffy hyper rustls tracing-subscriber penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbrad"
+UPPER_LAYERS="penumbra_lockdown penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+RUNTIME_FORBIDDEN="wgpu winit taffy hyper rustls tracing-subscriber penumbra_lockdown penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+SCENE_FORBIDDEN="penumbra_lockdown tokio tokio-util rayon arc-swap wasmtime wgpu winit hyper rustls tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+UI_FORBIDDEN="penumbra_lockdown wasmtime hyper rustls tracing-subscriber penumbra_vfs penumbra_wasm penumbra_mcp penumbra_net penumbra_console penumbrad"
+NET_FORBIDDEN="penumbra_lockdown rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_console penumbrad"
+CONSOLE_FORBIDDEN="penumbra_lockdown wasmtime wgpu winit taffy hyper rustls tracing-subscriber penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbrad"
+
+# The lockdown layer is synchronous and runs before any thread starts: no async /
+# parallel runtimes, no rendering or network stacks, and no penumbra_* crates.
+LOCKDOWN_FORBIDDEN="$PURE_FORBIDDEN hyper rustls penumbra_capability penumbra_core $UPPER_LAYERS"
+LOCKDOWN_FORBIDDEN="${LOCKDOWN_FORBIDDEN/penumbra_lockdown /}"
 
 # crate|space-separated forbidden packages
 RULES=(
@@ -37,6 +43,7 @@ RULES=(
   "penumbra_shell|$UI_FORBIDDEN"
   "penumbra_net|$NET_FORBIDDEN"
   "penumbra_console|$CONSOLE_FORBIDDEN"
+  "penumbra_lockdown|$LOCKDOWN_FORBIDDEN"
 )
 
 status=0
@@ -46,7 +53,7 @@ for rule in "${RULES[@]}"; do
   deps=$(cargo tree -p "$crate" -e normal --prefix none --format '{p}' | awk '{print $1}' | sort -u)
   for bad in $forbidden; do
     if grep -qx "$bad" <<<"$deps"; then
-      echo "::error::$crate must not depend on '$bad' (ADR-0030 / ADR-0033 / ADR-0035 / ADR-0036). Path:"
+      echo "::error::$crate must not depend on '$bad' (ADR-0030 / ADR-0033 / ADR-0035 / ADR-0036 / ADR-0040). Path:"
       cargo tree -p "$crate" -e normal -i "$bad" || true
       status=1
     fi

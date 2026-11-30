@@ -2,6 +2,7 @@ use penumbra_capability::{CapabilityAuthority, CapabilityManifest, Caveat, SideE
 use penumbra_console::{ApprovalConsole, ApprovalConsoleServer, run_console_client};
 use penumbra_core::runtime_model::{DispatchOutcome, StoreEvent};
 use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
+use penumbra_lockdown::{LockdownError, LockdownMode, LockdownPolicy};
 use penumbra_mcp::McpRouter;
 use penumbra_shell::run_mini_app_window;
 use penumbra_store::OsCoreStore;
@@ -9,10 +10,10 @@ use penumbra_wasm::sandbox::{GuestRunConfig, WasmSandboxEngine, WasmSandboxError
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
-use tracing::info;
+use tracing::{info, warn};
 
 /// `RUST_LOG` 未指定時のログフィルタ。`penumbrad` とリポジトリ内の全クレートを `info` で出力する。
-const DEFAULT_LOG_FILTER: &str = "penumbrad=info,penumbra_capability=info,penumbra_core=info,penumbra_store=info,penumbra_mcp=info,penumbra_wasm=info,penumbra_console=info,penumbra_shell=info,penumbra_net=info,penumbra_vfs=info";
+const DEFAULT_LOG_FILTER: &str = "penumbrad=info,penumbra_capability=info,penumbra_core=info,penumbra_store=info,penumbra_mcp=info,penumbra_wasm=info,penumbra_console=info,penumbra_shell=info,penumbra_net=info,penumbra_vfs=info,penumbra_lockdown=info";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
@@ -36,11 +37,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .init();
     }
 
+    // 封鎖後は /proc・/sys（cgroup の CPU 上限など）を読めないため、ワーカー数は先に決める
+    let worker_threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let is_mini_app = args.iter().any(|a| a == "--mini-app");
+    if is_mini_app {
+        // ウィンドウモードは GPU ドライバ・X11 / Wayland を使うため封鎖対象外（DRM/KMS 化で扱う）
+        warn!("syscall lockdown is not applied in --mini-app (windowed) mode");
+    } else {
+        // tokio ランタイム（ワーカースレッド）を作る前に適用する必要がある
+        if let Err(e) = lockdown_mode(&args).and_then(apply_lockdown) {
+            eprintln!("penumbrad: {e}");
+            std::process::exit(2);
+        }
+    }
+
     let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(worker_threads)
         .enable_all()
         .build()?;
 
-    if args.iter().any(|a| a == "--mini-app") {
+    if is_mini_app {
         run_mini_app_window(&rt)?;
         return Ok(());
     }
@@ -69,6 +85,30 @@ fn arg_value(args: &[String], flag: &str) -> Option<String> {
     args.windows(2)
         .find(|pair| pair[0] == flag)
         .map(|pair| pair[1].clone())
+}
+
+/// `--no-lockdown` / `--lockdown=<off|best-effort|strict>` / `--lockdown <mode>` を解釈する。
+/// 指定がなければ `best-effort`（ADR-0040）。
+fn lockdown_mode(args: &[String]) -> Result<LockdownMode, LockdownError> {
+    if args.iter().any(|a| a == "--no-lockdown") {
+        return Ok(LockdownMode::Off);
+    }
+    if let Some(mode) = args.iter().find_map(|a| a.strip_prefix("--lockdown=")) {
+        return mode.parse();
+    }
+    arg_value(args, "--lockdown").map_or(Ok(LockdownMode::default()), |m| m.parse())
+}
+
+/// ヘッドレスモードのプロセスを封鎖する。ランタイムは起動後にファイルを使わないため、
+/// ファイルシステムアクセスは全面禁止とする。
+fn apply_lockdown(mode: LockdownMode) -> Result<(), LockdownError> {
+    let report = penumbra_lockdown::apply(&LockdownPolicy::deny_all_filesystem(mode))?;
+    match mode {
+        LockdownMode::Off => warn!("syscall lockdown disabled (--no-lockdown)"),
+        _ if report.is_fully_enforced() => info!(%report, "syscall lockdown enforced"),
+        _ => warn!(%report, "syscall lockdown only partially enforced on this host"),
+    }
+    Ok(())
 }
 
 /// 外部 LLM クライアントから stdio JSON-RPC 2.0 で接続できる MCP サーバーモード。
