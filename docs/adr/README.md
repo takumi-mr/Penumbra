@@ -37,3 +37,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0028](0028-vfs-cow-overlay-as-state-domain.md) | VFS copy-on-write overlay as a `StateDomain` with three-way merge on rebase | Accepted |
 | [0029](0029-headless-gpu-snapshot-tests-and-lavapipe-ci.md) | Coarse-grid frame snapshot verification and headless lavapipe CI | Accepted |
 | [0030](0030-split-pure-core-into-dependency-layered-crates.md) | Split the pure core into dependency-layered crates | Accepted |
+| [0031](0031-semantic-l7-gateway.md) | Semantic L7 gateway with TLS termination, method/argument capability checks, and `.proto`-to-MCP projection | Accepted |

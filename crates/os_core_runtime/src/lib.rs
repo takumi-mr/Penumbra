@@ -6,6 +6,7 @@ pub mod approval_console;
 pub mod demo_domain;
 pub mod frame_snapshot;
 pub mod gpu_compositor;
+pub mod l7_gateway;
 pub mod layout_engine;
 pub mod mcp_router;
 pub mod mini_app;
@@ -35,6 +36,13 @@ pub use frame_snapshot::{
 };
 pub use gpu_compositor::{
     CompositorError, CompositorStats, DirtyFrameTracker, GpuCompositor, RenderedFrame,
+};
+pub use l7_gateway::{
+    ArgConstraint, AuthorizedCall, GatewayConfig, GatewayError, GatewayHandle, GatewayServerError,
+    GrpcFrame, L7CheckRequest, L7PolicyEngine, L7Protocol, MethodPolicy, ProtoFile,
+    ProtoParseError, ProtoRegistry, SemanticL7Gateway, WireError, build_tls_server_config,
+    decode_grpc_frame, decode_protobuf_to_json, encode_capability_header, encode_grpc_frame,
+    encode_json_to_protobuf, generate_mcp_tools, parse_proto,
 };
 pub use layout_engine::{
     ComputedNodeRect, HitTestResult, LayoutError, LayoutRect, LayoutSyncStats, RetainedLayoutEngine,
