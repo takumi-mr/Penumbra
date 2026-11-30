@@ -10,6 +10,7 @@ pub mod risk;
 pub mod runtime_model;
 pub mod scene_ir;
 pub mod store;
+pub mod vfs;
 pub mod wasm_component;
 pub mod wasm_sandbox;
 pub mod workers;

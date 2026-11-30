@@ -52,7 +52,9 @@
 ### 残タスク（M1 拡張・実戦強化）
 - [x] `feat/cli-approval-console`: 対話型 CLI 承認コンソール（外部 MCP クライアント接続中に別ペイン/入力からリアルタイムに `ShadowBranch` 差分確認・Approve/Reject できる仕組み）
 - [x] `feat/wasm-component-wit`: Wasmtime Component Model / WIT インターフェース定義のサポート（`wit/penumbra-os.wit` の `agent` ワールド・`run_component_guest`・`bindgen!` 不使用の安全な手動結線、[ADR-0025](docs/adr/0025-wasm-component-model-without-bindgen.md)）
-- [ ] `feat/vfs-cow-overlay`: VFS インメモリ CoW オーバーレイ（ファイル操作の `ShadowBranch` トランザクション隔離と Tree-sitter AST 意味単位マージ）
+- [x] `feat/vfs-cow-overlay`: VFS インメモリ CoW オーバーレイ（`VfsDomain` による `ShadowBranch` 隔離・自動リベース時の行単位3方向マージ・承認ゲート付きディスク読込/書出し、[ADR-0028](docs/adr/0028-vfs-cow-overlay-as-state-domain.md)）
+- [ ] `feat/vfs-ast-merge`: Tree-sitter による AST 意味単位マージ（`SemanticMerger` 実装の追加、C ツールチェーン依存のため ADR 必須）
+- [ ] `feat/vfs-blob-gc`: VFS の到達不能 blob のガベージコレクション
 - [ ] `feat/multi-domain-saga`: 複数 `OsCoreStore` ドメイン間の補償トランザクション（Saga パターン）調停
 - [x] `feat/risk-escalation`: 未知外部宛先・異常値検知に基づく動的リスクエスカレーションと自動承認ポリシー
 

@@ -13,6 +13,7 @@ rayon.workspace = true
 arc-swap.workspace = true
 imbl.workspace = true
 taffy.workspace = true
+diffy.workspace = true
 wgpu.workspace = true
 winit.workspace = true
 wasmtime.workspace = true
