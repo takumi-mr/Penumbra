@@ -43,3 +43,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0034](0034-miri-scope-and-test-colocation.md) | Two-tier Miri scope and test colocation | Accepted |
 | [0035](0035-extract-ui-layer-crates.md) | Extract the UI-layer crates | Accepted |
 | [0036](0036-extract-net-and-console-crates.md) | Extract the network gateway and approval console crates | Accepted |
+| [0037](0037-replace-runtime-facade-with-penumbrad-binary.md) | Replace the `os_core_runtime` facade with the `penumbrad` binary | Accepted |

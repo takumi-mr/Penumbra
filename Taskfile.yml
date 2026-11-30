@@ -49,22 +49,22 @@ tasks:
   demo:
     desc: Run the Penumbra OS Core boot demonstration
     cmds:
-      - cargo run -p os_core_runtime
+      - cargo run -p penumbrad
 
   mcp:
     desc: Start the Penumbra MCP JSON-RPC 2.0 stdio server with live approval console
     cmds:
-      - cargo run -p os_core_runtime -- --mcp-stdio
+      - cargo run -p penumbrad -- --mcp-stdio
 
   interactive:
     desc: Start a standalone interactive approval console session
     cmds:
-      - cargo run -p os_core_runtime -- --interactive
+      - cargo run -p penumbrad -- --interactive
 
   mini-app:
     desc: Launch the interactive Penumbra 3-layer wgpu + winit compositor mini-app
     cmds:
-      - cargo run -p os_core_runtime -- --mini-app
+      - cargo run -p penumbrad -- --mini-app
 
   adr-check:
     desc: Verify that Accepted ADRs are not modified relative to origin/main (set ADR_AMEND=true to allow typo fixes)

@@ -26,13 +26,13 @@
 - [x] `refactor/ui-crate-split`: `penumbra_scene`（layout_engine・scene_ir）/ `penumbra_compositor`（gpu_compositor・WGSL・frame_snapshot）/ `penumbra_shell`（mini_app・winit）の切り出し。UI の Miri テストを各クレートへ移し `task miri` の対象に追加（[ADR-0035](docs/adr/0035-extract-ui-layer-crates.md)）
 - [x] `refactor/miri-and-tests`: `penumbra_demo` の切り出し、純粋テストを各クレートの `tests/` へ移動、残りのクロスクレートテストを `tests/it/` の単一バイナリへ集約、`task miri`（軽量クレート・Windows 可）/ `task miri-full`（CI 相当）の二段化（[ADR-0034](docs/adr/0034-miri-scope-and-test-colocation.md)）
   - 解消済み: 残っていた 7 件の Miri テストも `penumbra_net` / `penumbra_console` / `penumbra_capability` へ移り、Miri が実行する 55 件はすべて `task miri` の対象になった
-- [ ] `refactor/remove-runtime-facade`: `os_core_runtime` の再エクスポート用ファサードを廃止し、`bins/penumbrad` へ置換
+- [x] `refactor/remove-runtime-facade`: `os_core_runtime` の再エクスポート用ファサードを廃止し、`bins/penumbrad` へ置換（[ADR-0037](docs/adr/0037-replace-runtime-facade-with-penumbrad-binary.md)）
 
 ---
 
 ## Milestone 0：開発基盤・安全Lint・CI / Release 自動化
 
-- [x] Rust ワークスペース構築（`os_ui_macros` / `os_core_runtime`）
+- [x] Rust ワークスペース構築（`os_ui_macros` / `os_core_runtime`。後に複数クレートへ分割し、`penumbrad` に置換）
 - [x] 厳格 Lint / Format 設定（`unsafe_code = "forbid"`, `clippy::pedantic`, `rustfmt.toml`, `clippy.toml`）
 - [x] Miri 未定義動作（UB）チェック基盤（`miri_core.rs`, `task miri`）
 - [x] `Taskfile.yml` 標準タスク（`fmt` / `lint` / `test` / `miri` / `check` / `verify` / `demo` / `mcp`）

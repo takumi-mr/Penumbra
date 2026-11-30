@@ -111,7 +111,7 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
   - `missing_debug_implementations = "warn"` および `unreachable_pub = "warn"` を満たすこと。
 
 ### 4.2 テスト基準
-- 新機能・バグ修正・セキュリティ境界の変更には、必ずユニットテストまたは統合テスト（`crates/os_core_runtime/tests/`）を追加する。
+- 新機能・バグ修正・セキュリティ境界の変更には、必ずユニットテストまたは統合テスト（各クレートの `tests/`、複数クレートにまたがるものは `bins/penumbrad/tests/it/`）を追加する。
 - 特に Capability 検証、自動リベース競合、Wasm Fuel 制限、Dual Projection 一致性に関わる変更では、**正常系と拒否/異常系の両方**をテストする。
 - Miri 非対応の OS スレッド / Cranelift JIT を用いるテストには `#[cfg_attr(miri, ignore = "...")]` を付与し、純粋 Rust ロジックのテストは、重い依存（wgpu / wasmtime / hyper）をリンクしないクレート（`penumbra_capability` / `penumbra_core` / `penumbra_vfs` / `penumbra_demo` 等）の `tests/` に置き、`task miri` の対象に含める。
 
@@ -132,8 +132,8 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 | `task core-purity` | クレート依存の層構造チェック（[ADR-0030](docs/adr/0030-split-pure-core-into-dependency-layered-crates.md) / [ADR-0033](docs/adr/0033-extract-runtime-layer-crates.md)） | `bash .github/scripts/check-core-purity.sh` |
 | `task check` | `fmt-check` + `lint` + `core-purity` + `test`（高速プレチェック） | — |
 | `task verify` | `fmt-check` + `lint` + `core-purity` + `test` + `miri` + `miri-full`（Linux / macOS のみ）+ `build`（マージ前必須） | — |
-| `task demo` | OS コアブートデモ実行 | `cargo run -p os_core_runtime` |
-| `task mcp` | MCP stdio サーバー起動 | `cargo run -p os_core_runtime -- --mcp-stdio` |
+| `task demo` | OS コアブートデモ実行 | `cargo run -p penumbrad` |
+| `task mcp` | MCP stdio サーバー起動 | `cargo run -p penumbrad -- --mcp-stdio` |
 | `task adr-check` | `Accepted` ADR の改変チェック（`origin/main` 比較） | `bash .github/scripts/check-adr-immutability.sh origin/main` |
 
 ### CI / Release Please ワークフロー

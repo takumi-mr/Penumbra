@@ -9,7 +9,7 @@
 ///   `unsafe impl`s on the host, which `unsafe_code = "forbid"` does not allow.
 /// - The capability token is bound host-side and is never passed to the guest.
 /// - Changing this file changes the guest ABI. Keep it in sync with
-///   `crates/os_core_runtime/src/wasm_component.rs` (`MCP_INTERFACE` and the `func_wrap` signatures).
+///   `crates/sandbox/penumbra_wasm/src/component.rs` (`MCP_INTERFACE` and the `func_wrap` signatures).
 package penumbra:os@0.1.0;
 
 /// Host-provided MCP gateway, the only way a guest can affect OS state.

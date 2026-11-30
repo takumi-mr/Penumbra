@@ -1,13 +1,18 @@
-use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
-use os_core_runtime::{
-    ApprovalConsole, ApprovalConsoleServer, CapabilityAuthority, CapabilityManifest, Caveat,
-    DispatchOutcome, GuestRunConfig, McpRouter, OsCoreStore, SideEffectLevel, StoreEvent,
-    WasmSandboxEngine, WasmSandboxError, run_console_client, run_mini_app_window,
-};
+use penumbra_capability::{CapabilityAuthority, CapabilityManifest, Caveat, SideEffectLevel};
+use penumbra_console::{ApprovalConsole, ApprovalConsoleServer, run_console_client};
+use penumbra_core::runtime_model::{DispatchOutcome, StoreEvent};
+use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
+use penumbra_mcp::McpRouter;
+use penumbra_shell::run_mini_app_window;
+use penumbra_store::OsCoreStore;
+use penumbra_wasm::sandbox::{GuestRunConfig, WasmSandboxEngine, WasmSandboxError};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
+
+/// `RUST_LOG` 未指定時のログフィルタ。`penumbrad` とリポジトリ内の全クレートを `info` で出力する。
+const DEFAULT_LOG_FILTER: &str = "penumbrad=info,penumbra_capability=info,penumbra_core=info,penumbra_store=info,penumbra_mcp=info,penumbra_wasm=info,penumbra_console=info,penumbra_shell=info,penumbra_net=info,penumbra_vfs=info";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
@@ -19,14 +24,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .with_writer(std::io::stderr)
             .with_env_filter(
                 tracing_subscriber::EnvFilter::try_from_default_env()
-                    .unwrap_or_else(|_| "os_core_runtime=info".into()),
+                    .unwrap_or_else(|_| DEFAULT_LOG_FILTER.into()),
             )
             .init();
     } else {
         tracing_subscriber::fmt()
             .with_env_filter(
                 tracing_subscriber::EnvFilter::try_from_default_env()
-                    .unwrap_or_else(|_| "os_core_runtime=info".into()),
+                    .unwrap_or_else(|_| DEFAULT_LOG_FILTER.into()),
             )
             .init();
     }
@@ -108,7 +113,7 @@ async fn run_mcp_stdio(
     eprintln!(
         "[Penumbra] Approval Console listening on {bound_addr}\n\
          [Penumbra] Connect from another terminal:\n\
-         \x20 cargo run -p os_core_runtime -- --approve-console {bound_addr} --token {auth_token}"
+         \x20 cargo run -p penumbrad -- --approve-console {bound_addr} --token {auth_token}"
     );
     info!("Penumbra MCP stdio server ready (domain=workspace)");
 

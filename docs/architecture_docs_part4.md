@@ -19,7 +19,7 @@ ai-native-os/
 │   ├── runtime/penumbra_store/     # 単一イベントループ(OsCoreStore), Envelope, EffectExecutor, 自動リベース, Tokio Effect委譲, Rayon並列評価・MCPロックフリー読取(workers)
 │   ├── domains/penumbra_vfs/       # VFS CoW オーバーレイ（VfsDomain）
 │   ├── domains/penumbra_demo/      # リファレンスドメイン（WorkspaceDomain）
-│   ├── net/penumbra_net/           # Semantic L7 Gateway（TLS終端, gRPC/HTTPメソッド・引数単位のCapability検証, .proto→MCP）
+│   ├── net/penumbra_net/           # Semantic L7 Gateway（TLS終端, gRPC/HTTPメソッド・引数単位のCapability検証, .proto→MCP）。M4 で quinn(QUIC) + tonic(gRPC) の双方向ActionDelta同期（net_sync）を追加予定
 │   ├── console/penumbra_console/   # ループバック限定の承認コンソール
 │   ├── ui/penumbra_scene/          # Taffy Retained Tree, Flexbox解決, ヒットテスト逆変換 (layout_engine), Main/Shadow差分抽出・QuadInstance・Secure Chrome強制注入 (scene_ir)
 │   ├── ui/penumbra_compositor/     # wgpu HAL初期化, 120Hz Dirty-Rect描画ループ (gpu_compositor), 確定UI・AI差分ハッチング・カーネル保護枠シェーダ (compositor.wgsl), frame_snapshot
@@ -27,25 +27,21 @@ ai-native-os/
 │   ├── sandbox/penumbra_wasm/      # Wasmtime AOTエンジン, Capability注入ホスト関数, Fuel制限, Component Model（wit/penumbra-os.wit）
 │   ├── mcp/penumbra_mcp/           # JSON-RPC 2.0 MCP ルーター, 動的ツールフィルタリング
 │   │
-│   ├── os_ui_macros/               # Procedural Macro (#[ui_component])
-│   │   ├── Cargo.toml              # syn, quote, proc-macro2
-│   │   └── src/
-│   │       ├── lib.rs              # マクロエントリポイント
-│   │       ├── parser.rs           # 宣言的DSL -> ComponentIR パース
-│   │       ├── analyze.rs          # 依存グラフ解析・循環参照検出・Guard抽出
-│   │       ├── codegen_state.rs    # 不変State / Transition / Rayon並列Computed生成
-│   │       ├── codegen_mcp.rs      # JSON Schema & Guard連動動的MCPツール生成
-│   │       └── codegen_wgpu.rs     # 差分ハイライト付きScene IRビルダー生成
-│   │
-│   └── os_core_runtime/            # OSコアランタイム＆コンポジタ本体
-│       ├── Cargo.toml
+│   └── os_ui_macros/               # Procedural Macro (#[ui_component])
+│       ├── Cargo.toml              # syn, quote, proc-macro2
 │       └── src/
-│           ├── main.rs             # ブートシーケンス（Store / Compositor / Wasm / Sync起動）
-│           └── net_sync.rs         # quinn(QUIC) + tonic(gRPC) 双方向ActionDelta同期・L7ゲートウェイ
+│           ├── lib.rs              # マクロエントリポイント
+│           ├── parser.rs           # 宣言的DSL -> ComponentIR パース
+│           ├── analyze.rs          # 依存グラフ解析・循環参照検出・Guard抽出
+│           ├── codegen_state.rs    # 不変State / Transition / Rayon並列Computed生成
+│           ├── codegen_mcp.rs      # JSON Schema & Guard連動動的MCPツール生成
+│           └── codegen_wgpu.rs     # 差分ハイライト付きScene IRビルダー生成
+│
+└── bins/penumbrad/                 # 統合バイナリ（ブートシーケンス: Store / Compositor / Wasm / MCP / 承認コンソール起動）と統合テスト
 
 ```
 
-### 11.2 主要クレート依存関係（`os_core_runtime/Cargo.toml`）
+### 11.2 主要クレート依存関係（各クレートの `Cargo.toml`）
 
 | クレート                | 用途・役割                                                                                       |
 | ----------------------- | ------------------------------------------------------------------------------------------------ |

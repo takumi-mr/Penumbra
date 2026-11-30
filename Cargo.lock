@@ -1750,32 +1750,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "os_core_runtime"
-version = "0.1.0"
-dependencies = [
- "os_ui_macros",
- "penumbra_capability",
- "penumbra_compositor",
- "penumbra_console",
- "penumbra_core",
- "penumbra_demo",
- "penumbra_mcp",
- "penumbra_net",
- "penumbra_scene",
- "penumbra_shell",
- "penumbra_store",
- "penumbra_vfs",
- "penumbra_wasm",
- "serde",
- "serde_json",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "wasmtime",
-]
-
-[[package]]
 name = "os_ui_macros"
 version = "0.1.0"
 dependencies = [
@@ -2018,6 +1992,30 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "wasmtime",
+]
+
+[[package]]
+name = "penumbrad"
+version = "0.1.0"
+dependencies = [
+ "os_ui_macros",
+ "penumbra_capability",
+ "penumbra_compositor",
+ "penumbra_console",
+ "penumbra_core",
+ "penumbra_demo",
+ "penumbra_mcp",
+ "penumbra_scene",
+ "penumbra_shell",
+ "penumbra_store",
+ "penumbra_wasm",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
  "wasmtime",
 ]
 

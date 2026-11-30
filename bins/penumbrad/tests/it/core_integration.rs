@@ -1,23 +1,21 @@
-use os_core_runtime::approval_console::{ApprovalConsole, ApprovalConsoleServer};
-use os_core_runtime::capability::{
-    CapabilityAuthority, CapabilityManifest, Caveat, SideEffectLevel,
-};
-use os_core_runtime::core_types::{
+use penumbra_capability::{CapabilityAuthority, CapabilityManifest, Caveat, SideEffectLevel};
+use penumbra_compositor::frame_snapshot::{FrameSignature, SnapshotTolerance};
+use penumbra_compositor::gpu_compositor::{CompositorError, GpuCompositor};
+use penumbra_console::{ApprovalConsole, ApprovalConsoleServer};
+use penumbra_core::core_types::{
     ActionMeta, DiffEntry, DiffKind, McpToolSpec, StateDiff, StateDomain, TransitionOutput,
     ViewNodeIr,
 };
-use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
-use os_core_runtime::frame_snapshot::{FrameSignature, SnapshotTolerance};
-use os_core_runtime::gpu_compositor::{CompositorError, GpuCompositor};
-use os_core_runtime::layout_engine::RetainedLayoutEngine;
-use os_core_runtime::mcp_router::{JsonRpcRequest, McpRouter};
-use os_core_runtime::mini_app::{MiniAppCommand, MiniAppRuntime};
-use os_core_runtime::risk::{RiskFactor, RiskPolicy};
-use os_core_runtime::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
-use os_core_runtime::scene_ir::{QUAD_FLAG_HATCH_PATTERN, QUAD_INSTANCE_BYTE_SIZE, SceneIrBuilder};
-use os_core_runtime::store::EffectExecutor;
-use os_core_runtime::store::OsCoreStore;
-use os_core_runtime::wasm_sandbox::{
+use penumbra_core::risk::{RiskFactor, RiskPolicy};
+use penumbra_core::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
+use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
+use penumbra_mcp::{JsonRpcRequest, McpRouter};
+use penumbra_scene::layout_engine::RetainedLayoutEngine;
+use penumbra_scene::scene_ir::{QUAD_FLAG_HATCH_PATTERN, QUAD_INSTANCE_BYTE_SIZE, SceneIrBuilder};
+use penumbra_shell::{MiniAppCommand, MiniAppRuntime};
+use penumbra_store::EffectExecutor;
+use penumbra_store::OsCoreStore;
+use penumbra_wasm::sandbox::{
     GuestRunConfig, HOST_RC_AWAITING_APPROVAL, HOST_RC_CAPABILITY_DENIED, HOST_RC_OK,
     WasmSandboxEngine, WasmSandboxError,
 };
@@ -1188,9 +1186,9 @@ async fn wgpu_headless_compositor_renders_3_layers_and_secure_chrome_border() {
     let _ = store_handle.await;
 }
 
-#[os_ui_macros::ui_component(domain = "deploy_gate", runtime = os_core_runtime)]
+#[os_ui_macros::ui_component(domain = "deploy_gate", runtime = penumbra_store)]
 mod deploy_gate_ui {
-    use os_core_runtime::capability::SideEffectLevel;
+    use penumbra_capability::SideEffectLevel;
     use serde::{Deserialize, Serialize};
     use serde_json::json;
 
