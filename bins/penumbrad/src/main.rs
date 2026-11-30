@@ -1,11 +1,13 @@
+use penumbra_capability::attestation::{ApprovalSigner, DeviceRegistry};
 use penumbra_capability::{CapabilityAuthority, CapabilityManifest, Caveat, SideEffectLevel};
 use penumbra_console::{ApprovalConsole, ApprovalConsoleServer, run_console_client};
 use penumbra_core::runtime_model::{DispatchOutcome, StoreEvent};
 use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
+use penumbra_hal::signer::SoftwareSigner;
 use penumbra_lockdown::{LockdownError, LockdownMode, LockdownPolicy};
 use penumbra_mcp::McpRouter;
 use penumbra_shell::run_mini_app_window;
-use penumbra_store::OsCoreStore;
+use penumbra_store::{OsCoreStore, StoreConfig};
 use penumbra_wasm::sandbox::{GuestRunConfig, WasmSandboxEngine, WasmSandboxError};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -51,13 +53,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    let signer = match dev_signer(&args) {
+        Ok(signer) => signer,
+        Err(e) => {
+            eprintln!("penumbrad: {e}");
+            std::process::exit(2);
+        }
+    };
+
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(worker_threads)
         .enable_all()
         .build()?;
 
     if is_mini_app {
-        run_mini_app_window(&rt)?;
+        run_mini_app_window(&rt, signer)?;
         return Ok(());
     }
 
@@ -66,7 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let approval_addr =
                 arg_value(&args, "--approval-addr").unwrap_or_else(|| "127.0.0.1:0".to_string());
             let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
-            run_mcp_stdio(approval_addr, user_id).await
+            run_mcp_stdio(approval_addr, user_id, signer).await
         } else if let Some(addr) = arg_value(&args, "--approve-console") {
             let token = arg_value(&args, "--token");
             run_console_client(&addr, token.as_deref())
@@ -74,9 +84,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map_err(Into::into)
         } else if args.iter().any(|a| a == "--interactive") {
             let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
-            run_interactive_console(user_id).await
+            run_interactive_console(user_id, signer).await
         } else {
-            run_core_boot_demo().await
+            run_core_boot_demo(signer).await
         }
     })
 }
@@ -99,6 +109,39 @@ fn lockdown_mode(args: &[String]) -> Result<LockdownMode, LockdownError> {
     arg_value(args, "--lockdown").map_or(Ok(LockdownMode::default()), |m| m.parse())
 }
 
+/// `--dev-attestation` 指定時だけ、承認署名用のソフトウェア鍵を生成する（ADR-0041）。
+/// 本人確認を伴わない開発専用の鍵であり、ハードウェア署名器（TPM / Secure Enclave）が
+/// `penumbra_hal` に入るまでの代替。指定がなければ `Irreversible` な Effect は承認できない。
+fn dev_signer(args: &[String]) -> Result<Option<Arc<dyn ApprovalSigner>>, String> {
+    if !args.iter().any(|a| a == "--dev-attestation") {
+        info!(
+            "no approval signing device configured: irreversible effects cannot be approved \
+             (pass --dev-attestation for a development key)"
+        );
+        return Ok(None);
+    }
+    let signer = SoftwareSigner::generate().map_err(|e| e.to_string())?;
+    warn!(
+        device = %signer.device_id(),
+        "using an in-memory development approval key: irreversible approvals are NOT hardware-attested"
+    );
+    Ok(Some(Arc::new(signer)))
+}
+
+/// 承認者 `approver` の署名デバイスを登録したストア設定。
+fn store_config(approver: &str, signer: Option<&Arc<dyn ApprovalSigner>>) -> StoreConfig {
+    let mut approval_devices = DeviceRegistry::new();
+    if let Some(signer) = signer {
+        approval_devices
+            .register_signer(approver, signer.as_ref())
+            .expect("a fresh registry accepts the first device");
+    }
+    StoreConfig {
+        approval_devices,
+        ..StoreConfig::default()
+    }
+}
+
 /// ヘッドレスモードのプロセスを封鎖する。ランタイムは起動後にファイルを使わないため、
 /// ファイルシステムアクセスは全面禁止とする。
 fn apply_lockdown(mode: LockdownMode) -> Result<(), LockdownError> {
@@ -116,9 +159,15 @@ fn apply_lockdown(mode: LockdownMode) -> Result<(), LockdownError> {
 async fn run_mcp_stdio(
     approval_addr: String,
     user_id: String,
+    signer: Option<Arc<dyn ApprovalSigner>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let authority = Arc::new(CapabilityAuthority::new_ephemeral("penumbra-kernel"));
-    let (store, loop_handle) = OsCoreStore::<WorkspaceDomain>::spawn(authority.clone(), 1, 256);
+    let (store, loop_handle) = OsCoreStore::<WorkspaceDomain>::spawn_with_config(
+        authority.clone(),
+        1,
+        256,
+        store_config(&user_id, signer.as_ref()),
+    );
 
     let manifest = CapabilityManifest {
         task_name: "External MCP Client Session".to_string(),
@@ -143,7 +192,10 @@ async fn run_mcp_stdio(
     let router = McpRouter::new(store.clone());
 
     let shutdown = CancellationToken::new();
-    let console = ApprovalConsole::new(store.clone(), user_id);
+    let mut console = ApprovalConsole::new(store.clone(), user_id);
+    if let Some(signer) = signer {
+        console = console.with_signer(signer);
+    }
     let auth_token = ApprovalConsoleServer::<WorkspaceDomain>::generate_ephemeral_token();
     let server =
         ApprovalConsoleServer::bind(&approval_addr, console, Some(auth_token.clone())).await?;
@@ -166,10 +218,21 @@ async fn run_mcp_stdio(
 }
 
 /// 単体でローカル対話型承認コンソールを起動するモード。
-async fn run_interactive_console(user_id: String) -> Result<(), Box<dyn std::error::Error>> {
+async fn run_interactive_console(
+    user_id: String,
+    signer: Option<Arc<dyn ApprovalSigner>>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let authority = Arc::new(CapabilityAuthority::new_ephemeral("penumbra-kernel"));
-    let (store, loop_handle) = OsCoreStore::<WorkspaceDomain>::spawn(authority, 1, 256);
-    let console = ApprovalConsole::new(store.clone(), user_id);
+    let (store, loop_handle) = OsCoreStore::<WorkspaceDomain>::spawn_with_config(
+        authority,
+        1,
+        256,
+        store_config(&user_id, signer.as_ref()),
+    );
+    let mut console = ApprovalConsole::new(store.clone(), user_id);
+    if let Some(signer) = signer {
+        console = console.with_signer(signer);
+    }
     let cancel = CancellationToken::new();
     console
         .serve_stream(tokio::io::stdin(), tokio::io::stdout(), cancel)
@@ -180,12 +243,20 @@ async fn run_interactive_console(user_id: String) -> Result<(), Box<dyn std::err
 }
 
 /// Penumbra OS コアの4大原則を一気通貫で実証するブートデモ。
-async fn run_core_boot_demo() -> Result<(), Box<dyn std::error::Error>> {
+async fn run_core_boot_demo(
+    signer: Option<Arc<dyn ApprovalSigner>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    const APPROVER: &str = "takumi";
     println!("=== Penumbra AI-Native OS Core Runtime Boot Sequence ===");
 
-    // 1. Root of Trust & OsCoreStore 起動
+    // 1. Root of Trust & OsCoreStore 起動（承認者の署名デバイスを登録）
     let authority = Arc::new(CapabilityAuthority::new_ephemeral("penumbra-kernel"));
-    let (store, loop_handle) = OsCoreStore::<WorkspaceDomain>::spawn(authority.clone(), 1, 256);
+    let (store, loop_handle) = OsCoreStore::<WorkspaceDomain>::spawn_with_config(
+        authority.clone(),
+        1,
+        256,
+        store_config(APPROVER, signer.as_ref()),
+    );
     let mut events = store.subscribe_events();
     let sandbox = WasmSandboxEngine::new()?;
 
@@ -265,7 +336,7 @@ async fn run_core_boot_demo() -> Result<(), Box<dyn std::error::Error>> {
     // 5. 人間が並行して Main に別タスクを追加 -> 自動リベース（Auto-Rebase）が発動
     store
         .dispatch_human(
-            "takumi",
+            APPROVER,
             WorkspaceAction::AddTask {
                 id: "T-2".to_string(),
                 title: "Audit Wasm fuel limit".to_string(),
@@ -310,32 +381,45 @@ async fn run_core_boot_demo() -> Result<(), Box<dyn std::error::Error>> {
     let top_layer = view.children.last().map(|n| (n.layer_tag, n.id.as_str()));
     println!("[6] Dual Projection ViewNodeIR top layer = {top_layer:?}");
 
-    // 7. 人間が Secure Chrome で承認 -> O(1) 原子的コミット & 非同期 Effect 実行
-    store.approve_branch("takumi", branch_id, None).await?;
-    println!(
-        "[7] Human approved ShadowBranch -> committed atomically, waiting for async Effect..."
-    );
+    // 7. 署名なしの承認は拒否される（不可逆操作には承認者のデバイス署名が必須、ADR-0041）
+    let unsigned = store.approve_branch(APPROVER, branch_id, None).await;
+    println!("[7] Approval without a device signature is refused: {unsigned:?}");
 
-    // 非同期 Effect 完了イベントを待機
-    loop {
-        if let Ok(StoreEvent::EffectCompleted {
-            effect_id,
-            new_revision,
-        }) = events.recv().await
-        {
-            println!(
-                "[8] Async Effect {:?} completed -> Main updated to Rev {}",
-                effect_id.0, new_revision.0
-            );
-            break;
+    // 人間が Secure Chrome で承認し、署名デバイスで challenge に署名 -> O(1) 原子的コミット & 非同期 Effect 実行
+    if let Some(signer) = &signer {
+        store
+            .approve_branch_with_signer(APPROVER, branch_id, None, signer.as_ref())
+            .await?;
+        println!(
+            "    Human approved with device {} -> committed atomically, waiting for async Effect...",
+            signer.device_id()
+        );
+
+        // 非同期 Effect 完了イベントを待機
+        loop {
+            if let Ok(StoreEvent::EffectCompleted {
+                effect_id,
+                new_revision,
+            }) = events.recv().await
+            {
+                println!(
+                    "[8] Async Effect {:?} completed -> Main updated to Rev {}",
+                    effect_id.0, new_revision.0
+                );
+                break;
+            }
         }
-    }
 
-    let final_snap = store.snapshot();
-    println!(
-        "    Published releases in Main: {:?}",
-        final_snap.main_state.published_releases
-    );
+        let final_snap = store.snapshot();
+        println!(
+            "    Published releases in Main: {:?}",
+            final_snap.main_state.published_releases
+        );
+    } else {
+        println!(
+            "[8] Skipped: no approval signing device (run with --dev-attestation to sign with a development key)"
+        );
+    }
 
     // 8. 無限ループ Wasm 攻撃の Fuel 遮断実証
     let dos_wat = r#"

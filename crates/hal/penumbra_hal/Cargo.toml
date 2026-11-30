@@ -1,0 +1,17 @@
+[package]
+name = "penumbra_hal"
+description = "Hardware abstraction layer: approval signing devices (software key today; TPM / Secure Enclave backends to follow)."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_capability = { path = "../../core/penumbra_capability" }
+getrandom.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true
+
+[lints]
+workspace = true

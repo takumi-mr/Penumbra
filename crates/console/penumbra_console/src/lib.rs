@@ -2,6 +2,7 @@
 //!
 //! 外部 MCP クライアントが接続中でも、別ペインから `ShadowBranch` の差分確認・承認・却下ができる。
 
+use penumbra_capability::attestation::ApprovalSigner;
 use penumbra_core::core_types::{DiffKind, StateDomain};
 use penumbra_core::runtime_model::{
     BranchId, BranchStatus, DispatchOutcome, EffectId, Snapshot, StoreEvent,
@@ -325,6 +326,8 @@ pub fn format_store_event(event: &StoreEvent) -> String {
 pub struct ApprovalConsole<D: StateDomain> {
     store: StoreHandle<D>,
     approver_user_id: String,
+    /// `Irreversible` な Effect の承認に使う承認者の署名デバイス（ADR-0041）。
+    signer: Option<std::sync::Arc<dyn ApprovalSigner>>,
 }
 
 impl<D: StateDomain> std::fmt::Debug for ApprovalConsole<D> {
@@ -332,6 +335,7 @@ impl<D: StateDomain> std::fmt::Debug for ApprovalConsole<D> {
         f.debug_struct("ApprovalConsole")
             .field("domain", &D::domain_name())
             .field("approver_user_id", &self.approver_user_id)
+            .field("signer", &self.signer)
             .finish_non_exhaustive()
     }
 }
@@ -341,6 +345,7 @@ impl<D: StateDomain> Clone for ApprovalConsole<D> {
         Self {
             store: self.store.clone(),
             approver_user_id: self.approver_user_id.clone(),
+            signer: self.signer.clone(),
         }
     }
 }
@@ -350,7 +355,16 @@ impl<D: StateDomain> ApprovalConsole<D> {
         Self {
             store,
             approver_user_id: approver_user_id.into(),
+            signer: None,
         }
+    }
+
+    /// 承認者の署名デバイスを設定する。設定しない場合、`Irreversible` な Effect を含む
+    /// ブランチの承認は `AttestationRequired` で拒否される（ADR-0041）。
+    #[must_use]
+    pub fn with_signer(mut self, signer: std::sync::Arc<dyn ApprovalSigner>) -> Self {
+        self.signer = Some(signer);
+        self
     }
 
     fn collect_branch_ids(snap: &Snapshot<D>) -> (Vec<BranchId>, Vec<BranchId>) {
@@ -422,11 +436,24 @@ impl<D: StateDomain> ApprovalConsole<D> {
                     }
                 };
                 let expected_rev = snap.shadow_branches.get(&bid).map(|b| b.base_revision);
-                let output = match self
-                    .store
-                    .approve_branch(self.approver_user_id.clone(), bid, expected_rev)
-                    .await
-                {
+                let approved = match &self.signer {
+                    Some(signer) => {
+                        self.store
+                            .approve_branch_with_signer(
+                                self.approver_user_id.clone(),
+                                bid,
+                                expected_rev,
+                                signer.as_ref(),
+                            )
+                            .await
+                    }
+                    None => {
+                        self.store
+                            .approve_branch(self.approver_user_id.clone(), bid, expected_rev)
+                            .await
+                    }
+                };
+                let output = match approved {
                     Ok(DispatchOutcome::Approved {
                         branch_id,
                         revision,

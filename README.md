@@ -51,6 +51,7 @@ Penumbra/
 │   ├── ui/penumbra_compositor/        # wgpu 3 レイヤーコンポジタ・WGSL・フレームスナップショット
 │   ├── ui/penumbra_shell/             # winit ウィンドウシェル（ミニアプリ・Secure Chrome クリック承認）
 │   ├── platform/penumbra_lockdown/    # ホストシステムコール封鎖（Landlock・seccomp-bpf 拒否リスト、ADR-0040）
+│   ├── hal/penumbra_hal/              # 最小 HAL：承認署名デバイス（現在は開発用ソフトウェア鍵、ADR-0041）
 │   └── os_ui_macros/                  # Dual Projection Procedural Macro
 └── bins/
     └── penumbrad/                     # 統合バイナリ（ブートデモ・--mcp-stdio・承認コンソール・ミニアプリ）
@@ -90,6 +91,13 @@ task mcp
 ```
 
 JSON-RPC 2.0（NDJSON）で `initialize` / `tools/list` / `tools/call` / `resources/list` / `resources/read` を受け付けます。
+
+### 不可逆操作の承認署名
+
+`Irreversible` な Effect（例：リリース公開）は、承認者本人に登録された署名デバイスで承認内容に署名しないとコミットできません（[ADR-0041](docs/adr/0041-hardware-attested-approval-of-irreversible-commits.md)）。ハードウェア署名器（TPM / Secure Enclave）は今後 `penumbra_hal` に追加予定で、現在は開発用のソフトウェア鍵のみ使えます。
+
+- `--dev-attestation`：起動時にメモリ上の開発用鍵を生成し、承認者の署名デバイスとして登録する（本人確認なし・開発専用）。`task demo` / `task mcp` / `task interactive` / `task mini-app` はこのフラグ付きで起動する。
+- フラグなし：不可逆操作の承認は `AttestationRequired` で拒否される（ブートデモはその様子を表示する）。
 
 ### システムコール封鎖（Linux）
 

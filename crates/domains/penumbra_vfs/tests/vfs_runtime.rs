@@ -4,10 +4,12 @@
 //! tokio ランタイムと実ファイルシステムを使用するため Miri では実行しない。
 
 use penumbra_capability::CapabilityToken;
+use penumbra_capability::attestation::{ApprovalSigner, DeviceRegistry};
 use penumbra_capability::{CapabilityAuthority, CapabilityManifest, SideEffectLevel};
 use penumbra_core::BranchId;
 use penumbra_core::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
-use penumbra_store::{OsCoreStore, StoreHandle};
+use penumbra_hal::signer::SoftwareSigner;
+use penumbra_store::{OsCoreStore, StoreConfig, StoreHandle};
 use penumbra_vfs::{VfsAction, VfsDomain, content_hash};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -47,12 +49,27 @@ struct Harness {
     handle: JoinHandle<()>,
     token: CapabilityToken,
     events: broadcast::Receiver<StoreEvent>,
+    /// 承認者 `human` の署名デバイス（ADR-0041）。
+    signer: SoftwareSigner,
 }
 
 impl Harness {
     fn boot() -> Self {
         let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
-        let (store, handle) = OsCoreStore::<VfsDomain>::spawn(auth.clone(), 1, 64);
+        let signer = SoftwareSigner::generate().expect("software signer");
+        let mut approval_devices = DeviceRegistry::new();
+        approval_devices
+            .register_signer("human", &signer)
+            .expect("register signer");
+        let (store, handle) = OsCoreStore::<VfsDomain>::spawn_with_config(
+            auth.clone(),
+            1,
+            64,
+            StoreConfig {
+                approval_devices,
+                ..StoreConfig::default()
+            },
+        );
         let token = auth.approve_manifest(&CapabilityManifest {
             task_name: "VFS test".to_string(),
             justification: "exercise the VFS overlay".to_string(),
@@ -69,6 +86,7 @@ impl Harness {
             handle,
             token,
             events,
+            signer,
         }
     }
 
@@ -295,11 +313,21 @@ async fn mount_edit_and_commit_to_disk_requires_human_approval() {
     assert!(dir.path().join("sub/gone.txt").exists());
     assert!(!dir.path().join("sub/new.txt").exists());
 
-    // 承認 -> Main へコミット後、書き出し Effect が実行される
+    // 署名なしの承認はディスクへの書き出し（Irreversible）をコミットできない
+    assert!(matches!(
+        h.store.approve_branch("human", branch, None).await,
+        Err(StoreError::AttestationRequired(b)) if b == branch
+    ));
+
+    // 承認者の署名付きで承認 -> Main へコミット後、書き出し Effect が実行される
     let DispatchOutcome::Approved {
         dispatched_effect: Some(flush_id),
         ..
-    } = h.store.approve_branch("human", branch, None).await.unwrap()
+    } = h
+        .store
+        .approve_branch_with_signer("human", branch, None, &h.signer as &dyn ApprovalSigner)
+        .await
+        .unwrap()
     else {
         panic!("approval must dispatch the flush effect");
     };

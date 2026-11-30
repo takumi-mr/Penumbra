@@ -14,6 +14,7 @@ members = [
     "crates/sandbox/penumbra_wasm",
     "crates/mcp/penumbra_mcp",
     "crates/platform/penumbra_lockdown",
+    "crates/hal/penumbra_hal",
     "crates/os_ui_macros",
     "bins/penumbrad",
 ]
@@ -60,6 +61,8 @@ landlock = "0.4"
 seccompiler = "0.5"
 libc = "0.2"
 rustix = "1"
+getrandom = "0.2"
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 
 [workspace.lints.rust]
 # メモリ安全でないコードは書けないことを矯正させる。

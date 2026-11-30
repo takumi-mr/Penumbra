@@ -1,3 +1,4 @@
+use penumbra_capability::attestation::{ApprovalSigner, DeviceRegistry};
 use penumbra_capability::{
     CapabilityAuthority, CapabilityManifest, CapabilityToken, SideEffectLevel,
 };
@@ -6,7 +7,7 @@ use penumbra_core::runtime_model::{BranchId, BranchStatus, DispatchOutcome, Snap
 use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
 use penumbra_scene::layout_engine::{HitTestResult, RetainedLayoutEngine};
 use penumbra_store::workers::McpReadView;
-use penumbra_store::{OsCoreStore, StoreHandle};
+use penumbra_store::{OsCoreStore, StoreConfig, StoreHandle};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -145,10 +146,15 @@ pub fn route_pointer_click(
     }
 }
 
+/// ミニアプリで人間の操作・承認に使うユーザー ID。
+pub const HUMAN_UI_USER: &str = "human-ui";
+
 /// ライブ `winit` ウィンドウとヘッドレス GPU 回帰テストの双方で共有されるミニアプリコントローラ。
 #[derive(Debug)]
 pub struct MiniAppRuntime {
     store: StoreHandle<WorkspaceDomain>,
+    /// Secure Chrome での承認に使う署名デバイス（ADR-0041）。
+    signer: Option<Arc<dyn ApprovalSigner>>,
     read_view: McpReadView<WorkspaceDomain>,
     authority: Arc<CapabilityAuthority>,
     agent_token: CapabilityToken,
@@ -159,10 +165,26 @@ pub struct MiniAppRuntime {
 impl MiniAppRuntime {
     /// デモ用 `OsCoreStore` と AI エージェント向け `CapabilityToken` を初期化して起動する。
     /// Tokio ランタイムコンテキスト内で呼び出すこと。
-    pub fn spawn_demo() -> (Self, JoinHandle<()>) {
+    ///
+    /// `signer` は承認者 `human-ui` の署名デバイスとして登録される。`None` の場合、
+    /// AI の公開（`Irreversible`）は Secure Chrome で承認できない（ADR-0041）。
+    pub fn spawn_demo(signer: Option<Arc<dyn ApprovalSigner>>) -> (Self, JoinHandle<()>) {
         let authority = Arc::new(CapabilityAuthority::new_ephemeral("penumbra-mini-app"));
-        let (store, store_handle) =
-            OsCoreStore::<WorkspaceDomain>::spawn(authority.clone(), 1, 256);
+        let mut approval_devices = DeviceRegistry::new();
+        if let Some(signer) = &signer {
+            approval_devices
+                .register_signer(HUMAN_UI_USER, signer.as_ref())
+                .expect("a fresh registry accepts the first device");
+        }
+        let (store, store_handle) = OsCoreStore::<WorkspaceDomain>::spawn_with_config(
+            authority.clone(),
+            1,
+            256,
+            StoreConfig {
+                approval_devices,
+                ..StoreConfig::default()
+            },
+        );
         let read_view = store.read_view();
 
         let manifest = CapabilityManifest {
@@ -187,6 +209,7 @@ impl MiniAppRuntime {
 
         let runtime = Self {
             store,
+            signer,
             read_view,
             authority,
             agent_token,
@@ -251,7 +274,7 @@ impl MiniAppRuntime {
     pub async fn execute_command(&mut self, cmd: MiniAppCommand) -> Result<String, StoreError> {
         let status = match cmd {
             MiniAppCommand::HumanAction(action) => {
-                let outcome = self.store.dispatch_human("human-ui", action).await?;
+                let outcome = self.store.dispatch_human(HUMAN_UI_USER, action).await?;
                 match outcome {
                     DispatchOutcome::ReadOnly { revision, .. } => {
                         format!("Main ReadOnly inspected at Rev {}", revision.0)
@@ -346,7 +369,14 @@ impl MiniAppRuntime {
                 }
             }
             MiniAppCommand::ApproveBranch(bid) => {
-                let out = self.store.approve_branch("human-ui", bid, None).await?;
+                let out = match &self.signer {
+                    Some(signer) => {
+                        self.store
+                            .approve_branch_with_signer(HUMAN_UI_USER, bid, None, signer.as_ref())
+                            .await?
+                    }
+                    None => self.store.approve_branch(HUMAN_UI_USER, bid, None).await?,
+                };
                 if self.active_agent_branch == Some(bid) {
                     self.active_agent_branch = None;
                 }
@@ -365,7 +395,7 @@ impl MiniAppRuntime {
                 }
             }
             MiniAppCommand::RejectBranch(bid) => {
-                self.store.reject_branch("human-ui", bid).await?;
+                self.store.reject_branch(HUMAN_UI_USER, bid).await?;
                 if self.active_agent_branch == Some(bid) {
                     self.active_agent_branch = None;
                 }
@@ -673,11 +703,14 @@ impl MiniAppWindowHost<'_> {
 
 /// ライブ `winit` ウィンドウ + 3 レイヤー `wgpu` コンポジタによる対話型ミニアプリを起動する。
 /// メインスレッド（Tokio `Runtime` 外）から呼び出すこと。
-pub fn run_mini_app_window(rt: &tokio::runtime::Runtime) -> Result<(), CompositorError> {
+pub fn run_mini_app_window(
+    rt: &tokio::runtime::Runtime,
+    signer: Option<Arc<dyn ApprovalSigner>>,
+) -> Result<(), CompositorError> {
     let event_loop = EventLoop::new().map_err(|e| CompositorError::Window(e.to_string()))?;
     let (runtime, store_handle) = {
         let _guard = rt.enter();
-        MiniAppRuntime::spawn_demo()
+        MiniAppRuntime::spawn_demo(signer)
     };
 
     let mut host = MiniAppWindowHost {

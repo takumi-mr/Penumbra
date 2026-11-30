@@ -20,6 +20,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 penumbra_demo = { path = "../../domains/penumbra_demo" }
+penumbra_hal = { path = "../../hal/penumbra_hal" }
+uuid.workspace = true
 
 [lints]
 workspace = true

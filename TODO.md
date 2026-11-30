@@ -120,7 +120,10 @@
 - [ ] `feat/merkle-hlc-sync`: 永続データ構造の Merkle ハッシュ差分検証と HLC ベースの分散競合解決
 - [x] `feat/semantic-l7-gateway`: Semantic L7 Gateway（TLS 終端、gRPC/HTTP メソッド単位・引数上限単位の Capability 検証、`.proto` → MCP ツールスキーマ自動生成、[ADR-0031](docs/adr/0031-semantic-l7-gateway.md)）
 - [ ] `feat/cloud-offload-scheduler`: バッテリー残量・RTT・計算コストに基づく `Computed` / Wasm / LLM 推論の縮小委譲トークン付きクラウドオフロード
-- [ ] `feat/hardware-attestation`: TPM / Secure Enclave による生体認証署名（`hardware_attestation`）を必須とする不可逆操作コミット検証
+- [x] `feat/hardware-attestation`: 承認署名（ECDSA P-256）を必須とする不可逆操作コミット検証。`penumbra_hal` クレートを新設し、開発用ソフトウェア署名器（`--dev-attestation`）を実装（[ADR-0041](docs/adr/0041-hardware-attested-approval-of-irreversible-commits.md)）
+- [ ] `feat/hal-tpm-signer`: TPM 2.0（Windows Hello を含む）による本人確認付き承認署名器（CI は swtpm で検証）
+- [ ] `feat/hal-secure-enclave-signer`: Apple Secure Enclave（生体認証付き鍵）による承認署名器
+- [ ] `feat/remote-approval-signing`: 承認 challenge を利用者の端末へ送り、端末側で署名するリモート承認（ADR-0016）と鍵アテステーション（TPM EK 証明書 / App Attest）
 
 ---
 
