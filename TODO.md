@@ -106,7 +106,7 @@
 
 - [ ] `feat/quic-action-sync`: `net_sync.rs` — `quinn` (QUIC) + `tonic` (gRPC) による `StateSyncService` 双方向ストリーミング（Stream 0: 人間操作・承認 / Stream 1: `ShadowBranch` 差分 / Stream 2: バルクデータ）
 - [ ] `feat/merkle-hlc-sync`: 永続データ構造の Merkle ハッシュ差分検証と HLC ベースの分散競合解決
-- [ ] `feat/semantic-l7-gateway`: Semantic L7 Gateway（TLS 終端、gRPC/HTTP メソッド単位・引数上限単位の Capability 検証、`.proto` → MCP ツールスキーマ自動生成）
+- [x] `feat/semantic-l7-gateway`: Semantic L7 Gateway（TLS 終端、gRPC/HTTP メソッド単位・引数上限単位の Capability 検証、`.proto` → MCP ツールスキーマ自動生成、[ADR-0031](docs/adr/0031-semantic-l7-gateway.md)）
 - [ ] `feat/cloud-offload-scheduler`: バッテリー残量・RTT・計算コストに基づく `Computed` / Wasm / LLM 推論の縮小委譲トークン付きクラウドオフロード
 - [ ] `feat/hardware-attestation`: TPM / Secure Enclave による生体認証署名（`hardware_attestation`）を必須とする不可逆操作コミット検証
 
