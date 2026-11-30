@@ -27,3 +27,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0018](0018-enforce-adr-immutability-in-ci.md) | Enforce ADR immutability in CI | Superseded by 0020 |
 | [0019](0019-scene-ir-builder-with-spoof-rejection.md) | Scene IR builder with Secure Chrome spoof rejection and safe instance encoding | Accepted |
 | [0020](0020-run-adr-guard-from-base-via-pull-request-target.md) | Run ADR Guard from the base branch via `pull_request_target` | Accepted |
+| [0021](0021-claude-md-as-symlink-to-agents-md.md) | `CLAUDE.md` as a symlink to `AGENTS.md` | Accepted |

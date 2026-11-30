@@ -2,6 +2,7 @@
 
 本ドキュメントは、Penumbra（AIネイティブOS）リポジトリにおける人間開発者および AI エージェント共通の開発ルール・ワークフロー・品質基準を定義する。
 アーキテクチャの全体設計は `architecture_docs_part1.md` 〜 `architecture_docs_part4.md` を正とし、個々の設計判断とその理由は `docs/adr/` の ADR（Architecture Decision Record）に記録する（§7）。
+`CLAUDE.md` は本ファイルへのシンボリックリンクである（ADR-0021）。ルールの変更は必ず `AGENTS.md` を編集し、`CLAUDE.md` を直接編集しない。
 
 ---
 
