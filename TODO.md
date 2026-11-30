@@ -104,7 +104,8 @@
 > **Goal**: X11 / Wayland WM を排除し、最小 Linux カーネル上で自作 `wgpu` コンポジタ＋`OsCoreStore` を `init`（PID 1）として直接起動し、実機 / QEMU ブート可能な AI ネイティブ OS を成立させる。
 
 - [ ] `feat/drm-kms-backend`: `wgpu` の DRM/KMS 直接出力および `libinput` 物理入力イベントの `Origin::Human` 接続
-- [ ] `feat/syscall-lockdown`: `seccomp-bpf` と `Landlock` によるホストシステムコール厳格封鎖
+- [x] `feat/syscall-lockdown`: `seccomp-bpf` と `Landlock` によるホストシステムコール封鎖（`penumbra_lockdown`。Landlock でファイルシステム全面禁止＋ seccomp 拒否リスト、Linux のヘッドレスモードで既定有効、[ADR-0040](docs/adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)）
+  - 残り: seccomp 許可リスト化（`feat/buildroot-image` の PID 1 環境で採取）、Landlock ABI v4 ネットワーク制限、`--mini-app` の封鎖（`feat/drm-kms-backend`）
 - [ ] `feat/legacy-a11y-bridge`: レガシー GUI アプリ向けアクセシビリティツリー（AT-SPI）→ MCP 自動ブリッジ
 - [ ] `feat/buildroot-image`: Buildroot / NixOS ベースの最小 Linux カーネル＋PID 1 initramfs イメージ生成と QEMU 起動検証
 - [ ] `feat/local-slm-offload`: 単一 Capability 内の反復探索・構文チェックをローカル軽量 SLM へオフロードするルーター機構

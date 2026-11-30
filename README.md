@@ -50,6 +50,7 @@ Penumbra/
 │   ├── ui/penumbra_scene/             # Taffy レイアウト・ヒットテスト・Scene IR（GPU 非依存）
 │   ├── ui/penumbra_compositor/        # wgpu 3 レイヤーコンポジタ・WGSL・フレームスナップショット
 │   ├── ui/penumbra_shell/             # winit ウィンドウシェル（ミニアプリ・Secure Chrome クリック承認）
+│   ├── platform/penumbra_lockdown/    # ホストシステムコール封鎖（Landlock・seccomp-bpf 拒否リスト、ADR-0040）
 │   └── os_ui_macros/                  # Dual Projection Procedural Macro
 └── bins/
     └── penumbrad/                     # 統合バイナリ（ブートデモ・--mcp-stdio・承認コンソール・ミニアプリ）
@@ -89,6 +90,18 @@ task mcp
 ```
 
 JSON-RPC 2.0（NDJSON）で `initialize` / `tools/list` / `tools/call` / `resources/list` / `resources/read` を受け付けます。
+
+### システムコール封鎖（Linux）
+
+ヘッドレスモード（ブートデモ・`--mcp-stdio`・`--interactive`・`--approve-console`）は、tokio ランタイムを起動する前に自プロセスを封鎖します（[ADR-0040](docs/adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)）。Landlock でファイルシステムアクセスを全面禁止し、seccomp-bpf で `exec`・`ptrace`・名前空間・マウントなどを拒否します。
+
+| オプション | 動作 |
+| :-- | :-- |
+| （指定なし）/ `--lockdown=best-effort` | カーネルが対応する範囲で適用し、未対応の機能は警告ログに出す |
+| `--lockdown=strict` | Landlock（ABI v3 以上）と seccomp を両方適用できなければ起動しない |
+| `--no-lockdown` / `--lockdown=off` | 封鎖しない（デバッグ用） |
+
+macOS / Windows では封鎖されません（`strict` は起動を拒否します）。`--mini-app`（ウィンドウモード）は封鎖の対象外です。
 
 ### 検証コマンド（PR 作成・マージ前）
 

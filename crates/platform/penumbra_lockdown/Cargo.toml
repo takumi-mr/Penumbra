@@ -1,0 +1,27 @@
+[package]
+name = "penumbra_lockdown"
+description = "Host syscall lockdown for penumbrad: Landlock filesystem confinement and a seccomp-bpf denylist."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock.workspace = true
+seccompiler.workspace = true
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { workspace = true, features = ["net"] }
+
+# 封鎖はプロセス単位で取り消せないため、各シナリオを子プロセスで実行する。
+# libtest のワーカースレッドを避け、メインスレッドから封鎖できるよう harness を無効化する。
+[[test]]
+name = "lockdown_enforcement"
+harness = false
+
+[lints]
+workspace = true

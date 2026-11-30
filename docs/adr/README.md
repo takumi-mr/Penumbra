@@ -46,3 +46,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0037](0037-replace-runtime-facade-with-penumbrad-binary.md) | Replace the `os_core_runtime` facade with the `penumbrad` binary | Accepted |
 | [0038](0038-single-miri-tier.md) | Run Miri as one tier on every crate except `penumbrad` | Accepted |
 | [0039](0039-tenant-registry-for-per-user-store-isolation.md) | Per-user store isolation via `TenantRegistry` | Accepted |
+| [0040](0040-host-syscall-lockdown-with-landlock-and-seccomp.md) | Host syscall lockdown with Landlock and a seccomp denylist | Accepted |

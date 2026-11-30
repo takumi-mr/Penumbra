@@ -1,6 +1,6 @@
 [package]
 name = "penumbrad"
-description = "Penumbra AI-native OS core daemon: boot demo, MCP stdio server, approval console and mini-app."
+description = "Penumbra AI-native OS core daemon: boot demo, MCP stdio server, approval console and mini-app, with host syscall lockdown."
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -11,6 +11,7 @@ penumbra_capability = { path = "../../crates/core/penumbra_capability" }
 penumbra_console = { path = "../../crates/console/penumbra_console" }
 penumbra_core = { path = "../../crates/core/penumbra_core" }
 penumbra_demo = { path = "../../crates/domains/penumbra_demo" }
+penumbra_lockdown = { path = "../../crates/platform/penumbra_lockdown" }
 penumbra_mcp = { path = "../../crates/mcp/penumbra_mcp" }
 penumbra_shell = { path = "../../crates/ui/penumbra_shell" }
 penumbra_store = { path = "../../crates/runtime/penumbra_store" }
