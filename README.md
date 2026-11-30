@@ -1,0 +1,128 @@
+# Penumbra — AI-Native OS
+
+**Penumbra** は、AI エージェントが MCP（Model Context Protocol）および型付き RPC を通じてシステムを自律操作することを第一級（First-Class）の前提として設計された、100% Safe Rust（`unsafe_code = "forbid"`）ベースの AI ネイティブ OS プロジェクトです。
+
+詳細な全体設計は [architecture_docs_part1.md](architecture_docs_part1.md) 〜 [architecture_docs_part4.md](architecture_docs_part4.md)、進捗とロードマップは [TODO.md](TODO.md)、開発ルールは [AGENTS.md](AGENTS.md) を参照してください。
+
+---
+
+## 設計の 4 原則
+
+1. **Object-Capability Model（OCap）による最小権限**
+   - 暗黙の権限（Ambient Authority）を排除し、HMAC-SHA256 チェーン署名（Macaroon 方式）を備えた `CapabilityToken` の暗号検証と単調縮小委譲（`attenuate`）を唯一の信頼境界とします。
+   - Wasm サンドボックス内のゲスト線形メモリにはトークンや秘密鍵を一切露出せず、ホスト側 `Store` に封じ込めます。
+2. **不変状態（Immutable State）と副作用の完全分離**
+   - すべての状態は永続データ構造（`im`）で表現され、純粋な状態遷移（`Transition`）と隔離された非同期副作用（`Effect`）を厳格に分離します。
+3. **単一ソースからのデュアル射影（Dual Projection）**
+   - `os_ui_macros`（`define_dual_actions!`）により、人間向け UI（`ViewNodeIr` の `enabled`）と AI 向け MCP（`McpToolSpec` の `guard_passed`）を全く同一の AST 式から同時生成し、仕様乖離を構造的に防ぎます。
+4. **トランザクション分離と人間中心の最終承認（Human-in-the-Loop）**
+   - AI の `Reversible` 操作は $O(1)$ でフォークされる `ShadowBranch` に隔離し、人間の並行操作時は自動リベース（Auto-Rebase）で整合性を保ちます。
+   - `Irreversible` 操作に到達すると即実行を停止・凍結し、カーネル保護 UI（`Secure Chrome` / Layer 2）での人間承認後にのみ原子的コミットおよび非同期 `Effect` 実行を行います。
+
+---
+
+## リポジトリ構成
+
+```text
+Penumbra/
+├── Cargo.toml                         # ワークスペース定義 & 共通厳格Lint (unsafe_code = "forbid")
+├── Taskfile.yml                       # 標準タスクランナー (go-task)
+├── rustfmt.toml / clippy.toml         # フォーマット・Clippy設定
+├── AGENTS.md                          # 開発ガイドライン・ブランチ/PR/Conventional Commits規約
+├── TODO.md                            # Milestone 0〜5 ロードマップ進捗管理
+├── release-please-config.json         # release-please 設定
+├── .release-please-manifest.json      # リリースバージョンマニフェスト
+├── .github/workflows/
+│   ├── ci.yml                         # Format / Clippy / Test & Build / Miri UB Check
+│   └── release-please.yml             # 自動SemVer & CHANGELOG・Release PR生成
+├── architecture_docs_part1..4.md      # 総合アーキテクチャ設計書 (v1.0)
+└── crates/
+    ├── os_ui_macros/                  # Dual Projection Procedural Macro
+    └── os_core_runtime/               # OSコアランタイム本体
+        ├── src/
+        │   ├── capability.rs          # Macaroon CapabilityToken・縮小委譲・Manifest
+        │   ├── core_types.rs          # StateDomain trait・HLC・ViewNodeIR・McpToolSpec
+        │   ├── runtime_model.rs       # Origin・Envelope・ShadowBranch・Snapshot
+        │   ├── store.rs               # 単一イベントループ OsCoreStore・自動リベース・Effect実行
+        │   ├── workers.rs             # Rayon 並列 Computed・ArcSwap ロックフリー読取
+        │   ├── wasm_sandbox.rs        # Wasmtime Fuel制限・Capabilityホスト封じ込めゲートウェイ
+        │   ├── mcp_router.rs          # JSON-RPC 2.0 MCPルーター・動的ツールフィルタリング
+        │   ├── demo_domain.rs         # リファレンスドメイン (WorkspaceDomain)
+        │   └── main.rs                # ブートデモ & --mcp-stdio サーバー
+        └── tests/
+            ├── core_integration.rs    # 統合テスト (Capability / Rebase / Dual Projection / Wasm / MCP)
+            └── miri_core.rs           # Miri 未定義動作(UB)検証テスト
+```
+
+---
+
+## クイックスタート
+
+### 前提ツール
+
+- Rust（stable、および Miri 実行用の `nightly` + `miri` + `rust-src` コンポーネント）
+- [go-task](https://taskfile.dev/)（任意：`cargo` コマンド直接実行も可）
+
+```bash
+# Miri 用コンポーネントの導入（未導入の場合）
+rustup toolchain install nightly
+rustup +nightly component add miri rust-src
+```
+
+### コアブートデモの実行
+
+```bash
+task demo
+# または: cargo run -p os_core_runtime
+```
+
+Capability 承認 → 縮小委譲 → Wasm サンドボックス隔離実行 → 人間並行操作＆自動リベース → `Secure Chrome` 凍結 → 承認＆非同期 `Effect` 完了 → 無限ループ Wasm DoS の Fuel 遮断までを一気通貫で確認できます。
+
+### MCP stdio サーバー起動
+
+```bash
+task mcp
+# または: cargo run -p os_core_runtime -- --mcp-stdio
+```
+
+JSON-RPC 2.0（NDJSON）で `initialize` / `tools/list` / `tools/call` / `resources/list` / `resources/read` を受け付けます。
+
+### 検証コマンド（PR 作成・マージ前）
+
+```bash
+task check    # fmt-check + clippy(-D warnings) + test
+task verify   # fmt-check + clippy + test + miri + build
+task miri     # Miri による未定義動作(UB)検査のみ実行
+```
+
+---
+
+## CI とブランチ保護設定
+
+`.github/workflows/ci.yml` は `main` への push / PR 時に以下の 4 ジョブを並列実行します：
+
+1. `Format Check`（`cargo fmt --all -- --check`）
+2. `Clippy Lint`（`cargo clippy --workspace --all-targets -- -D warnings`、`unsafe_code = "forbid"`）
+3. `Test & Build`（`cargo test --workspace` + `cargo build --workspace`）
+4. `Miri UB Check`（`MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --workspace`）
+
+### GitHub リポジトリ推奨設定
+- **Settings → Branches → Branch protection rules (`main`)**:
+  - *Require a pull request before merging* を有効化
+  - *Require status checks to pass before merging* を有効化し、上記 4 ジョブを必須に設定
+  - *Allow squash merging* のみ有効化（PR タイトルを Conventional Commits 形式で統一し、`release-please` と連携）
+- **Settings → Actions → General → Workflow permissions**:
+  - `release-please` が Release PR を作成できるよう *Allow GitHub Actions to create and approve pull requests* を有効化
+
+---
+
+## ロードマップ
+
+現在の進捗と次期マイルストーンの詳細は [TODO.md](TODO.md) を参照してください。
+
+- **Milestone 0**: 開発基盤・`unsafe_code = "forbid"`・Miri・CI / `release-please`（完了）
+- **Milestone 1**: ヘッドレス MCP コア＆Wasm サンドボックス（コア基盤完了・拡張タスク進行中）
+- **Milestone 2**: `#[ui_component]` + `Taffy` レイアウト + `wgpu` 3 レイヤーコンポジタ
+- **Milestone 3**: 最小 Linux カーネル上の PID 1 専用 OS シェル化
+- **Milestone 4**: `quinn` (QUIC) + `tonic` (gRPC) 分散同期＆クラウドオフロード
+- **Milestone 5**: Capability マイクロカーネル化（POSIX 完全廃止）

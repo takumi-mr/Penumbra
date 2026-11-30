@@ -1,0 +1,105 @@
+# Penumbra — Milestone & TODO Tracker
+
+本ファイルは、[architecture_docs_part1.md](architecture_docs_part1.md) 〜 [architecture_docs_part4.md](architecture_docs_part4.md) に定義された 5 段階ロードマップの進捗・残タスク・完了条件（DoD）を管理する。
+すべての機能開発は [AGENTS.md](AGENTS.md) に従い、作業ブランチ＋PR（`task verify` 通過）単位で進める。
+
+---
+
+## Current Focus（次に取り組むタスク）
+
+- [x] **M1 仕上げ / 品質強化**: リモートリポジトリ接続・GitHub ブランチ保護設定（`Format Check` / `Clippy Lint` / `Test & Build` / `Miri UB Check` 必須化）＋ `.gitattributes`（LF統一）＋ docs-only CI スキップ対応
+- [ ] **M2 着手**: `feat/taffy-layout-engine` — `Taffy` Retained Tree レイアウト＆ヒットテスト逆変換の実装
+- [ ] **M2 着手**: `feat/wgpu-compositor` — `wgpu` + `winit` による 3 レイヤー（Layer 0 Main / Layer 1 Shadow Diff ハッチング / Layer 2 `Secure Chrome`）合成描画
+
+---
+
+## Milestone 0：開発基盤・安全Lint・CI / Release 自動化
+
+- [x] Rust ワークスペース構築（`os_ui_macros` / `os_core_runtime`）
+- [x] 厳格 Lint / Format 設定（`unsafe_code = "forbid"`, `clippy::pedantic`, `rustfmt.toml`, `clippy.toml`）
+- [x] Miri 未定義動作（UB）チェック基盤（`miri_core.rs`, `task miri`）
+- [x] `Taskfile.yml` 標準タスク（`fmt` / `lint` / `test` / `miri` / `check` / `verify` / `demo` / `mcp`）
+- [x] `AGENTS.md` 開発ガイドライン策定
+- [x] GitHub Actions CI（`.github/workflows/ci.yml`・docs-only スキップ対応）＆ `release-please` 設定
+- [x] `.gitattributes` 追加（`* text=auto eol=lf` で Windows/Linux 改行差分を防止）
+- [x] GitHub リモート設定・ブランチ保護ルール有効化（`main` 直接プッシュ禁止・CI 必須化・Squash Merge 統一）
+
+---
+
+## Milestone 1：ヘッドレス MCP コア＆Wasm サンドボックスの確立
+
+> **Goal**: 既存OS上のヘッドレスプロセスとして、Capability検証・`OsCoreStore`・`ShadowBranch` 自動リベース・Wasm隔離・MCPルーター・Dual Projection の中核ループを完全動作させる。
+
+### 完了済み
+- [x] **OCap / Macaroon Capability 層**（`capability.rs`）
+  - [x] `SideEffectLevel`（`ReadOnly` / `Reversible` / `Irreversible`）3段階分類
+  - [x] HMAC-SHA256 チェーン署名による `CapabilityToken` と単調縮小委譲 `attenuate()`
+  - [x] 事前宣言型 `CapabilityManifest` とリスクスコア算出
+- [x] **不変状態・コアランタイム**（`core_types.rs` / `runtime_model.rs` / `store.rs` / `workers.rs`）
+  - [x] `StateDomain` trait・`im` 永続データ構造による $O(1)$ フォーク
+  - [x] 単一 MPSC イベントループ（`OsCoreStore`）と `ArcSwap` ロックフリー読取
+  - [x] `Rayon` 並列 `Computed` 評価ヘルパー（Miri 時逐次フォールバック付き）
+  - [x] `ShadowBranch` 隔離・人間並行操作時の **自動リベース（Auto-Rebase）**・`ConflictError` 通知
+  - [x] `ApproveBranch` 原子的コミット・`CancellationToken` 付き非同期 `Effect`・`RejectBranch` ゼロコストロールバック
+- [x] **Wasmtime サンドボックス**（`wasm_sandbox.rs`）
+  - [x] `consume_fuel(true)` による決定論的 CPU 制限（無限ループ DoS 遮断）
+  - [x] ホスト側 `WasmHostState` への `CapabilityToken` 完全封じ込め・ホスト関数ゲートウェイ（`os_mcp.*`）
+- [x] **MCP ルーター & Dual Projection 基盤**（`mcp_router.rs` / `os_ui_macros`）
+  - [x] JSON-RPC 2.0 MCP ルーター（KVキャッシュ固定化メタツール先頭配置・動的ツールフィルタリング・`--mcp-stdio`）
+  - [x] `define_dual_actions!` マクロによる UI `enabled` / MCP `guard_passed` 単一ソース同時生成
+- [x] 統合テスト＆Miri UB テスト（`core_integration.rs` / `miri_core.rs`）＋ブートデモ
+
+### 残タスク（M1 拡張・実戦強化）
+- [ ] `feat/cli-approval-console`: 対話型 CLI 承認コンソール（外部 MCP クライアント接続中に別ペイン/入力からリアルタイムに `ShadowBranch` 差分確認・Approve/Reject できる仕組み）
+- [ ] `feat/wasm-component-wit`: Wasmtime Component Model / WIT インターフェース定義のサポート
+- [ ] `feat/vfs-cow-overlay`: VFS インメモリ CoW オーバーレイ（ファイル操作の `ShadowBranch` トランザクション隔離と Tree-sitter AST 意味単位マージ）
+- [ ] `feat/multi-domain-saga`: 複数 `OsCoreStore` ドメイン間の補償トランザクション（Saga パターン）調停
+- [ ] `feat/risk-escalation`: 未知外部宛先・異常値検知に基づく動的リスクエスカレーションと自動承認ポリシー
+
+---
+
+## Milestone 2：宣言的 UI フレームワークと `wgpu` コンポジタの統合
+
+> **Goal**: 既存OS上のウィンドウアプリ（`wgpu` + `winit`）として、単一の宣言的定義から `Taffy` レイアウトと 3 レイヤー Instanced GPU コンポジタ（確定UI + AIハッチング差分 + `Secure Chrome`）を 120fps で合成描画する。
+
+- [ ] `feat/ui-component-macro`: `#[ui_component]` Procedural Macro の完全版パイプライン（Parse → 循環参照検出 & Computed DAG 階層化 → State / Rayon Computed / MCP / ViewNodeIR 同時生成）
+- [ ] `feat/taffy-layout-engine`: `layout_engine.rs` — `Taffy` Retained Tree による Dirty ノード差分レイアウト計算（Flexbox / Grid）とヒットテスト逆変換
+- [ ] `feat/scene-ir`: `scene_ir.rs` — `Main` / `ShadowBranch` 差分抽出、DFS 平坦化（スクリーン座標 → NDC 変換）、Z レイヤーバケット分割、`Secure Chrome`（Layer 2）の配列最後尾強制挿入
+- [ ] `feat/wgpu-compositor`: `gpu_compositor.rs` + `compositor.wgsl` — `wgpu` HAL 初期化、120Hz Dirty-Rect 描画ループ、1回の Instanced Draw Call による 3 レイヤー合成（Layer 1 の WGSL 差分ハッチング模様含む）
+- [ ] `feat/compositor-mini-app`: 確定UI操作・AIプレビュー差分表示・`Secure Chrome` クリック承認を実演する実用ミニアプリの構築
+- [ ] `feat/headless-gpu-test`: ソフトウェア / ヘッドレス `wgpu` バックエンドを用いたフレームレンダリング回帰テスト
+
+---
+
+## Milestone 3：最小 Linux カーネル上の「専用 OS シェル（PID 1 コンポジタ化）」
+
+> **Goal**: X11 / Wayland WM を排除し、最小 Linux カーネル上で自作 `wgpu` コンポジタ＋`OsCoreStore` を `init`（PID 1）として直接起動し、実機 / QEMU ブート可能な AI ネイティブ OS を成立させる。
+
+- [ ] `feat/drm-kms-backend`: `wgpu` の DRM/KMS 直接出力および `libinput` 物理入力イベントの `Origin::Human` 接続
+- [ ] `feat/syscall-lockdown`: `seccomp-bpf` と `Landlock` によるホストシステムコール厳格封鎖
+- [ ] `feat/legacy-a11y-bridge`: レガシー GUI アプリ向けアクセシビリティツリー（AT-SPI）→ MCP 自動ブリッジ
+- [ ] `feat/buildroot-image`: Buildroot / NixOS ベースの最小 Linux カーネル＋PID 1 initramfs イメージ生成と QEMU 起動検証
+- [ ] `feat/local-slm-offload`: 単一 Capability 内の反復探索・構文チェックをローカル軽量 SLM へオフロードするルーター機構
+
+---
+
+## Milestone 4：分散同期（QUIC / gRPC）とクラウドオフロードの実装
+
+> **Goal**: ローカル端末（エッジ）とクラウド上の Penumbra ノードを QUIC 多重化ストリーム＋gRPC で結合し、HLC ベースの `ActionDelta` 差分同期とハードウェア署名付きクラウドオフロードを実現する。
+
+- [ ] `feat/quic-action-sync`: `net_sync.rs` — `quinn` (QUIC) + `tonic` (gRPC) による `StateSyncService` 双方向ストリーミング（Stream 0: 人間操作・承認 / Stream 1: `ShadowBranch` 差分 / Stream 2: バルクデータ）
+- [ ] `feat/merkle-hlc-sync`: 永続データ構造の Merkle ハッシュ差分検証と HLC ベースの分散競合解決
+- [ ] `feat/semantic-l7-gateway`: Semantic L7 Gateway（TLS 終端、gRPC/HTTP メソッド単位・引数上限単位の Capability 検証、`.proto` → MCP ツールスキーマ自動生成）
+- [ ] `feat/cloud-offload-scheduler`: バッテリー残量・RTT・計算コストに基づく `Computed` / Wasm / LLM 推論の縮小委譲トークン付きクラウドオフロード
+- [ ] `feat/hardware-attestation`: TPM / Secure Enclave による生体認証署名（`hardware_attestation`）を必須とする不可逆操作コミット検証
+
+---
+
+## Milestone 5：カーネルのマイクロカーネル化（POSIX 完全廃止・純化）
+
+> **Goal**: 上位レイヤーの POSIX 依存ゼロを維持したまま、下回りの Linux カーネルを純粋な Capability マイクロカーネル（seL4 / Zircon / Rust 製独自マイクロカーネル）へ置換する。
+
+- [ ] `feat/hal-crate-split`: カーネル境界（DMA リングバッファ・Capability IPC・NIC DMA）を独立 HAL クレートへ分離
+- [ ] `feat/zero-copy-ipc`: 共有メモリリングバッファ上のゼロコピーバイナリ IPC（FlatBuffers / Cap'n Proto）実装
+- [ ] `feat/userspace-net-stack`: ユーザー空間 TCP/IP & QUIC スタック（`smoltcp` + `quinn`）の NIC DMA 直結
+- [ ] `feat/microkernel-port`: UEFI ブート＋Capability マイクロカーネル上での `OsCoreStore` & `wgpu` コンポジタ起動検証
