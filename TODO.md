@@ -10,6 +10,7 @@
 - [x] **M1 仕上げ / 品質強化**: リモートリポジトリ接続・GitHub ブランチ保護設定（`Format Check` / `Clippy Lint` / `Test & Build` / `Miri UB Check` 必須化）＋ `.gitattributes`（LF統一）＋ docs-only CI スキップ対応
 - [x] **M2 着手**: `feat/taffy-layout-engine` — `Taffy` Retained Tree レイアウト＆ヒットテスト逆変換の実装
 - [x] **M2 着手**: `feat/wgpu-compositor` — `wgpu` + `winit` による 3 レイヤー（Layer 0 Main / Layer 1 Shadow Diff ハッチング / Layer 2 `Secure Chrome`）合成描画
+- [x] **M2 完了**: `feat/headless-gpu-test` — ソフトウェア / ヘッドレス `wgpu` バックエンド（lavapipe CI 連携）と粗グリッドテキストスナップショットによるフレーム回帰テスト
 
 ---
 
@@ -69,7 +70,7 @@
 - [x] `feat/scene-ir`: `scene_ir.rs` — `Main` / `ShadowBranch` 差分抽出、DFS 平坦化（スクリーン座標 → NDC 変換）、Z レイヤーバケット分割、`Secure Chrome`（Layer 2）の配列最後尾強制挿入
 - [x] `feat/wgpu-compositor`: `gpu_compositor.rs` + `compositor.wgsl` — `wgpu` HAL 初期化、120Hz Dirty-Rect 描画ループ、1回の Instanced Draw Call による 3 レイヤー合成（Layer 1 の WGSL 差分ハッチング模様含む）
 - [x] `feat/compositor-mini-app`: 確定UI操作・AIプレビュー差分表示・`Secure Chrome` クリック承認を実演する実用ミニアプリの構築
-- [ ] `feat/headless-gpu-test`: ソフトウェア / ヘッドレス `wgpu` バックエンドを用いたフレームレンダリング回帰テスト
+- [x] `feat/headless-gpu-test`: ソフトウェア / ヘッドレス `wgpu` バックエンドを用いたフレームレンダリング回帰テスト（粗グリッドテキストスナップショット・許容誤差判定・GitHub Actions lavapipe 統合、[ADR-0029](docs/adr/0029-headless-gpu-snapshot-tests-and-lavapipe-ci.md)）
 
 ---
 
