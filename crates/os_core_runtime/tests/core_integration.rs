@@ -8,6 +8,7 @@ use os_core_runtime::core_types::{
     ViewNodeIr,
 };
 use os_core_runtime::demo_domain::{WorkspaceAction, WorkspaceDomain};
+use os_core_runtime::frame_snapshot::{FrameSignature, SnapshotTolerance};
 use os_core_runtime::gpu_compositor::{CompositorError, GpuCompositor};
 use os_core_runtime::layout_engine::RetainedLayoutEngine;
 use os_core_runtime::mcp_router::{JsonRpcRequest, McpRouter};
@@ -1960,6 +1961,110 @@ async fn compositor_mini_app_full_lifecycle_click_hatching_and_secure_chrome_app
     let post_reject = read_view.snapshot();
     assert_eq!(post_reject.shadow_branches.len(), 0);
     assert_eq!(post_reject.main_state.published_releases.len(), 1);
+
+    runtime.shutdown().await;
+    let _ = store_handle.await;
+}
+
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "requires wgpu GPU/software adapter and tokio runtime unsupported under Miri"
+)]
+async fn wgpu_headless_compositor_frame_snapshot_regression_test() {
+    let mut compositor = match GpuCompositor::new_headless().await {
+        Ok(c) => c,
+        Err(CompositorError::NoAdapterAvailable) => {
+            eprintln!("skipping snapshot regression test: no wgpu adapter available");
+            return;
+        }
+        Err(err) => panic!("unexpected compositor init failure: {err}"),
+    };
+
+    let (mut runtime, store_handle) = MiniAppRuntime::spawn_demo();
+    let read_view = runtime.read_view();
+
+    // 1. Frame 0: 初期 Main UI 描画とスナップショット検証
+    let f0 = compositor
+        .render_from_read_view(&read_view, 800, 600, false)
+        .await
+        .unwrap()
+        .expect("initial mini-app frame must render");
+
+    let sig0 = FrameSignature::from_frame(&f0, 8, 6).expect("signature from frame");
+    assert_eq!(sig0.source_width, 800);
+    assert_eq!(sig0.source_height, 600);
+    assert_eq!(sig0.grid_cols, 8);
+    assert_eq!(sig0.grid_rows, 6);
+    assert_eq!(sig0.cells.len(), 48);
+
+    let text0 = sig0.to_text();
+    let parsed0 = FrameSignature::parse(&text0).expect("parse serialized snapshot");
+    assert_eq!(parsed0, sig0);
+
+    let tol = SnapshotTolerance::default();
+    let diff0 = sig0.compare(&parsed0, &tol);
+    assert!(diff0.passed(&tol));
+    assert_eq!(diff0.mismatched_cells.len(), 0);
+
+    // 2. Frame 1: AI ドラフト発火（Shadow Diff レイヤー）
+    runtime
+        .execute_command(MiniAppCommand::TriggerAiDraft)
+        .await
+        .unwrap();
+    let f1 = compositor
+        .render_from_read_view(&read_view, 800, 600, false)
+        .await
+        .unwrap()
+        .expect("shadow draft frame must render");
+    let sig1 = FrameSignature::from_frame(&f1, 8, 6).expect("signature f1");
+
+    let diff_draft = sig0.compare(&sig1, &tol);
+    assert!(
+        diff_draft.max_channel_delta > 0,
+        "AI draft must introduce visual changes"
+    );
+
+    // 3. Frame 2: AI Publish 発火（Secure Chrome モーダル赤枠）
+    runtime
+        .execute_command(MiniAppCommand::TriggerAiPublish)
+        .await
+        .unwrap();
+    let f2 = compositor
+        .render_from_read_view(&read_view, 800, 600, false)
+        .await
+        .unwrap()
+        .expect("secure chrome frame must render");
+    assert!(f2.secure_chrome_active);
+    let sig2 = FrameSignature::from_frame(&f2, 8, 6).expect("signature f2");
+
+    let diff_secure = sig0.compare(&sig2, &tol);
+    assert!(
+        !diff_secure.passed(&tol),
+        "secure chrome frame must fail comparison against baseline main UI"
+    );
+    assert!(
+        diff_secure.max_channel_delta >= tol.hard_limit,
+        "delta should exceed hard limit"
+    );
+
+    // 4. 不合格判定とサマリーの動作確認
+    let summary = diff_secure.summary(3);
+    assert!(summary.contains("cell(s) over tolerance"));
+
+    // 人為的退行テスト: sig0 を 1 セルだけ大幅に改変 (hard_limit 超え)
+    let mut corrupted = sig0.clone();
+    corrupted.cells[0] = [
+        corrupted.cells[0][0].wrapping_add(100),
+        corrupted.cells[0][1],
+        corrupted.cells[0][2],
+        corrupted.cells[0][3],
+    ];
+    let diff_corrupt = sig0.compare(&corrupted, &tol);
+    assert!(
+        !diff_corrupt.passed(&tol),
+        "hard_limit violation must fail diff"
+    );
 
     runtime.shutdown().await;
     let _ = store_handle.await;

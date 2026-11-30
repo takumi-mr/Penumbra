@@ -97,6 +97,11 @@ jobs:
       - if: needs.changes.outputs.rust == 'true'
         uses: dtolnay/rust-toolchain@stable
       - if: needs.changes.outputs.rust == 'true'
+        name: Install software Vulkan driver (lavapipe)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libvulkan1 mesa-vulkan-drivers vulkan-tools
+      - if: needs.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@v2
       - if: needs.changes.outputs.rust == 'true'
         run: cargo test --workspace
