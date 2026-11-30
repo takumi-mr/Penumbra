@@ -31,4 +31,5 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0022](0022-criteria-for-writing-an-adr.md) | Criteria for writing an ADR | Accepted |
 | [0023](0023-headless-wgpu-compositor-and-wgsl-shader.md) | Headless `wgpu` three-layer compositor and WGSL hatching shader | Accepted |
 | [0024](0024-ui-component-proc-macro-pipeline.md) | `#[ui_component]` 4-stage procedural macro pipeline with Computed DAG and Dual Projection | Accepted |
+| [0025](0025-wasm-component-model-without-bindgen.md) | Wasm Component Model guests via a WIT world, bound without `bindgen!` | Accepted |
 | [0026](0026-adr-numbering-and-index-consistency-checks.md) | CI checks for ADR numbering and index consistency | Accepted |

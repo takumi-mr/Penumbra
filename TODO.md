@@ -51,7 +51,7 @@
 
 ### 残タスク（M1 拡張・実戦強化）
 - [x] `feat/cli-approval-console`: 対話型 CLI 承認コンソール（外部 MCP クライアント接続中に別ペイン/入力からリアルタイムに `ShadowBranch` 差分確認・Approve/Reject できる仕組み）
-- [ ] `feat/wasm-component-wit`: Wasmtime Component Model / WIT インターフェース定義のサポート
+- [x] `feat/wasm-component-wit`: Wasmtime Component Model / WIT インターフェース定義のサポート（`wit/penumbra-os.wit` の `agent` ワールド・`run_component_guest`・`bindgen!` 不使用の安全な手動結線、[ADR-0025](docs/adr/0025-wasm-component-model-without-bindgen.md)）
 - [ ] `feat/vfs-cow-overlay`: VFS インメモリ CoW オーバーレイ（ファイル操作の `ShadowBranch` トランザクション隔離と Tree-sitter AST 意味単位マージ）
 - [ ] `feat/multi-domain-saga`: 複数 `OsCoreStore` ドメイン間の補償トランザクション（Saga パターン）調停
 - [x] `feat/risk-escalation`: 未知外部宛先・異常値検知に基づく動的リスクエスカレーションと自動承認ポリシー
