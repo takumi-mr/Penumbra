@@ -13,12 +13,17 @@ on:
   pull_request_target:
     branches: [main]
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  # TRANSITIONAL (ADR-0020): `pull_request` is kept only so that the PR introducing
+  # `pull_request_target` can produce the required check. Remove it in the follow-up PR.
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
 
 concurrency:
-  group: adr-guard-${{ github.event.pull_request.number }}
+  group: adr-guard-${{ github.event_name }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:

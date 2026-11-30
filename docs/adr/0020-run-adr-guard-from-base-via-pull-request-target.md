@@ -33,4 +33,4 @@ Alternatives rejected:
 
 - A PR cannot bypass the ADR check by editing CI files. Changes to the guard take effect only after they are merged.
 - Future edits to `adr-guard.yml` must keep the invariant "never execute PR code". Running PR code under `pull_request_target` would expose a privileged context.
-- Transition: the PR that introduces this change does not receive an `ADR Immutability` run. The old workflow on `main` has no `pull_request_target` trigger, and the new file in the PR has no `pull_request` trigger. That one PR must be merged with an administrator bypass after its checks are verified manually.
+- Transition: the ruleset offers no administrator bypass, so the change lands in two steps. The introducing PR also keeps a temporary `pull_request` trigger so that the required check runs on it. A follow-up PR then removes that trigger; that PR is itself checked by the `pull_request_target` workflow from `main`. Concurrency groups include the event name so that the two triggers do not cancel each other during the transition.
