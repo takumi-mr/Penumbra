@@ -97,6 +97,34 @@ impl VfsState {
         next.files.insert(path.to_string(), hash);
         next
     }
+
+    /// `files` にも `persisted` にも参照されていない孤立 blob を `blobs` から除去する（純粋関数）。
+    ///
+    /// `imbl::OrdMap` は構造共有しているため、GC 後も生きているエントリのメモリは再利用される。
+    /// 参照される可能性のあるハッシュ集合は `files.values()` と `persisted.values()` の和集合とする。
+    pub fn gc_blobs(&self) -> Self {
+        let reachable: std::collections::HashSet<&String> =
+            self.files.values().chain(self.persisted.values()).collect();
+        let mut next = self.clone();
+        next.blobs = next
+            .blobs
+            .into_iter()
+            .filter(|(hash, _)| reachable.contains(hash))
+            .collect();
+        next
+    }
+
+    /// GC で解放される blob の（個数, 合計バイト数）を返す（非破壊的プレビュー）。
+    pub fn unreachable_blobs(&self) -> (usize, usize) {
+        let reachable: std::collections::HashSet<&String> =
+            self.files.values().chain(self.persisted.values()).collect();
+        self.blobs
+            .iter()
+            .filter(|(hash, _)| !reachable.contains(hash))
+            .fold((0usize, 0usize), |(count, bytes), (_, text)| {
+                (count + 1, bytes + text.as_str().len())
+            })
+    }
 }
 
 /// VFS の派生状態。
@@ -108,6 +136,10 @@ pub struct VfsComputed {
     pub mounted: bool,
     /// ディスクへ未反映の追加・変更・削除の数。
     pub pending_disk_changes: usize,
+    /// どのファイルからも参照されていない孤立 blob の個数。
+    pub unreachable_blob_count: usize,
+    /// 孤立 blob の合計バイト数。
+    pub unreachable_blob_bytes: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +167,8 @@ pub enum VfsAction {
         root: String,
     },
     CommitToDisk {},
+    /// 到達不能 blob をメモリから除去する。
+    GcBlobs {},
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -251,6 +285,15 @@ os_ui_macros::define_dual_actions! {
             side_effect: SideEffectLevel::Irreversible,
             guard: computed.mounted && computed.pending_disk_changes > 0,
             guard_reason: "nothing to commit or no directory is mounted",
+            schema: json!({ "type": "object", "properties": {} }),
+        },
+        GcBlobs {
+            tool: "vfs.gc_blobs",
+            label: "GC Unreachable Blobs",
+            description: "Remove unreachable blobs from the in-memory VFS (blobs not referenced by any file or persisted snapshot). Safe to run at any time.",
+            side_effect: SideEffectLevel::Reversible,
+            guard: computed.unreachable_blob_count > 0,
+            guard_reason: "no unreachable blobs to collect",
             schema: json!({ "type": "object", "properties": {} }),
         },
     }
@@ -379,12 +422,15 @@ impl StateDomain for VfsDomain {
             .filter_map(|h| state.blobs.get(h))
             .map(|t| t.as_str().len())
             .sum();
+        let (unreachable_blob_count, unreachable_blob_bytes) = state.unreachable_blobs();
         VfsComputed {
             file_count: state.files.len(),
             total_bytes,
             has_files: !state.files.is_empty(),
             mounted: state.mount_root.is_some(),
             pending_disk_changes: writes.len() + deletes.len(),
+            unreachable_blob_count,
+            unreachable_blob_bytes,
         }
     }
 
@@ -449,6 +495,14 @@ impl StateDomain for VfsDomain {
                 80,
                 "Write pending VFS changes to the mounted directory".to_string(),
             ),
+            VfsAction::GcBlobs {} => meta(
+                "vfs.gc_blobs",
+                "/vfs/blobs".to_string(),
+                SideEffectLevel::Reversible,
+                0,
+                0,
+                "GC unreachable blobs from the in-memory VFS".to_string(),
+            ),
         }
     }
 
@@ -482,7 +536,9 @@ impl StateDomain for VfsDomain {
                     Err(format!("mount root '{root}' must be an absolute path"))
                 }
             }
-            VfsAction::ListFiles { .. } | VfsAction::CommitToDisk {} => Ok(()),
+            VfsAction::ListFiles { .. } | VfsAction::CommitToDisk {} | VfsAction::GcBlobs {} => {
+                Ok(())
+            }
         }
     }
 
@@ -560,6 +616,18 @@ impl StateDomain for VfsDomain {
                     read_result: None,
                 }
             }
+            VfsAction::GcBlobs {} => {
+                let (count, bytes) = state.unreachable_blobs();
+                let new_state = state.gc_blobs();
+                TransitionOutput {
+                    new_state,
+                    pending_effect: None,
+                    read_result: Some(serde_json::json!({
+                        "collected_blobs": count,
+                        "freed_bytes": bytes,
+                    })),
+                }
+            }
         }
     }
 
@@ -583,7 +651,9 @@ impl StateDomain for VfsDomain {
                 }
             }
         }
-        next
+        // Effect 完了後に孤立 blob を自動解放する。
+        // Mount では旧ファイルがすべて差し替わるため、Flushed 後と共に不要 blob が生じうる。
+        next.gc_blobs()
     }
 
     fn diff_states(base: &Self::State, draft: &Self::State) -> StateDiff {
@@ -681,6 +751,7 @@ impl StateDomain for VfsDomain {
                     "delete_file",
                     "mount",
                     "commit_to_disk",
+                    "gc_blobs",
                 ]
                 .contains(k)
             })
