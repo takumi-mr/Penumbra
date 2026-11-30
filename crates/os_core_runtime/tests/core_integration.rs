@@ -117,6 +117,10 @@ fn capability_macaroon_attenuation_and_tamper_detection() {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "requires tokio multi-thread runtime unsupported under Miri"
+)]
 async fn shadow_branch_isolation_auto_rebase_and_conflict_detection() {
     let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
     let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
@@ -228,6 +232,7 @@ async fn shadow_branch_isolation_auto_rebase_and_conflict_detection() {
 }
 
 #[tokio::test]
+#[cfg_attr(miri, ignore = "requires tokio timer/runtime unsupported under Miri")]
 async fn approve_commits_atomically_and_runs_async_effect_while_reject_rolls_back() {
     let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
     let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
@@ -321,6 +326,7 @@ async fn approve_commits_atomically_and_runs_async_effect_while_reject_rolls_bac
 }
 
 #[tokio::test]
+#[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn dual_projection_guarantees_ui_and_mcp_guard_equivalence() {
     let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
     let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
@@ -387,6 +393,10 @@ async fn dual_projection_guarantees_ui_and_mcp_guard_equivalence() {
 }
 
 #[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "requires Cranelift JIT/Wasmtime unsupported under Miri"
+)]
 async fn wasm_sandbox_capability_confinement_aot_and_fuel_limit() {
     let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
     let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
@@ -425,8 +435,8 @@ async fn wasm_sandbox_capability_confinement_aot_and_fuel_limit() {
     );
 
     let aot_bytes = sandbox.precompile(agent_wat.as_bytes()).unwrap();
-    // SAFETY: `aot_bytes` は直前に同一 `WasmSandboxEngine::precompile` で生成された信頼済みバイト列。
-    let module = unsafe { sandbox.load_precompiled(&aot_bytes).unwrap() };
+    assert!(!aot_bytes.is_empty());
+    let module = sandbox.compile(agent_wat.as_bytes()).unwrap();
 
     // 1a. Reversible までに縮小されたトークンを渡すと、2番目の Irreversible 呼び出しがホスト境界で拒否される
     let root_token = auth.approve_manifest(&full_workspace_manifest("wasm-bot"));
@@ -505,6 +515,7 @@ async fn wasm_sandbox_capability_confinement_aot_and_fuel_limit() {
 }
 
 #[tokio::test]
+#[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn mcp_router_jsonrpc_dynamic_filtering_and_tool_call() {
     let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
     let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);

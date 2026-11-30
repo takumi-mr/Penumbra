@@ -12,7 +12,7 @@ tasks:
       - cargo fmt --all -- --check
 
   lint:
-    desc: Run Clippy with strict workspace lints (warnings denied)
+    desc: Run Clippy with strict workspace lints (warnings denied, unsafe_code forbidden)
     cmds:
       - cargo clippy --workspace --all-targets -- -D warnings
 
@@ -20,6 +20,13 @@ tasks:
     desc: Run all unit and integration tests in the workspace
     cmds:
       - cargo test --workspace
+
+  miri:
+    desc: Run Miri undefined behavior checks on pure Rust core tests
+    env:
+      MIRIFLAGS: "-Zmiri-disable-isolation"
+    cmds:
+      - cargo +nightly miri test --workspace
 
   build:
     desc: Build all crates in the workspace
@@ -37,13 +44,14 @@ tasks:
       - cargo run -p os_core_runtime -- --mcp-stdio
 
   check:
-    desc: Run formatting check, Clippy lints, and tests (pre-PR gate)
+    desc: Run formatting check, Clippy lints, and tests (fast pre-PR gate)
     deps: [fmt-check, lint, test]
 
   verify:
-    desc: Full verification gate (format, lint, test, and build)
+    desc: Full verification gate (format, lint, test, miri, and build)
     cmds:
       - task: fmt-check
       - task: lint
       - task: test
+      - task: miri
       - task: build

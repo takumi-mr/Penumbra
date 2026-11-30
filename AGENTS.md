@@ -100,9 +100,9 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 
 - **フォーマット**: `cargo fmt --all -- --check` 準拠（`rustfmt.toml` 固定）。
 - **Clippy**: `cargo clippy --workspace --all-targets -- -D warnings` が **警告ゼロ** で通ること（`clippy::all` + `clippy::pedantic` ベース）。
-- **`unsafe` 規律**:
-  - `unsafe_op_in_unsafe_fn = "deny"`、`clippy::undocumented_unsafe_blocks = "deny"`、`clippy::missing_safety_doc = "deny"` を強制する。
-  - やむを得ず `unsafe` を使う場合（例: AOT プリコンパイル済み Wasm バイナリのロード）は、不変条件を明記した `// SAFETY: ...` コメントを必ず直前に付与する。
+- **メモリ安全の強制（`unsafe` 完全禁止 + Miri）**:
+  - ルート `Cargo.toml` の `[workspace.lints.rust]` で `unsafe_code = "forbid"` を強制し、メモリ安全でないコードを書けないようにする（クレート内での `#[allow(unsafe_code)]` も不可）。
+  - 純粋 Rust コアロジック（Capability 検証・不変状態遷移・差分抽出・Dual Projection・HLC 等）は `task miri`（`cargo +nightly miri test --workspace`）で未定義動作（UB）が無いことを継続検証する。
 - **パニック・デッドロック防止**:
   - プロダクションコードでの `.unwrap()` (`clippy::unwrap_used`)、`dbg!()`、`todo!()`、`unimplemented!()` を禁止し、`Result` / `?` または不変条件を明示した `.expect("...")` を使う（テストコード内は `clippy.toml` で許容）。
   - `clippy::await_holding_lock = "deny"` により非同期タスク内でのロック保持デッドロックを防止する。
@@ -112,10 +112,11 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 ### 4.2 テスト基準
 - 新機能・バグ修正・セキュリティ境界の変更には、必ずユニットテストまたは統合テスト（`crates/os_core_runtime/tests/`）を追加する。
 - 特に Capability 検証、自動リベース競合、Wasm Fuel 制限、Dual Projection 一致性に関わる変更では、**正常系と拒否/異常系の両方**をテストする。
+- Miri 非対応の OS スレッド / Cranelift JIT を用いるテストには `#[cfg_attr(miri, ignore = "...")]` を付与し、純粋 Rust ロジックのテストは `miri_core.rs` 等で必ず Miri 実行対象に含める。
 
 ---
 
-## 5. 開発・検証コマンド
+## 5. 開発・検証コマンド & CI / Release 自動化
 
 `Taskfile.yml`（[go-task](https://taskfile.dev/)）を標準タスクランナーとして使用する。
 
@@ -123,12 +124,17 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 | :--- | :--- | :--- |
 | `task fmt` | コードフォーマット適用 | `cargo fmt --all` |
 | `task fmt-check` | フォーマット差分チェック | `cargo fmt --all -- --check` |
-| `task lint` | Clippy 厳格チェック（警告をエラー扱い） | `cargo clippy --workspace --all-targets -- -D warnings` |
+| `task lint` | Clippy 厳格チェック（`unsafe_code = "forbid"`・警告エラー扱い） | `cargo clippy --workspace --all-targets -- -D warnings` |
 | `task test` | ワークスペース全テスト実行 | `cargo test --workspace` |
-| `task check` | `fmt-check` + `lint` + `test`（PR作成前必須） | — |
-| `task verify` | `fmt-check` + `lint` + `test` + `build`（マージ前必須） | — |
+| `task miri` | Miri による未定義動作（UB）チェック | `MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --workspace` |
+| `task check` | `fmt-check` + `lint` + `test`（高速プレチェック） | — |
+| `task verify` | `fmt-check` + `lint` + `test` + `miri` + `build`（マージ前必須） | — |
 | `task demo` | OS コアブートデモ実行 | `cargo run -p os_core_runtime` |
 | `task mcp` | MCP stdio サーバー起動 | `cargo run -p os_core_runtime -- --mcp-stdio` |
+
+### CI / Release Please ワークフロー
+- **CI (`.github/workflows/ci.yml`)**: `main` への push および PR 作成時に `Format Check` / `Clippy Lint` / `Test & Build` / `Miri UB Check` の4ジョブを並列実行する。GitHub のブランチ保護でこれらを必須ステータスチェックに設定する。
+- **Release Please (`.github/workflows/release-please.yml`)**: `main` へのマージ時に `release-please-config.json` と `.release-please-manifest.json` に従い、Conventional Commits からバージョン判定・`CHANGELOG.md` 更新・Release PR 作成を自動実行する。
 
 ---
 

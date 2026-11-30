@@ -74,9 +74,9 @@ pub struct GuestRunConfig {
     pub entry_fn: String,
 }
 
-/// 第2層：Wasmtime サンドボックス実行エンジン。
+/// 第2層：Wasmtime サンドボックス実行エンジン（100% Safe Rust）。
 /// - Fuel 制限による決定論的 CPU 上限（無限ループ `DoS` 遮断）
-/// - AOT 事前コンパイル（`precompile_*` / `load_precompiled`）による高速インスタンス化
+/// - 共有 `Engine` 上でコンパイル済み `Module` を安全に再利用して高速インスタンス化
 /// - ホスト関数ゲートウェイを介した Object-Capability 注入
 #[derive(Clone)]
 pub struct WasmSandboxEngine {
@@ -101,25 +101,16 @@ impl WasmSandboxEngine {
     }
 
     /// WAT テキストまたは Wasm バイナリをコンパイルして共有可能な `Module` を生成する。
+    /// 生成された `Module` は内部的に参照カウント共有されるため、複数インスタンスへ O(1) で複製できる。
     pub fn compile(&self, wasm_or_wat: &[u8]) -> Result<Module, WasmSandboxError> {
         Module::new(&self.engine, wasm_or_wat)
             .map_err(|e| WasmSandboxError::CompileFailed(e.to_string()))
     }
 
-    /// AOT（事前コンパイル）を実行し、再利用可能なシリアライズ済みネイティブ機械語バイト列を生成する。
+    /// AOT（事前コンパイル）を実行し、キャッシュ・配布用のシリアライズ済みバイト列を生成する。
     pub fn precompile(&self, wasm_or_wat: &[u8]) -> Result<Vec<u8>, WasmSandboxError> {
         self.engine
             .precompile_module(wasm_or_wat)
-            .map_err(|e| WasmSandboxError::CompileFailed(e.to_string()))
-    }
-
-    /// AOT 事前コンパイル済みバイト列から高速に `Module` をロードする。
-    ///
-    /// # Safety
-    /// `bytes` は同一設定の `WasmSandboxEngine::precompile` が生成した信頼済みデータであること。
-    pub unsafe fn load_precompiled(&self, bytes: &[u8]) -> Result<Module, WasmSandboxError> {
-        // SAFETY: 呼び出し元が `WasmSandboxEngine::precompile` 由来の信頼済みバイト列であることを保証する。
-        unsafe { Module::deserialize(&self.engine, bytes) }
             .map_err(|e| WasmSandboxError::CompileFailed(e.to_string()))
     }
 

@@ -2,11 +2,13 @@ use crate::capability::{CapabilityToken, current_time_ms};
 use crate::core_types::{McpToolSpec, StateDomain, ViewNodeIr};
 use crate::runtime_model::{BranchId, Snapshot};
 use arc_swap::ArcSwap;
+#[cfg(not(miri))]
 use rayon::prelude::*;
 use std::sync::Arc;
 
 /// 依存関係のない2つの派生計算（Computed DAG の同一階層ノード）を
 /// Rayon のワークスティーリングプール上で並列評価する。
+/// Miri 実行時は未定義動作検査のため決定論的な逐次評価へフォールバックする。
 pub fn parallel_compute_2<A, B, FA, FB>(fa: FA, fb: FB) -> (A, B)
 where
     A: Send,
@@ -14,7 +16,14 @@ where
     FA: FnOnce() -> A + Send,
     FB: FnOnce() -> B + Send,
 {
-    rayon::join(fa, fb)
+    #[cfg(miri)]
+    {
+        (fa(), fb())
+    }
+    #[cfg(not(miri))]
+    {
+        rayon::join(fa, fb)
+    }
 }
 
 /// 依存関係のない3つの派生計算を Rayon 上で並列評価する。
@@ -22,13 +31,20 @@ pub fn parallel_compute_3<A, B, C, FA, FB, FC>(fa: FA, fb: FB, fc: FC) -> (A, B,
 where
     A: Send,
     B: Send,
-    C: Send,
     FA: FnOnce() -> A + Send,
     FB: FnOnce() -> B + Send,
+    C: Send,
     FC: FnOnce() -> C + Send,
 {
-    let (a, (b, c)) = rayon::join(fa, || rayon::join(fb, fc));
-    (a, b, c)
+    #[cfg(miri)]
+    {
+        (fa(), fb(), fc())
+    }
+    #[cfg(not(miri))]
+    {
+        let (a, (b, c)) = rayon::join(fa, || rayon::join(fb, fc));
+        (a, b, c)
+    }
 }
 
 /// 不変コレクション要素群に対して Rayon 並列マップ評価を実行する。
@@ -38,7 +54,14 @@ where
     R: Send,
     F: Fn(&T) -> R + Sync + Send,
 {
-    items.par_iter().map(f).collect()
+    #[cfg(miri)]
+    {
+        items.iter().map(f).collect()
+    }
+    #[cfg(not(miri))]
+    {
+        items.par_iter().map(f).collect()
+    }
 }
 
 /// `ArcSwap` を介して `OsCoreStore` の不変スナップショットをロックフリー・ゼロコピーで読み取るビュー。
