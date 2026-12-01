@@ -165,6 +165,19 @@
 
 ---
 
+## ハイブリッドなサンドボックス（[ADR-0060](docs/adr/0060-hybrid-sandbox-hardware-microvm-with-wasm-fallback.md)、Proposed）
+
+> **Goal**: 実行環境を 1 つの抽象（`SandboxBackend`）の裏に隠し、ツール・エージェント・純粋計算は Wasm のまま、OS を要する処理（既存の Linux ツール・ビルド・環境丸ごと）はハードウェア仮想化の microVM でほぼネイティブ速度で動かす。Capability はゲストに入れない。
+
+- [ ] `feat/sandbox-backend-trait`: `SandboxBackend` / セッションの抽象（ボックス化した future・型付きエラー）、既存の Wasmtime サンドボックスを `PureWasm` 層として載せる、層の選択と状態の表示
+- [ ] `feat/hypervisor-probe`: 封鎖前のハードウェア仮想化の検出（Linux `/dev/kvm`・macOS Hypervisor.framework・Windows WHP）と、デバイスの Capability としての受け渡し
+- [ ] `feat/guest-sdk-abi`: ゲスト SDK（`penumbra:os` WIT と同じ呼び出しを、Wasm ではホスト関数、microVM では virtio-vsock 上の Cap'n Proto で運ぶ）とホスト側の代理
+- [ ] `feat/microvm-backend`: microVM 層。まず外部 VMM（Firecracker / Cloud Hypervisor）を API ソケットで操作し（封鎖前の起動または特権ランチャー）、`unsafe` を自前のコードに入れない。VFS は virtio-fs / virtio-blk で `ShadowBranch` に接続、ネットワークは無効か L7 ゲートウェイ経由。実装時に ADR
+- [ ] `feat/wasm-emulator-tier`: ハードウェア仮想化がない環境での OS 系処理の受け皿（Wasm 内の CPU エミュレータ、`research/linux-in-wasm` の方式 1）。遅さを明示し、配備によっては拒否
+- [ ] 層ごとの起動スナップショット（microVM のメモリの CoW 復元・Wasm の事前初期化）。層をまたいだ持ち運びはしない
+
+---
+
 ## Milestone 5：カーネルのマイクロカーネル化（POSIX 完全廃止・純化）
 
 > **Goal**: 上位レイヤーの POSIX 依存ゼロを維持したまま、下回りの Linux カーネルを純粋な Capability マイクロカーネル（seL4 / Zircon / Rust 製独自マイクロカーネル）へ置換する。
@@ -193,4 +206,5 @@
     - メモリ: wasm32 の 4GB 上限（必要なら memory64）
     - I/O: ディスク（virtio-blk / 9p）を VFS オーバーレイ（ADR-0028）へ接続すれば、Linux 内の変更も `ShadowBranch` 隔離＋承認ゲート経由でのみ反映できる。ネットワークは無効化または Semantic L7 Gateway 経由
   - **次のステップ**: 方式 1 の PoC で起動時間・実行速度・メモリ使用量を計測し、方式 3 と比較したうえで ADR を作成する
+  - **方針案**: OS を要する処理はハードウェア仮想化の microVM を優先し、使えない環境では Wasm 内エミュレータか拒否を明示的に選ぶ（[ADR-0060](docs/adr/0060-hybrid-sandbox-hardware-microvm-with-wasm-fallback.md)、Proposed）。方式 1 の PoC はフォールバック層の評価として続ける
   - **長期方針の候補**: 頻用ツールを WASI 向けにビルドしてエミュレーションを不要にする（`architecture_docs_part3.md` §9.3 のレガシー共存方針と整合）
