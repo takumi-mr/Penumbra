@@ -55,7 +55,7 @@ Penumbra/
 │   ├── ui/penumbra_compositor/        # wgpu 3 レイヤーコンポジタ・WGSL・フレームスナップショット
 │   ├── ui/penumbra_shell/             # OS シェル（ミニアプリ・Secure Chrome 承認。winit ウィンドウ / DRM/KMS 全画面）
 │   ├── platform/penumbra_lockdown/    # ホストシステムコール封鎖（Landlock・seccomp-bpf 拒否リスト、ADR-0040）
-│   ├── hal/penumbra_hal/              # 最小 HAL：承認署名デバイス（ADR-0041）・DRM/KMS 出力・libinput 物理入力（ADR-0042）
+│   ├── hal/penumbra_hal/              # 最小 HAL：承認署名デバイス（ADR-0041）・DRM/KMS 出力・evdev 物理入力（ADR-0042 / ADR-0056）・sys_abi のホスト実装
 │   ├── hal/penumbra_hal_net/          # ホストのネットワーク（TCP・QUIC 用 UDP、プラットフォームのクレート、ADR-0050）
 │   └── os_ui_macros/                  # Dual Projection Procedural Macro
 └── bins/
@@ -130,14 +130,14 @@ Nix（flakes 有効）と x86_64 Linux（WSL2 可）が必要です。`/dev/kvm`
 
 ### DRM/KMS 全画面モード（Linux）
 
-X11 / Wayland を使わず、コンポジタの出力を KMS で直接表示し、マウス・キーボードの物理入力（libinput）だけを人間の操作として受け付けます（[ADR-0042](docs/adr/0042-drm-kms-output-and-libinput-physical-input.md)）。表示サーバーの動いていない仮想コンソール（Ctrl+Alt+F3 など）から root で起動します。
+X11 / Wayland を使わず、コンポジタの出力を KMS で直接表示し、マウス・キーボードの物理入力（evdev）だけを人間の操作として受け付けます（[ADR-0042](docs/adr/0042-drm-kms-output-and-libinput-physical-input.md)）。表示と入力はデバイスの Capability（`penumbra_sys_abi::DeviceHal`）として取得して使います（[ADR-0056](docs/adr/0056-device-capabilities-and-evdev-input.md)）。表示サーバーの動いていない仮想コンソール（Ctrl+Alt+F3 など）から root で起動します。
 
 ```bash
 sudo ./target/debug/penumbrad --kms --dev-attestation              # 出力先は自動選択
 sudo ./target/debug/penumbrad --kms --kms-card /dev/dri/card1      # 出力先を指定
 ```
 
-操作：マウスで UI をクリック、`A` AI 下書き、`P` AI 公開、`Y` / `Enter` 承認、`N` / `Esc` 却下、`Q` 終了。Linux でビルドするには `libinput-dev` と `libudev-dev` が必要です（`sudo apt-get install libinput-dev libudev-dev`）。
+操作：マウスで UI をクリック、`A` AI 下書き、`P` AI 公開、`Y` / `Enter` 承認、`N` / `Esc` 却下、`Q` 終了。入力は `/dev/input` のデバイスをすべて読み、あとから挿したものも追います。特定のデバイスだけを使うには `--input-device /dev/input/eventN` を指定します（複数可）。C ライブラリは要りません。
 
 ### 不可逆操作の承認署名
 

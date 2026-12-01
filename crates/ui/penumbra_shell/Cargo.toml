@@ -14,6 +14,7 @@ penumbra_scene = { path = "../penumbra_scene" }
 penumbra_compositor = { path = "../penumbra_compositor" }
 penumbra_demo = { path = "../../domains/penumbra_demo" }
 penumbra_hal = { path = "../../hal/penumbra_hal", features = ["kms"] }
+penumbra_sys_abi = { path = "../../core/penumbra_sys_abi" }
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true

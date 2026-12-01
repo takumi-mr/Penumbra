@@ -7,7 +7,7 @@
 //! 現在の提供物:
 //! - `signer::SoftwareSigner`: メモリ上の P-256 鍵による承認署名器（開発・テスト専用）。
 //! - `display::KmsDisplay`: DRM/KMS ダムバッファへの全画面出力（Linux）。
-//! - `input::LibinputSource`: libinput による物理入力（Linux）。
+//! - `input::EvdevSource`: 純 Rust の evdev による物理入力（Linux、ADR-0056）。
 //! - `boot`: PID 1 の疑似ファイルシステムのマウントと電源オフ（Linux、ADR-0046）。
 //! - `env`: OS の壁時計と乱数源（`Environment` の本番実装、ADR-0048）。
 //! - `storage::HostDirectoryStorage`: 許可したホストディレクトリだけを扱うストレージ（ADR-0049）。
@@ -16,7 +16,6 @@
 //!
 //! 予定（後続 PR）:
 //! - TPM 2.0 / Windows Hello / Apple Secure Enclave による本人確認付き署名器。
-//! - 純 Rust の evdev 入力バックエンド（libinput からの段階的な移行）。
 //! - Milestone 5 のカーネル境界（DMA リングバッファ・Capability IPC・NIC DMA）。
 
 pub mod boot;

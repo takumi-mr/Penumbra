@@ -1,7 +1,9 @@
-//! DRM/KMS 全画面モード（ADR-0042）。
+//! DRM/KMS 全画面モード（ADR-0042 / ADR-0056）。
 //!
 //! X11 / Wayland を使わず、コンポジタの出力を KMS で直接スキャンアウトし、
-//! libinput の物理入力だけを `Origin::Human` の操作として受け付ける。
+//! evdev の物理入力だけを `Origin::Human` の操作として受け付ける。
+//! 表示と入力は `penumbra_sys_abi` のデバイスの Capability として扱う：起動時に開いたデバイスを
+//! `HostPlatform` に渡して Capability にし、描画と入力の読み取りはそれを取得したハンドル経由でだけ行う。
 
 use crate::MiniAppRuntime;
 use crate::cursor::draw_cursor;
@@ -10,7 +12,9 @@ use penumbra_capability::attestation::ApprovalSigner;
 use penumbra_compositor::gpu_compositor::{CompositorError, GpuCompositor};
 use penumbra_core::runtime_model::StoreError;
 use penumbra_hal::display::KmsDisplay;
-use penumbra_hal::input::{InputEvent, InputSource, LibinputSource};
+use penumbra_hal::input::{EvdevSource, InputEvent};
+use penumbra_hal::sys_abi::HostPlatform;
+use penumbra_sys_abi::{AbiError, CapHandle, DeviceHal, DisplayInfo};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,21 +24,12 @@ use tracing::{info, warn};
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 /// KMS モードの起動オプション。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct KmsOptions {
     /// 出力先の DRM デバイス。`None` なら `/dev/dri/card*` から自動で選ぶ。
     pub card: Option<PathBuf>,
-    /// libinput に割り当てる udev seat（通常 `seat0`）。
-    pub seat: String,
-}
-
-impl Default for KmsOptions {
-    fn default() -> Self {
-        Self {
-            card: None,
-            seat: "seat0".to_string(),
-        }
-    }
+    /// 読む入力デバイス（`/dev/input/eventN`）。空なら `/dev/input` のすべてを読み、ホットプラグも追う。
+    pub input_devices: Vec<PathBuf>,
 }
 
 /// KMS モードの失敗。
@@ -44,49 +39,64 @@ pub enum KmsError {
     Display(std::io::Error),
     #[error("input: {0}")]
     Input(std::io::Error),
+    #[error("device capability: {0}")]
+    Device(#[from] AbiError),
     #[error("compositor: {0}")]
     Compositor(#[from] CompositorError),
     #[error("store: {0}")]
     Store(#[from] StoreError),
 }
 
-/// 封鎖の前に開いておく KMS モードのデバイス（ADR-0043）。
+/// 封鎖の前に開いておく KMS モードのデバイス（ADR-0043 / ADR-0056）。
 ///
-/// DRM カードと libinput（udev のホットプラグ監視ソケットを含む）はスレッドを作らずに開けるので、
-/// `penumbrad` はこれを開いてからシステムコール封鎖をかけ、GPU ドライバの読み込みは封鎖後に行う。
+/// DRM カードと evdev のデバイスはスレッドを作らずに開けるので、`penumbrad` はこれを開いてから
+/// システムコール封鎖をかけ、GPU ドライバの読み込みは封鎖後に行う。開いたデバイスは
+/// `HostPlatform` の Capability になり、シェルは取得したハンドル（表示面・入力の読み取り口）だけを持つ。
+#[derive(Debug)]
 pub struct KmsDevices {
-    screen: KmsDisplay,
-    input: LibinputSource,
-}
-
-impl std::fmt::Debug for KmsDevices {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("KmsDevices")
-            .field("screen", &self.screen)
-            .field("input", &self.input)
-            .finish()
-    }
+    platform: Arc<HostPlatform>,
+    surface: CapHandle,
+    input: CapHandle,
+    info: DisplayInfo,
 }
 
 impl KmsDevices {
-    /// 出力先の DRM デバイスと物理入力を開く。スレッドは作らない。
+    /// 出力先の DRM デバイスと物理入力を開き、Capability として取得する。スレッドは作らない。
     ///
     /// # Errors
-    /// ディスプレイまたは入力デバイスを開けない場合。
+    /// ディスプレイまたは入力デバイスを開けない、または取得できない場合。
     pub fn open(options: &KmsOptions) -> Result<Self, KmsError> {
         let screen = match &options.card {
             Some(card) => KmsDisplay::open(card),
             None => KmsDisplay::open_first(),
         }
         .map_err(KmsError::Display)?;
-        let input = LibinputSource::open_seat(&options.seat).map_err(KmsError::Input)?;
-        Ok(Self { screen, input })
+        let input = if options.input_devices.is_empty() {
+            EvdevSource::open_all()
+        } else {
+            EvdevSource::open_paths(&options.input_devices)
+        }
+        .map_err(KmsError::Input)?;
+
+        // 信頼の起点（ここ）がデバイスの Capability を作り、シェルはそれを取得して使う
+        let platform = Arc::new(HostPlatform::new());
+        let display_cap = platform.grant_display(Box::new(screen));
+        let input_cap = platform.grant_input(Box::new(input));
+        let surface = platform.acquire_display_surface(display_cap)?;
+        let input = platform.acquire_input_device(input_cap)?;
+        let info = platform.display_info(surface)?;
+        Ok(Self {
+            platform,
+            surface,
+            input,
+            info,
+        })
     }
 
     /// 例: `HDMI-A-1 1920x1080@60 on /dev/dri/card0`。
     #[must_use]
     pub fn mode_summary(&self) -> String {
-        self.screen.mode_summary()
+        self.info.name.clone()
     }
 }
 
@@ -100,13 +110,9 @@ pub fn run_mini_app_kms(
     signer: Option<Arc<dyn ApprovalSigner>>,
     devices: KmsDevices,
 ) -> Result<(), KmsError> {
-    let KmsDevices {
-        mut screen,
-        mut input,
-    } = devices;
     let compositor = rt.block_on(GpuCompositor::new_headless())?;
     info!(
-        display = %screen.mode_summary(),
+        display = %devices.mode_summary(),
         adapter = %compositor.adapter_info_summary(),
         "KMS mode started: Q quits, A drafts, P publishes, Y approves, N rejects"
     );
@@ -115,23 +121,30 @@ pub fn run_mini_app_kms(
         let _guard = rt.enter();
         MiniAppRuntime::spawn_demo(signer)
     };
-    let (runtime, loop_result) = event_loop(rt, &mut screen, &mut input, compositor, runtime);
+    let (runtime, loop_result) = event_loop(rt, &devices, compositor, runtime);
     // 描画ループの結果にかかわらずストアを止める
     rt.block_on(async move {
         runtime.shutdown().await;
         let _ = store_handle.await;
     });
+    // デバイスを手放す（表示は起動前のコンソールへ戻る）
+    drop(devices);
     loop_result
 }
 
 fn event_loop(
     rt: &tokio::runtime::Runtime,
-    screen: &mut KmsDisplay,
-    input: &mut LibinputSource,
+    devices: &KmsDevices,
     mut compositor: GpuCompositor,
     mut runtime: MiniAppRuntime,
 ) -> (MiniAppRuntime, Result<(), KmsError>) {
-    let (width, height) = screen.size();
+    let KmsDevices {
+        platform,
+        surface,
+        input,
+        info,
+    } = devices;
+    let (width, height) = (info.width, info.height);
     let view = runtime.read_view();
     let mut router = PhysicalInputRouter::new(width, height);
     let mut base_frame: Option<Vec<u8>> = None;
@@ -161,17 +174,17 @@ fn event_loop(
                 scratch.clear();
                 scratch.extend_from_slice(base);
                 draw_cursor(&mut scratch, (width, height), router.position());
-                if let Err(e) = screen.present(&scratch, (width, height)) {
-                    return (runtime, Err(KmsError::Display(e)));
+                if let Err(e) = platform.present(*surface, &scratch, width, height) {
+                    return (runtime, Err(KmsError::Device(e)));
                 }
             }
             needs_present = false;
         }
 
         // 3. 物理入力を処理
-        let events = match input.poll_events(Some(FRAME_INTERVAL)) {
+        let events: Vec<InputEvent> = match platform.poll_input(*input, Some(FRAME_INTERVAL)) {
             Ok(events) => events,
-            Err(e) => return (runtime, Err(KmsError::Input(e))),
+            Err(e) => return (runtime, Err(KmsError::Device(e))),
         };
         for event in &events {
             match event {

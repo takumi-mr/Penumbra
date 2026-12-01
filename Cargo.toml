@@ -70,7 +70,6 @@ rustix = "1"
 getrandom = "0.2"
 memmap2 = "0.9.12"
 drm = "0.15"
-input = "0.10"
 evdev = "0.13"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
 prost = { version = "0.14", default-features = false, features = ["derive", "std"] }

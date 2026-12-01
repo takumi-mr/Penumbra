@@ -104,14 +104,15 @@
 > **Goal**: X11 / Wayland WM を排除し、最小 Linux カーネル上で自作 `wgpu` コンポジタ＋`OsCoreStore` を `init`（PID 1）として直接起動し、実機 / QEMU ブート可能な AI ネイティブ OS を成立させる。
 
 - [x] `feat/drm-kms-backend`: DRM/KMS 全画面出力（オフスクリーン描画 → ダムバッファへの CPU コピー → ページフリップ）と `libinput` 物理入力の `Origin::Human` 接続（`penumbrad --kms`、[ADR-0042](docs/adr/0042-drm-kms-output-and-libinput-physical-input.md)）
-  - 残り: GBM / dma-buf ゼロコピー、seat 管理（logind / seatd・VT 切替）、純 Rust の evdev 入力バックエンドへの段階的移行
+  - 残り: GBM / dma-buf ゼロコピー、seat 管理（logind / seatd・VT 切替）
+  - [x] 純 Rust の evdev 入力バックエンドへの移行（libinput を外し、ホットプラグは `/dev/input` の再走査、[ADR-0056](docs/adr/0056-device-capabilities-and-evdev-input.md)）
 - [x] `feat/kms-lockdown`: `--kms` モードのシステムコール封鎖（デバイスを開いてから `display_session` ポリシーで封鎖し、GPU ドライバは封鎖後に読み込む、[ADR-0043](docs/adr/0043-syscall-lockdown-for-the-kms-session.md)）
 - [ ] `chore/kms-hardware-check`: 実機（GPU 付き Linux・仮想コンソール・root）での確認。① `PENUMBRA_TEST_KMS_CARD=/dev/dri/cardN cargo test -p penumbra_hal --test kms_display`（赤→緑→青→コンソール復帰）② `penumbrad --kms --dev-attestation` でカーソル移動・クリック・A/P/Y/N/Q ③ 封鎖下でハードウェア GPU ドライバ（radeonsi / anv など）が読み込めるか。足りないパスがあれば `LockdownPolicy::display_session` に追加
 - [x] `feat/syscall-lockdown`: `seccomp-bpf` と `Landlock` によるホストシステムコール封鎖（`penumbra_lockdown`。Landlock でファイルシステム全面禁止＋ seccomp 拒否リスト、Linux のヘッドレスモードで既定有効、[ADR-0040](docs/adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)）
   - 残り: seccomp 許可リスト化（`feat/buildroot-image` の PID 1 環境で採取）、Landlock ABI v4 ネットワーク制限（`--mini-app` は開発用のウィンドウモードとして対象外のまま、`--kms` は ADR-0043 で封鎖済み）
 - [ ] `feat/legacy-a11y-bridge`: レガシー GUI アプリ向けアクセシビリティツリー（AT-SPI）→ MCP 自動ブリッジ
 - [x] `feat/buildroot-image`: 最小 Linux カーネル＋PID 1 initramfs イメージ生成と QEMU 起動検証（純 Nix の flake で実装。`penumbrad` をヘッドレスの musl 静的バイナリとして `/init` に置き、封鎖下でブートデモを完走して電源を切る、[ADR-0046](docs/adr/0046-pid1-image-with-nix.md)）
-  - 残り: KMS コンポジタを PID 1 で動かす（virtio-gpu・Mesa・libinput を含むイメージ）、seccomp 許可リストの採取、aarch64 イメージ、実機ブート
+  - 残り: KMS コンポジタを PID 1 で動かす（virtio-gpu・Mesa を含むイメージ）、seccomp 許可リストの採取、aarch64 イメージ、実機ブート
 - [ ] `feat/local-slm-offload`: 単一 Capability 内の反復探索・構文チェックをローカル軽量 SLM へオフロードするルーター機構
 
 ---
@@ -143,7 +144,8 @@
 
 - [x] `refactor/platform-boundary`: OS バインディングクレートへの直接依存をプラットフォームのクレート（`penumbra_hal`・`penumbra_lockdown`）に限定する CI ルール、`penumbrad` の PID 1 カーネル操作を `penumbra_hal::boot` へ移動
 - [x] `feat/sys-abi-crate`: `penumbra_sys_abi`（`no_std` + `alloc`、安全なトレイト：`MemoryHal`・`IpcHal`・`TaskHal`・`DeviceHal`、`CapHandle`）の作成と `penumbra_hal` による Linux 実装（`HostPlatform`、共通の適合テスト、[ADR-0055](docs/adr/0055-sys-abi-crate-and-host-backend.md)）
-  - [ ] 残り: デバイスの Capability 化（KMS・libinput を `DeviceHal` 経由に）、プロセス間のチャネルと共有メモリ（`SCM_RIGHTS`・`memfd`）
+  - [x] `feat/device-capabilities`: デバイスの Capability 化（表示面と入力の取得・独占・権限、`display_info`・`present`・`poll_input`、シェルの KMS モードを `DeviceHal` 経由に、[ADR-0056](docs/adr/0056-device-capabilities-and-evdev-input.md)）
+  - [ ] 残り: プロセス間のチャネルと共有メモリ（`SCM_RIGHTS`・`memfd`）
 - [x] `refactor/transport-boundary`: 承認コンソール・L7 ゲートウェイ・同期のソケットをトランスポートのトレイトの裏へ移す（`penumbra_transport`・`penumbra_hal_net`、[ADR-0050](docs/adr/0050-transport-capability-crates.md)）
 - [x] `refactor/vfs-storage-capability`: VFS のディスク書き出し（`std::fs`）をストレージ Capability の裏へ移す（[ADR-0049](docs/adr/0049-storage-capability-and-effect-context.md)）
 - [x] `refactor/core-clock-entropy`: 純粋コアの壁時計（`SystemTime`）と OS 乱数（`Uuid::new_v4`）を注入された `Environment`（`Clock`・`Entropy`）へ置き換え、OS 実装は `penumbra_hal::env`。プラットフォーム外での直接利用を CI で禁止（[ADR-0048](docs/adr/0048-injected-clock-and-entropy.md)）

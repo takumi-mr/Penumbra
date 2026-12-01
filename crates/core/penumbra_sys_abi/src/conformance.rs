@@ -4,8 +4,8 @@
 //! 約束に反すると panic する（テストから呼ぶ）。
 
 use crate::{
-    AbiError, CapHandle, CapRights, DeviceHal, IpcHal, MemoryFlags, MemoryHal, Received, TaskHal,
-    WaitOutcome,
+    AbiError, CapHandle, CapRights, DeviceHal, InputEvent, IpcHal, MemoryFlags, MemoryHal,
+    Received, TaskHal, WaitOutcome,
 };
 use alloc::sync::Arc;
 use alloc::vec;
@@ -394,6 +394,172 @@ pub fn device<P: DeviceHal>(platform: &P) {
         platform.sign_hardware_attestation(bogus, &[0; 32], &mut signature),
         Err(AbiError::InvalidHandle | AbiError::NotSupported)
     ));
+    assert!(matches!(
+        platform.display_info(bogus),
+        Err(AbiError::InvalidHandle | AbiError::NotSupported)
+    ));
+    assert!(matches!(
+        platform.present(bogus, &[0; 4], 1, 1),
+        Err(AbiError::InvalidHandle | AbiError::NotSupported)
+    ));
+    assert!(matches!(
+        platform.poll_input(bogus, Some(Duration::ZERO)),
+        Err(AbiError::InvalidHandle | AbiError::NotSupported)
+    ));
+}
+
+/// 表示デバイスの Capability `display`（すべての権限）の取得・独占・権限・表示。
+/// 呼び出し側が渡すデバイスは 1x1 以上で、使用中でないこと。
+///
+/// # Panics
+/// 約束に反した場合。
+pub fn display<P: DeviceHal + IpcHal>(platform: &P, display: CapHandle) {
+    // 取得には write が要る
+    let read_only = platform
+        .attenuate_handle(display, CapRights::READ)
+        .expect("attenuate");
+    assert_eq!(
+        platform.acquire_display_surface(read_only).err(),
+        Some(AbiError::PermissionDenied)
+    );
+
+    let surface = platform
+        .acquire_display_surface(display)
+        .expect("acquire the surface");
+    let info = platform.display_info(surface).expect("info");
+    assert!(info.width > 0 && info.height > 0, "{info:?}");
+    assert_ne!(info.name, "");
+
+    // 独占：取得中はもう一度取得できない
+    assert_eq!(
+        platform.acquire_display_surface(display).err(),
+        Some(AbiError::WouldBlock)
+    );
+
+    // 大きさの合ったフレームは表示でき、合わないものは拒否される
+    let (w, h) = (info.width.min(64), info.height.min(64));
+    let frame = vec![0x80u8; (w * h * 4) as usize];
+    platform.present(surface, &frame, w, h).expect("present");
+    assert_eq!(
+        platform
+            .present(surface, &frame[..frame.len() - 1], w, h)
+            .err(),
+        Some(AbiError::InvalidArgument)
+    );
+
+    // 読み取りだけに縮小した表示面では、情報は読めるが表示できない
+    let view_only = platform
+        .attenuate_handle(surface, CapRights::READ)
+        .expect("attenuate the surface");
+    assert_eq!(platform.display_info(view_only).expect("info"), info);
+    assert_eq!(
+        platform.present(view_only, &frame, w, h).err(),
+        Some(AbiError::PermissionDenied)
+    );
+    // 表示面は入力の読み取り口ではない
+    assert_eq!(
+        platform.poll_input(surface, Some(Duration::ZERO)).err(),
+        Some(AbiError::InvalidHandle)
+    );
+
+    // 表示面のハンドルをすべて閉じると、再び取得できる
+    platform.close_handle(surface).expect("close");
+    assert_eq!(
+        platform.acquire_display_surface(display).err(),
+        Some(AbiError::WouldBlock),
+        "the attenuated surface handle still holds the display"
+    );
+    platform.close_handle(view_only).expect("close");
+    let again = platform
+        .acquire_display_surface(display)
+        .expect("acquire again after release");
+    platform.close_handle(again).expect("close");
+    platform.close_handle(read_only).expect("close");
+}
+
+/// 入力デバイスの Capability `device`（すべての権限）の取得・独占・権限・読み取り。
+/// `inject` はデバイスに `expected` のイベントを起こす（物理操作の代わり）。
+///
+/// # Panics
+/// 約束に反した場合。
+pub fn input<P: DeviceHal + IpcHal>(
+    platform: &P,
+    device: CapHandle,
+    inject: impl FnOnce(),
+    expected: &[InputEvent],
+) {
+    let no_read = platform
+        .attenuate_handle(
+            device,
+            CapRights {
+                grant: true,
+                ..CapRights::NONE
+            },
+        )
+        .expect("attenuate");
+    assert_eq!(
+        platform.acquire_input_device(no_read).err(),
+        Some(AbiError::PermissionDenied),
+        "reading input needs read"
+    );
+
+    let reader = platform
+        .acquire_input_device(device)
+        .expect("acquire the input device");
+    assert_eq!(
+        platform.acquire_input_device(device).err(),
+        Some(AbiError::WouldBlock),
+        "input is read by one holder at a time"
+    );
+    assert_eq!(
+        platform.display_info(reader).err(),
+        Some(AbiError::InvalidHandle),
+        "an input reader is not a display surface"
+    );
+
+    inject();
+    let mut seen = Vec::new();
+    for _ in 0..200 {
+        seen.extend(
+            platform
+                .poll_input(reader, Some(Duration::from_millis(25)))
+                .expect("poll")
+                .into_iter()
+                .filter(|e| {
+                    !matches!(
+                        e,
+                        InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }
+                    )
+                }),
+        );
+        if seen.len() >= expected.len() {
+            break;
+        }
+    }
+    assert_eq!(seen, expected, "input arrives in order and unchanged");
+
+    let blind = platform
+        .attenuate_handle(
+            reader,
+            CapRights {
+                grant: true,
+                ..CapRights::NONE
+            },
+        )
+        .expect("attenuate the reader");
+    assert_eq!(
+        platform.poll_input(blind, Some(Duration::ZERO)).err(),
+        Some(AbiError::PermissionDenied)
+    );
+
+    for handle in [reader, blind] {
+        platform.close_handle(handle).expect("close");
+    }
+    let again = platform
+        .acquire_input_device(device)
+        .expect("acquire again after release");
+    platform.close_handle(again).expect("close");
+    platform.close_handle(no_read).expect("close");
 }
 
 /// すべての領域。
