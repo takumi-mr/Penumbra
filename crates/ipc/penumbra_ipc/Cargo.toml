@@ -1,0 +1,18 @@
+[package]
+name = "penumbra_ipc"
+description = "Zero-copy binary IPC: Cap'n Proto messages built and read in place in a shared-memory ring."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+capnp.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

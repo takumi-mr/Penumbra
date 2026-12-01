@@ -12,6 +12,8 @@
 #   penumbra_capability <- penumbra_hal <- {penumbra_shell, penumbrad}  (hardware: signers, KMS, input; ADR-0041, ADR-0042)
 #   penumbra_transport <- {penumbra_console, penumbra_net, penumbra_sync, penumbra_hal_net}  (network traits; ADR-0050)
 #   penumbra_transport <- penumbra_hal_net <- penumbrad  (host sockets, a platform crate; ADR-0050)
+#   penumbra_ipc  (zero-copy Cap'n Proto ring, no penumbra_* or runtime dependencies; ADR-0054)
+#   penumbra_ipc_codegen  (developer tool; nothing depends on it; ADR-0054)
 #
 # - Pure core crates must not (transitively) depend on async runtimes,
 #   parallel runtimes or rendering stacks.
@@ -23,7 +25,7 @@
 set -euo pipefail
 
 PURE_FORBIDDEN="tokio tokio-util rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber"
-UPPER_LAYERS="penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+UPPER_LAYERS="penumbra_ipc penumbra_ipc_codegen penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
 RUNTIME_FORBIDDEN="wgpu winit taffy hyper rustls tracing-subscriber penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
 SCENE_FORBIDDEN="penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown tokio tokio-util rayon arc-swap wasmtime wgpu winit hyper rustls tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
 UI_FORBIDDEN="penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown wasmtime hyper rustls tracing-subscriber penumbra_vfs penumbra_wasm penumbra_mcp penumbra_net penumbra_console penumbrad"
@@ -56,6 +58,12 @@ TRANSPORT_FORBIDDEN="${TRANSPORT_FORBIDDEN/penumbra_transport /}"
 # The host network backend is a platform crate: it builds only on the transport traits.
 HAL_NET_FORBIDDEN="${TRANSPORT_FORBIDDEN/penumbra_hal_net /}"
 
+# The IPC layer is synchronous and standalone: Cap'n Proto and std atomics only, so the
+# same code can run over a microkernel's shared pages (ADR-0054). Nothing may depend on
+# the code generator, which pulls in capnpc.
+IPC_FORBIDDEN="$PURE_FORBIDDEN $UPPER_LAYERS penumbra_capability penumbra_core hyper rustls quinn"
+IPC_FORBIDDEN="${IPC_FORBIDDEN/penumbra_ipc /}"
+
 # crate|space-separated forbidden packages
 RULES=(
   "penumbra_capability|$PURE_FORBIDDEN $UPPER_LAYERS penumbra_core"
@@ -75,6 +83,7 @@ RULES=(
   "penumbra_sync|$SYNC_FORBIDDEN"
   "penumbra_transport|$TRANSPORT_FORBIDDEN"
   "penumbra_hal_net|$HAL_NET_FORBIDDEN"
+  "penumbra_ipc|$IPC_FORBIDDEN capnpc"
 )
 
 status=0

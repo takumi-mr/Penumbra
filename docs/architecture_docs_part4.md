@@ -22,6 +22,8 @@ ai-native-os/
 │   ├── net/penumbra_net/           # Semantic L7 Gateway（TLS終端, gRPC/HTTPメソッド・引数単位のCapability検証, .proto→MCP）。M4 で quinn(QUIC) + tonic(gRPC) の双方向ActionDelta同期（net_sync）を追加予定
 │   ├── net/penumbra_sync/          # エッジ・クラウド間 StateSyncService（quinn の 3 ストリーム、Protobuf、証明書ピン留めの相互 TLS、ADR-0045）
 │   ├── net/penumbra_transport/     # トランスポートの Capability（StreamNetwork・QUIC 用 DatagramNetwork）とプロセス内 MemoryNetwork（ADR-0050）
+│   ├── ipc/penumbra_ipc/           # 共有メモリのリング上のゼロコピー IPC（Cap'n Proto のメッセージをスロットのまま読む、ADR-0054）
+│   ├── ipc/penumbra_ipc_codegen/   # schema/ipc.capnp から生成コードを作る開発ツール（task ipc-codegen）
 │   ├── console/penumbra_console/   # ループバック限定の承認コンソール
 │   ├── ui/penumbra_scene/          # Taffy Retained Tree, Flexbox解決, ヒットテスト逆変換 (layout_engine), Main/Shadow差分抽出・QuadInstance・Secure Chrome強制注入 (scene_ir)
 │   ├── ui/penumbra_compositor/     # wgpu HAL初期化, 120Hz Dirty-Rect描画ループ (gpu_compositor), 確定UI・AI差分ハッチング・カーネル保護枠シェーダ (compositor.wgsl), frame_snapshot

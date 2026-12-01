@@ -156,7 +156,8 @@
 - [ ] `feat/hal-crate-split`: `penumbra_sys_abi` のマイクロカーネル実装 `penumbra_hal_microkernel`（DMA リングバッファ・Capability IPC・NIC DMA・IOMMU、[ADR-0047](docs/adr/0047-os-system-abi-boundary.md)）
 - [ ] `feat/std-pal-port`: `penumbra_sys_abi` 上の Rust `std` ターゲット（PAL）、mio の代替、Wasmtime のカスタムプラットフォーム（必要な `unsafe` の扱いは別 ADR）
 - [ ] `research/gpu-driver-on-microkernel`: マイクロカーネル上で wgpu を動かす Vulkan ドライバの調達方法（Mesa の移植・ドライバ用 VM・独自ドライバなど）
-- [ ] `feat/zero-copy-ipc`: 共有メモリリングバッファ上のゼロコピーバイナリ IPC（FlatBuffers / Cap'n Proto）実装
+- [x] `feat/zero-copy-ipc`: 共有メモリリングバッファ上のゼロコピーバイナリ IPC（Cap'n Proto、`penumbra_ipc`。FlatBuffers は生成コードが `unsafe` のため不採用、[ADR-0054](docs/adr/0054-zero-copy-ipc-with-capnp-on-a-shared-ring.md)）
+  - [ ] 残り: マイクロカーネルの共有ページ上の `SharedRegion`（`unsafe` の扱いは別 ADR）、待機・通知（`TaskHal::wait_on_address`）、MCP・同期のペイロードなど既存の JSON 経路の置き換え
 - [ ] `feat/userspace-net-stack`: ユーザー空間 TCP/IP & QUIC スタック（`smoltcp` + `quinn`）の NIC DMA 直結
 - [ ] `feat/microkernel-port`: UEFI ブート＋Capability マイクロカーネル上での `OsCoreStore` & `wgpu` コンポジタ起動検証
 
