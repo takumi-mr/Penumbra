@@ -7,7 +7,8 @@
 //! | :-- | :-- |
 //! | 匿名メモリ・保護属性 | `memmap2` の匿名マッピング（`mmap` / `mprotect`、Windows は `VirtualAlloc` / `VirtualProtect`） |
 //! | ハンドル | プロセス内のハンドル表。Linux の fd は開いたモード以上に絞れないため、権限は表で管理する |
-//! | チャネル・共有メモリ | プロセス内のキューとメモリ（`penumbrad` は 1 プロセス）。プロセス間は今後 |
+//! | チャネル・共有メモリ | Linux: `SOCK_SEQPACKET` のソケットと `memfd`。ハンドルは `SCM_RIGHTS` で別プロセスへも渡せる（ADR-0057）。ほかの OS と Miri: プロセス内のキューとメモリ |
+//! | 最初の接続 | Linux: `listen_unix` / `accept_unix` / `connect_unix`（名前付き Unix ソケット） |
 //! | 待機・起床 | Linux は `futex`（`rustix`）、ほかの OS はアドレスごとの条件変数 |
 //! | 時刻 | `Instant` / `SystemTime` |
 //! | 乱数 | `getrandom` |
@@ -35,6 +36,18 @@ pub const MAX_MESSAGE_HANDLES: usize = 64;
 pub const QUEUE_CAPACITY: usize = 256;
 /// 共有メモリオブジェクト 1 つの上限。
 pub const MAX_SHARED_OBJECT_BYTES: usize = 256 * 1024 * 1024;
+
+#[cfg(all(target_os = "linux", not(miri)))]
+mod kernel;
+#[cfg(all(target_os = "linux", not(miri)))]
+pub use kernel::{PeerCredentials, UnixEndpointListener};
+
+/// カーネルのチャネルで送ったプロセス内オブジェクトの預かり所（引換券 → オブジェクト）。
+#[cfg(all(target_os = "linux", not(miri)))]
+fn local_in_flight() -> &'static Mutex<std::collections::HashMap<u128, Entry>> {
+    static IN_FLIGHT: OnceLock<Mutex<std::collections::HashMap<u128, Entry>>> = OnceLock::new();
+    IN_FLIGHT.get_or_init(Mutex::default)
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // 毒されたロックの中身（表・キュー）は一貫した状態のまま残るので、そのまま使う
@@ -123,7 +136,17 @@ impl<T: ?Sized> Clone for Acquired<T> {
 #[derive(Clone)]
 enum Object {
     Endpoint(EndpointRef),
+    #[cfg_attr(
+        all(target_os = "linux", not(miri)),
+        allow(dead_code, reason = "Linux uses memfd outside Miri")
+    )]
     Shared(Arc<SharedObject>),
+    /// カーネルのソケットによるチャネルの端（別プロセスへ渡せる）。
+    #[cfg(all(target_os = "linux", not(miri)))]
+    Socket(Arc<kernel::Socket>),
+    /// `memfd` による共有メモリ（別プロセスへ渡せる）。
+    #[cfg(all(target_os = "linux", not(miri)))]
+    MemFd(Arc<kernel::MemFd>),
     Display(Arc<DisplayDevice>),
     Surface(Acquired<dyn DisplayOutput + Send>),
     Input(Arc<InputDevice>),
@@ -197,6 +220,68 @@ impl HostPlatform {
         })
     }
 
+    /// 共有メモリオブジェクトの実体を作る（Linux は `memfd`、ほかはプロセス内）。
+    #[cfg_attr(
+        not(all(target_os = "linux", not(miri))),
+        allow(
+            clippy::unnecessary_wraps,
+            reason = "fails only with the Linux kernel objects"
+        )
+    )]
+    fn new_shared_object(size: usize) -> Result<Object, AbiError> {
+        #[cfg(all(target_os = "linux", not(miri)))]
+        {
+            Ok(Object::MemFd(Arc::new(kernel::create_memfd(size)?)))
+        }
+        #[cfg(not(all(target_os = "linux", not(miri))))]
+        {
+            Ok(Object::Shared(Arc::new(SharedObject {
+                bytes: (0..size).map(|_| AtomicU8::new(0)).collect(),
+            })))
+        }
+    }
+
+    /// `path` に名前付き Unix ソケットで待ち受ける（別プロセスとの最初の接続、ADR-0057）。
+    ///
+    /// # Errors
+    /// パスが使えない（使用中・長すぎる）、または権限がない場合。
+    #[cfg(all(target_os = "linux", not(miri)))]
+    pub fn listen_unix(&self, path: &std::path::Path) -> Result<UnixEndpointListener, AbiError> {
+        kernel::listen(path)
+    }
+
+    /// `listener` への次の接続を最大 `timeout` まで待ち、チャネルの端のハンドル（読み書きと委譲）と
+    /// 相手の資格情報を返す。時間切れは `WouldBlock`。
+    ///
+    /// # Errors
+    /// 時間切れ、または受け付けに失敗した場合。
+    #[cfg(all(target_os = "linux", not(miri)))]
+    pub fn accept_unix(
+        &self,
+        listener: &UnixEndpointListener,
+        timeout: Option<Duration>,
+    ) -> Result<(CapHandle, PeerCredentials), AbiError> {
+        let (socket, credentials) = listener.accept(timeout)?;
+        let handle = lock(&self.handles).insert(Entry {
+            object: Object::Socket(Arc::new(socket)),
+            rights: CapRights::READ_WRITE_GRANT,
+        });
+        Ok((handle, credentials))
+    }
+
+    /// `path` で待ち受けているプロセスへ接続し、チャネルの端のハンドル（読み書きと委譲）を返す。
+    ///
+    /// # Errors
+    /// 待ち受けがない（`PeerClosed`）、または権限がない場合。
+    #[cfg(all(target_os = "linux", not(miri)))]
+    pub fn connect_unix(&self, path: &std::path::Path) -> Result<CapHandle, AbiError> {
+        let socket = kernel::connect(path)?;
+        Ok(lock(&self.handles).insert(Entry {
+            object: Object::Socket(Arc::new(socket)),
+            rights: CapRights::READ_WRITE_GRANT,
+        }))
+    }
+
     /// ハンドルの指すオブジェクトと権限（表の外で使えるよう複製する）。
     fn object(&self, handle: CapHandle) -> Result<(Object, CapRights), AbiError> {
         let table = lock(&self.handles);
@@ -213,6 +298,43 @@ impl HostPlatform {
                 ..rights
             },
         })
+    }
+
+    /// カーネルのソケットによるチャネルの端か。
+    fn is_kernel_endpoint(object: &Object) -> bool {
+        #[cfg(all(target_os = "linux", not(miri)))]
+        if matches!(object, Object::Socket(_)) {
+            return true;
+        }
+        let _ = object;
+        false
+    }
+
+    /// プロセス内のチャネル（Linux 以外と Miri）。
+    #[cfg_attr(
+        all(target_os = "linux", not(miri)),
+        allow(dead_code, reason = "Linux uses kernel sockets outside Miri")
+    )]
+    fn create_in_process_channel(&self) -> (CapHandle, CapHandle) {
+        let (first, second) = (Arc::new(Side), Arc::new(Side));
+        let channel = Arc::new(Channel {
+            queues: [Mutex::default(), Mutex::default()],
+            presence: [Arc::downgrade(&first), Arc::downgrade(&second)],
+        });
+        let mut table = lock(&self.handles);
+        let mut end = |side, presence| {
+            table.insert(Entry {
+                object: Object::Endpoint(EndpointRef {
+                    channel: channel.clone(),
+                    side,
+                    _presence: presence,
+                }),
+                rights: CapRights::READ_WRITE_GRANT,
+            })
+        };
+        let a = end(0, first);
+        let b = end(1, second);
+        (a, b)
     }
 
     fn endpoint(&self, handle: CapHandle) -> Result<(EndpointRef, CapRights), AbiError> {
@@ -302,8 +424,69 @@ impl AnonymousMemory for HostAnonymous {
     }
 }
 
+/// 共有メモリの実体。
+#[derive(Clone)]
+enum SharedBacking {
+    /// プロセス内（1 バイトずつアトミック）。
+    Atomic(Arc<SharedObject>),
+    /// `memfd`（`pread` / `pwrite`）。
+    #[cfg(all(target_os = "linux", not(miri)))]
+    MemFd(Arc<kernel::MemFd>),
+}
+
+impl SharedBacking {
+    fn len(&self) -> usize {
+        match self {
+            Self::Atomic(object) => object.bytes.len(),
+            #[cfg(all(target_os = "linux", not(miri)))]
+            Self::MemFd(memfd) => memfd.len(),
+        }
+    }
+
+    #[cfg_attr(
+        not(all(target_os = "linux", not(miri))),
+        allow(
+            clippy::unnecessary_wraps,
+            reason = "fails only with the Linux kernel objects"
+        )
+    )]
+    fn read(&self, at: usize, out: &mut [u8]) -> Result<(), AbiError> {
+        match self {
+            Self::Atomic(object) => {
+                let window = &object.bytes[at..at + out.len()];
+                for (dst, src) in out.iter_mut().zip(window) {
+                    *dst = src.load(Ordering::Relaxed);
+                }
+                Ok(())
+            }
+            #[cfg(all(target_os = "linux", not(miri)))]
+            Self::MemFd(memfd) => memfd.read_at(at, out),
+        }
+    }
+
+    #[cfg_attr(
+        not(all(target_os = "linux", not(miri))),
+        allow(
+            clippy::unnecessary_wraps,
+            reason = "fails only with the Linux kernel objects"
+        )
+    )]
+    fn write(&self, at: usize, data: &[u8]) -> Result<(), AbiError> {
+        match self {
+            Self::Atomic(object) => {
+                for (dst, &src) in object.bytes[at..at + data.len()].iter().zip(data) {
+                    dst.store(src, Ordering::Relaxed);
+                }
+                Ok(())
+            }
+            #[cfg(all(target_os = "linux", not(miri)))]
+            Self::MemFd(memfd) => memfd.write_at(at, data),
+        }
+    }
+}
+
 struct HostSharedMapping {
-    object: Arc<SharedObject>,
+    backing: SharedBacking,
     offset: usize,
     len: usize,
     flags: MemoryFlags,
@@ -320,12 +503,13 @@ impl fmt::Debug for HostSharedMapping {
 }
 
 impl HostSharedMapping {
-    fn window(&self, offset: usize, len: usize) -> Result<&[AtomicU8], AbiError> {
+    /// 対応付けの中の `offset` から `len` バイトが範囲内なら、オブジェクトの中の位置を返す。
+    fn locate(&self, offset: usize, len: usize) -> Result<usize, AbiError> {
         let end = offset.checked_add(len).ok_or(AbiError::InvalidArgument)?;
         if end > self.len {
             return Err(AbiError::InvalidArgument);
         }
-        Ok(&self.object.bytes[self.offset + offset..self.offset + end])
+        Ok(self.offset + offset)
     }
 }
 
@@ -339,21 +523,16 @@ impl SharedMemory for HostSharedMapping {
     }
 
     fn read_at(&self, offset: usize, out: &mut [u8]) -> Result<(), AbiError> {
-        let window = self.window(offset, out.len())?;
-        for (dst, src) in out.iter_mut().zip(window) {
-            *dst = src.load(Ordering::Relaxed);
-        }
-        Ok(())
+        let at = self.locate(offset, out.len())?;
+        self.backing.read(at, out)
     }
 
     fn write_at(&self, offset: usize, data: &[u8]) -> Result<(), AbiError> {
         if self.flags != MemoryFlags::ReadWrite {
             return Err(AbiError::PermissionDenied);
         }
-        for (dst, &src) in self.window(offset, data.len())?.iter().zip(data) {
-            dst.store(src, Ordering::Relaxed);
-        }
-        Ok(())
+        let at = self.locate(offset, data.len())?;
+        self.backing.write(at, data)
     }
 }
 
@@ -381,11 +560,9 @@ impl MemoryHal for HostPlatform {
         if size > MAX_SHARED_OBJECT_BYTES {
             return Err(AbiError::OutOfMemory);
         }
-        let object = SharedObject {
-            bytes: (0..size).map(|_| AtomicU8::new(0)).collect(),
-        };
+        let object = Self::new_shared_object(size)?;
         Ok(lock(&self.handles).insert(Entry {
-            object: Object::Shared(Arc::new(object)),
+            object,
             // 共有メモリは実行できない
             rights: CapRights {
                 execute: false,
@@ -401,11 +578,16 @@ impl MemoryHal for HostPlatform {
         size: usize,
         flags: MemoryFlags,
     ) -> Result<SharedMapping, AbiError> {
-        let (object, rights) = match lock(&self.handles).get(cap)? {
+        let (backing, rights) = match lock(&self.handles).get(cap)? {
             Entry {
                 object: Object::Shared(object),
                 rights,
-            } => (object.clone(), *rights),
+            } => (SharedBacking::Atomic(object.clone()), *rights),
+            #[cfg(all(target_os = "linux", not(miri)))]
+            Entry {
+                object: Object::MemFd(memfd),
+                rights,
+            } => (SharedBacking::MemFd(memfd.clone()), *rights),
             _ => return Err(AbiError::InvalidHandle),
         };
         let needed = match flags {
@@ -422,11 +604,11 @@ impl MemoryHal for HostPlatform {
             return Err(AbiError::PermissionDenied);
         }
         let end = offset.checked_add(size).ok_or(AbiError::InvalidArgument)?;
-        if size == 0 || end > object.bytes.len() {
+        if size == 0 || end > backing.len() {
             return Err(AbiError::InvalidArgument);
         }
         Ok(SharedMapping::new(Box::new(HostSharedMapping {
-            object,
+            backing,
             offset,
             len: size,
             flags,
@@ -438,25 +620,22 @@ impl MemoryHal for HostPlatform {
 
 impl IpcHal for HostPlatform {
     fn create_channel(&self) -> Result<(CapHandle, CapHandle), AbiError> {
-        let (first, second) = (Arc::new(Side), Arc::new(Side));
-        let channel = Arc::new(Channel {
-            queues: [Mutex::default(), Mutex::default()],
-            presence: [Arc::downgrade(&first), Arc::downgrade(&second)],
-        });
-        let mut table = lock(&self.handles);
-        let mut end = |side, presence| {
-            table.insert(Entry {
-                object: Object::Endpoint(EndpointRef {
-                    channel: channel.clone(),
-                    side,
-                    _presence: presence,
-                }),
-                rights: CapRights::READ_WRITE_GRANT,
-            })
-        };
-        let a = end(0, first);
-        let b = end(1, second);
-        Ok((a, b))
+        #[cfg(all(target_os = "linux", not(miri)))]
+        {
+            let (a, b) = kernel::socket_pair()?;
+            let mut table = lock(&self.handles);
+            let mut end = |socket| {
+                table.insert(Entry {
+                    object: Object::Socket(Arc::new(socket)),
+                    rights: CapRights::READ_WRITE_GRANT,
+                })
+            };
+            let a = end(a);
+            let b = end(b);
+            Ok((a, b))
+        }
+        #[cfg(not(all(target_os = "linux", not(miri))))]
+        Ok(self.create_in_process_channel())
     }
 
     fn attenuate_handle(&self, cap: CapHandle, rights: CapRights) -> Result<CapHandle, AbiError> {
@@ -492,13 +671,11 @@ impl IpcHal for HostPlatform {
         }
         let (target, attached) = {
             let table = lock(&self.handles);
-            let (target, rights) = match table.get(endpoint)? {
-                Entry {
-                    object: Object::Endpoint(target),
-                    rights,
-                } => (target.clone(), *rights),
-                _ => return Err(AbiError::InvalidHandle),
-            };
+            let entry = table.get(endpoint)?;
+            let (target, rights) = (entry.object.clone(), entry.rights);
+            if !matches!(target, Object::Endpoint(_)) && !Self::is_kernel_endpoint(&target) {
+                return Err(AbiError::InvalidHandle);
+            }
             if !rights.write || (!handles.is_empty() && !rights.grant) {
                 return Err(AbiError::PermissionDenied);
             }
@@ -511,6 +688,40 @@ impl IpcHal for HostPlatform {
                 attached.push(entry.clone());
             }
             (target, attached)
+        };
+        #[cfg(all(target_os = "linux", not(miri)))]
+        if let Object::Socket(socket) = &target {
+            // プロセス内だけのオブジェクト（デバイスなど）は預けて引換券で送る
+            let mut tokens = Vec::new();
+            let mut wires = Vec::with_capacity(attached.len());
+            for entry in attached {
+                let rights = entry.rights;
+                let wire = match entry.object {
+                    Object::Socket(socket) => kernel::Wire::Socket(socket),
+                    Object::MemFd(memfd) => kernel::Wire::Shared(memfd),
+                    _ => {
+                        let mut token = [0u8; 16];
+                        self.fill_random(&mut token)?;
+                        let token = u128::from_le_bytes(token);
+                        lock(local_in_flight()).insert(token, entry);
+                        tokens.push(token);
+                        kernel::Wire::Local(token)
+                    }
+                };
+                wires.push((wire, rights));
+            }
+            let sent = kernel::send(socket, bytes, &wires);
+            if sent.is_err() {
+                // 届かなかったメッセージの預かり物は引き取る
+                let mut in_flight = lock(local_in_flight());
+                for token in tokens {
+                    in_flight.remove(&token);
+                }
+            }
+            return sent;
+        }
+        let Object::Endpoint(target) = target else {
+            return Err(AbiError::InvalidHandle);
         };
         let peer = 1 - target.side;
         if target.channel.presence[peer].strong_count() == 0 {
@@ -533,6 +744,45 @@ impl IpcHal for HostPlatform {
         out_bytes: &mut [u8],
         out_handles: &mut [CapHandle],
     ) -> Result<Received, AbiError> {
+        #[cfg(all(target_os = "linux", not(miri)))]
+        if let (Object::Socket(socket), rights) = self.object(endpoint)? {
+            if !rights.read {
+                return Err(AbiError::PermissionDenied);
+            }
+            let incoming = kernel::recv(&socket, out_bytes, out_handles.len())?;
+            // 引換券は先にまとめて引き換える（ほかのプロセスの券・使用済みの券は受け入れない）
+            let mut entries = Vec::with_capacity(incoming.handles.len());
+            let mut redeem_failed = false;
+            {
+                let mut in_flight = lock(local_in_flight());
+                for (wire, rights) in incoming.handles {
+                    let object = match wire {
+                        kernel::Wire::Socket(socket) => Object::Socket(socket),
+                        kernel::Wire::Shared(memfd) => Object::MemFd(memfd),
+                        kernel::Wire::Local(token) => {
+                            let Some(entry) = in_flight.remove(&token) else {
+                                redeem_failed = true;
+                                continue;
+                            };
+                            entry.object
+                        }
+                    };
+                    entries.push(Entry { object, rights });
+                }
+            }
+            if redeem_failed {
+                return Err(AbiError::InvalidArgument);
+            }
+            let mut table = lock(&self.handles);
+            let count = entries.len();
+            for (slot, entry) in out_handles.iter_mut().zip(entries) {
+                *slot = table.insert(entry);
+            }
+            return Ok(Received {
+                bytes: incoming.bytes,
+                handles: count,
+            });
+        }
         let (source, rights) = self.endpoint(endpoint)?;
         if !rights.read {
             return Err(AbiError::PermissionDenied);
