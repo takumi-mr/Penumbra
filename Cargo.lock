@@ -2228,6 +2228,7 @@ dependencies = [
  "penumbra_core",
  "penumbra_demo",
  "penumbra_store",
+ "penumbra_transport",
  "serde",
  "tokio",
  "tokio-util",
@@ -2278,6 +2279,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "penumbra_hal_net"
+version = "0.1.0"
+dependencies = [
+ "penumbra_transport",
+ "quinn",
+ "tokio",
+]
+
+[[package]]
 name = "penumbra_lockdown"
 version = "0.1.0"
 dependencies = [
@@ -2314,6 +2324,8 @@ dependencies = [
  "penumbra_capability",
  "penumbra_core",
  "penumbra_hal",
+ "penumbra_hal_net",
+ "penumbra_transport",
  "rcgen",
  "rustls",
  "serde",
@@ -2389,7 +2401,9 @@ dependencies = [
  "penumbra_core",
  "penumbra_demo",
  "penumbra_hal",
+ "penumbra_hal_net",
  "penumbra_store",
+ "penumbra_transport",
  "penumbra_vfs",
  "prost",
  "quinn",
@@ -2402,6 +2416,14 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "penumbra_transport"
+version = "0.1.0"
+dependencies = [
+ "quinn",
+ "tokio",
 ]
 
 [[package]]
@@ -2451,6 +2473,7 @@ dependencies = [
  "penumbra_core",
  "penumbra_demo",
  "penumbra_hal",
+ "penumbra_hal_net",
  "penumbra_lockdown",
  "penumbra_mcp",
  "penumbra_scene",

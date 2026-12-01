@@ -1,0 +1,18 @@
+[package]
+name = "penumbra_transport"
+description = "Transport capabilities: byte-stream and QUIC datagram network traits, with an in-memory stream network for tests."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio.workspace = true
+quinn = { workspace = true, optional = true }
+
+[features]
+# `quic`: QUIC 用の UDP ソケットを渡すトレイト（`DatagramNetwork`）。quinn に依存する。
+quic = ["dep:quinn"]
+
+[lints]
+workspace = true

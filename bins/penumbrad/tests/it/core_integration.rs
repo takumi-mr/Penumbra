@@ -787,8 +787,13 @@ async fn cli_approval_console_end_to_end_mcp_to_tcp_approval_and_effect() {
 
     // 1. 非ループバックアドレスへのバインドはセキュリティ境界として必ず拒否される
     let console = ApprovalConsole::new(store.clone(), "takumi").with_signer(signer.clone());
-    let non_loopback =
-        ApprovalConsoleServer::bind("0.0.0.0:0", console.clone(), Some("secret".to_string())).await;
+    let non_loopback = ApprovalConsoleServer::bind(
+        &penumbra_hal_net::HostNetwork,
+        "0.0.0.0:0",
+        console.clone(),
+        Some("secret".to_string()),
+    )
+    .await;
     assert_eq!(
         non_loopback.unwrap_err().kind(),
         std::io::ErrorKind::PermissionDenied
@@ -796,9 +801,14 @@ async fn cli_approval_console_end_to_end_mcp_to_tcp_approval_and_effect() {
 
     // 2. ループバック上で認証付き承認コンソールサーバーを起動
     let secret = "penumbra-secret-token";
-    let server = ApprovalConsoleServer::bind("127.0.0.1:0", console, Some(secret.to_string()))
-        .await
-        .expect("loopback bind should succeed");
+    let server = ApprovalConsoleServer::bind(
+        &penumbra_hal_net::HostNetwork,
+        "127.0.0.1:0",
+        console,
+        Some(secret.to_string()),
+    )
+    .await
+    .expect("loopback bind should succeed");
     let addr = server.local_addr();
     let shutdown = CancellationToken::new();
     let server_handle = server.spawn(shutdown.clone());

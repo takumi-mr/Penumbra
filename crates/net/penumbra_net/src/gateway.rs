@@ -11,13 +11,13 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as AutoServerBuilder;
 use penumbra_capability::{CapabilityAuthority, CapabilityError, CapabilityToken};
+use penumbra_transport::StreamNetwork;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
-use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
@@ -60,6 +60,8 @@ pub fn encode_capability_header(token: &CapabilityToken) -> Result<String, serde
 /// Runtime configuration for [`SemanticL7Gateway`].
 #[derive(Debug, Clone)]
 pub struct GatewayConfig {
+    /// Network capability used to listen for clients and to reach the upstream (ADR-0050).
+    pub network: Arc<dyn StreamNetwork>,
     pub upstream_addr: SocketAddr,
     pub authority: CapabilityAuthority,
     pub policy: L7PolicyEngine,
@@ -118,15 +120,15 @@ impl SemanticL7Gateway {
         *entry = entry.saturating_add(call.cost);
     }
 
-    /// Binds a TCP listener, terminates TLS with `tls_config`, and serves HTTP/1.1 + HTTP/2 (gRPC).
+    /// Listens through the configured network capability, terminates TLS with `tls_config`, and serves HTTP/1.1 + HTTP/2 (gRPC).
     pub async fn spawn_tls(
         self,
         bind_addr: SocketAddr,
         tls_config: Arc<rustls::ServerConfig>,
         cancel: CancellationToken,
     ) -> Result<GatewayHandle, GatewayServerError> {
-        let listener = TcpListener::bind(bind_addr).await?;
-        let local_addr = listener.local_addr()?;
+        let listener = self.config.network.listen(bind_addr).await?;
+        let local_addr = listener.local_addr();
         let acceptor = TlsAcceptor::from(tls_config);
         let loop_cancel = cancel.clone();
 
@@ -284,7 +286,10 @@ impl SemanticL7Gateway {
         parts.headers.remove(HEADER_CAPABILITY_TOKEN);
         parts.headers.remove(HEADER_CALLER_SUBJECT);
 
-        let stream = TcpStream::connect(self.config.upstream_addr)
+        let stream = self
+            .config
+            .network
+            .connect(self.config.upstream_addr)
             .await
             .map_err(|e| format!("upstream connect failed: {e}"))?;
         let io = TokioIo::new(stream);

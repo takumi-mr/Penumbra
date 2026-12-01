@@ -1,0 +1,21 @@
+[package]
+name = "penumbra_hal_net"
+description = "Host network backend (platform crate): TCP streams and QUIC UDP sockets behind the penumbra_transport traits."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_transport = { path = "../../net/penumbra_transport" }
+quinn = { workspace = true, optional = true }
+tokio.workspace = true
+
+[features]
+# `quic`: QUIC 用の UDP ソケット（`DatagramNetwork`）。同期（penumbra_sync）を組み込む側で有効にする。
+# 無効にすると TCP ストリームだけになり、quinn を引き込まない（PID 1 イメージなど）。
+default = ["quic"]
+quic = ["dep:quinn", "penumbra_transport/quic"]
+
+[lints]
+workspace = true

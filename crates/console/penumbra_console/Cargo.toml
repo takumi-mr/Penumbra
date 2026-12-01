@@ -10,6 +10,7 @@ license.workspace = true
 penumbra_capability = { path = "../../core/penumbra_capability" }
 penumbra_core = { path = "../../core/penumbra_core" }
 penumbra_store = { path = "../../runtime/penumbra_store" }
+penumbra_transport = { path = "../../net/penumbra_transport" }
 serde.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

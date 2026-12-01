@@ -8,6 +8,7 @@ members = [
     "crates/domains/penumbra_demo",
     "crates/net/penumbra_net",
     "crates/net/penumbra_sync",
+    "crates/net/penumbra_transport",
     "crates/console/penumbra_console",
     "crates/ui/penumbra_scene",
     "crates/ui/penumbra_compositor",
@@ -16,6 +17,7 @@ members = [
     "crates/mcp/penumbra_mcp",
     "crates/platform/penumbra_lockdown",
     "crates/hal/penumbra_hal",
+    "crates/hal/penumbra_hal_net",
     "crates/os_ui_macros",
     "bins/penumbrad",
 ]

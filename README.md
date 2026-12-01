@@ -47,12 +47,14 @@ Penumbra/
 │   ├── mcp/penumbra_mcp/              # JSON-RPC 2.0 MCPルーター・動的ツールフィルタリング
 │   ├── net/penumbra_net/              # Semantic L7 Gateway（TLS 終端・メソッド/引数単位の Capability 検証・.proto → MCP）
 │   ├── net/penumbra_sync/             # エッジ・クラウド間同期（QUIC 3 ストリーム・Protobuf・証明書ピン留め相互 TLS）
+│   ├── net/penumbra_transport/        # トランスポートの Capability（ストリーム・QUIC 用 UDP のトレイト、プロセス内実装、ADR-0050）
 │   ├── console/penumbra_console/      # ループバック限定の対話型承認コンソール
 │   ├── ui/penumbra_scene/             # Taffy レイアウト・ヒットテスト・Scene IR（GPU 非依存）
 │   ├── ui/penumbra_compositor/        # wgpu 3 レイヤーコンポジタ・WGSL・フレームスナップショット
 │   ├── ui/penumbra_shell/             # OS シェル（ミニアプリ・Secure Chrome 承認。winit ウィンドウ / DRM/KMS 全画面）
 │   ├── platform/penumbra_lockdown/    # ホストシステムコール封鎖（Landlock・seccomp-bpf 拒否リスト、ADR-0040）
 │   ├── hal/penumbra_hal/              # 最小 HAL：承認署名デバイス（ADR-0041）・DRM/KMS 出力・libinput 物理入力（ADR-0042）
+│   ├── hal/penumbra_hal_net/          # ホストのネットワーク（TCP・QUIC 用 UDP、プラットフォームのクレート、ADR-0050）
 │   └── os_ui_macros/                  # Dual Projection Procedural Macro
 └── bins/
     └── penumbrad/                     # 統合バイナリ（ブートデモ・--mcp-stdio・承認コンソール・ミニアプリ）
