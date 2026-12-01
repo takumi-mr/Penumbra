@@ -1,0 +1,110 @@
+use penumbra_capability::CapabilityToken;
+use penumbra_core::runtime_model::BranchId;
+use serde::{Deserialize, Serialize};
+
+/// Execution tiers (ADR-0060 section 1). Ordered fastest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SandboxTier {
+    /// Hardware-virtualized microVM: near-native speed, needs `/dev/kvm`, HVF or WHP.
+    HardwareMicroVm,
+    /// A CPU emulator inside Wasm: runs native images, tens of times slower.
+    EmulatedWasm,
+    /// Wasmtime: tools, agents and pure computation. Portable, microsecond startup.
+    PureWasm,
+}
+
+impl std::fmt::Display for SandboxTier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::HardwareMicroVm => "hardware-microvm",
+            Self::EmulatedWasm => "emulated-wasm",
+            Self::PureWasm => "pure-wasm",
+        })
+    }
+}
+
+/// What kind of work is being run; this, not the image, picks the tier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkloadClass {
+    /// Tools, agents and pure computation. Always Wasm.
+    ToolOrAgent,
+    /// Needs a real OS: legacy Linux tools, builds, whole environments.
+    OsClass,
+}
+
+/// Whether OS-class work may fall back to slow emulation when no microVM exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum EmulationPolicy {
+    /// Refuse instead of running slowly. Slowness is opt-in.
+    #[default]
+    Refuse,
+    Allow,
+}
+
+/// Whether a tier can start sessions now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TierAvailability {
+    Available,
+    Unavailable { reason: String },
+}
+
+impl TierAvailability {
+    #[must_use]
+    pub fn is_available(&self) -> bool {
+        matches!(self, Self::Available)
+    }
+}
+
+/// Formats of runnable images.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ImageFormat {
+    /// A Wasm core module (`os_mcp` host functions).
+    WasmCoreModule,
+    /// A Wasm component for the `penumbra:os` `agent` world (ADR-0025).
+    WasmComponent,
+    /// A disk image for a microVM (the future microVM tier).
+    DiskImage,
+}
+
+/// An image with its bytes (WAT text is accepted for the Wasm formats).
+#[derive(Debug, Clone)]
+pub struct SandboxImage {
+    pub format: ImageFormat,
+    pub bytes: Vec<u8>,
+}
+
+/// Resource limits of one session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SandboxLimits {
+    /// Deterministic CPU budget. Wasm fuel on the Wasm tiers.
+    pub cpu_budget: u64,
+}
+
+/// Everything needed to start a session.
+///
+/// `token` is held by the host side of the session and is never copied into guest memory.
+#[derive(Debug, Clone)]
+pub struct SandboxSpec {
+    pub image: SandboxImage,
+    pub agent_id: String,
+    pub token: CapabilityToken,
+    pub initial_branch: Option<BranchId>,
+    pub limits: SandboxLimits,
+    /// Entry function for core modules (ignored by components, which export `run`).
+    pub entry: String,
+}
+
+/// The result of a finished session, the same for every tier.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SandboxReport {
+    pub tier: SandboxTier,
+    /// `Ok(())` for a clean finish, or the guest's own error text.
+    pub outcome: Result<(), String>,
+    /// Guest return code, if the image format has one (core modules).
+    pub return_code: Option<i32>,
+    pub cpu_budget: u64,
+    pub cpu_consumed: u64,
+    pub active_branch: Option<BranchId>,
+    pub dispatched_count: u32,
+    pub last_response_json: Option<serde_json::Value>,
+}

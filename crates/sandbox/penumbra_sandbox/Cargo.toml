@@ -1,0 +1,17 @@
+[package]
+name = "penumbra_sandbox"
+description = "Sandbox backend abstraction (tiers, sessions, tier selection and status) shared by the Wasm and microVM sandboxes."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_core = { path = "../../core/penumbra_core" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

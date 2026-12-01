@@ -16,6 +16,7 @@ members = [
     "crates/ui/penumbra_scene",
     "crates/ui/penumbra_compositor",
     "crates/ui/penumbra_shell",
+    "crates/sandbox/penumbra_sandbox",
     "crates/sandbox/penumbra_wasm",
     "crates/mcp/penumbra_mcp",
     "crates/platform/penumbra_lockdown",

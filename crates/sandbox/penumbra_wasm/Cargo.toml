@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 penumbra_capability = { path = "../../core/penumbra_capability" }
 penumbra_core = { path = "../../core/penumbra_core" }
+penumbra_sandbox = { path = "../penumbra_sandbox" }
 penumbra_store = { path = "../../runtime/penumbra_store" }
 tokio.workspace = true
 wasmtime.workspace = true
