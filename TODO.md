@@ -115,7 +115,8 @@
 - [ ] `feat/legacy-a11y-bridge`: レガシー GUI アプリ向けアクセシビリティツリー（AT-SPI）→ MCP 自動ブリッジ
 - [x] `feat/buildroot-image`: 最小 Linux カーネル＋PID 1 initramfs イメージ生成と QEMU 起動検証（純 Nix の flake で実装。`penumbrad` をヘッドレスの musl 静的バイナリとして `/init` に置き、封鎖下でブートデモを完走して電源を切る、[ADR-0046](docs/adr/0046-pid1-image-with-nix.md)）
   - 残り: KMS コンポジタを PID 1 で動かす（virtio-gpu・Mesa を含むイメージ）、seccomp 許可リストの採取、aarch64 イメージ、実機ブート
-- [ ] `feat/local-slm-offload`: 単一 Capability 内の反復探索・構文チェックをローカル軽量 SLM へオフロードするルーター機構
+- [x] `feat/local-slm-offload`: 単一 Capability 内の反復探索・構文チェックをローカル軽量 SLM へオフロードするルーター機構（`penumbra_mcp::slm` / `syntax`、Macaroon 単一スコープ縮小委譲と不可逆・ワイルドカード拒否、ステップ上限付きインプロセス反復ループ、純粋構文・スキーマチェッカ、`os.describe_tool` オンデマンドスキーマ取得、[ADR-0075](docs/adr/0075-local-slm-offload-router.md)）
+  - 残り: 実ローカル推論ランタイム（`penumbra_ipc` または隔離ワーカー経由）の `LocalSlmBackend` 実装、`penumbra_vfs` の Tree-sitter パーサの `SyntaxChecker` 結線
 
 ---
 
