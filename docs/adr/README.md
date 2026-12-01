@@ -65,3 +65,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0056](0056-device-capabilities-and-evdev-input.md) | Display and input as device capabilities, with physical input read through evdev | Accepted |
 | [0057](0057-cross-process-channels-and-shared-memory.md) | Cross-process channels and shared memory on Linux kernel objects | Accepted |
 | [0058](0058-ast-semantic-merge-with-tree-sitter.md) | AST semantic merge for Rust sources with Tree-sitter | Accepted |
+| [0059](0059-native-version-history-with-git-protocol-interop.md) | Native version history in the core, with Git as an external protocol | Proposed |
