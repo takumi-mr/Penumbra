@@ -22,6 +22,9 @@ pub const ALPN: &[u8] = b"penumbra-sync/1";
 /// 証明書のサーバー名（検証には使わないが TLS の要件として送る）。
 pub const SERVER_NAME: &str = "penumbra-sync";
 
+/// 保存した身元の先頭（形式と版）。
+const IDENTITY_MAGIC: &[u8] = b"PNID\x01";
+
 /// TLS 設定の失敗。
 #[derive(Debug, Error)]
 pub enum TlsError {
@@ -48,6 +51,27 @@ impl fmt::Display for Fingerprint {
             write!(f, "{byte:02x}")?;
         }
         Ok(())
+    }
+}
+
+impl std::str::FromStr for Fingerprint {
+    type Err = String;
+
+    /// 64 桁の 16 進数（`Display` の形式）。`:` 区切りも受け付ける。
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let hex: String = s.chars().filter(|c| *c != ':').collect();
+        if hex.len() != 64 || !hex.is_ascii() {
+            return Err(format!(
+                "a fingerprint is 64 hex digits (got {} characters)",
+                hex.len()
+            ));
+        }
+        let mut bytes = [0u8; 32];
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
+                .map_err(|_| format!("'{s}' is not a hex fingerprint"))?;
+        }
+        Ok(Self(bytes))
     }
 }
 
@@ -102,6 +126,44 @@ impl NodeIdentity {
             cert: CertificateDer::from(cert),
             key: PrivatePkcs8KeyDer::from(pkcs8_key),
         }
+    }
+
+    /// 保存用の形式にする（ADR-0053）: `PNID` `1`、証明書の長さ（u32 BE）、証明書 DER、PKCS#8 秘密鍵 DER。
+    /// 秘密鍵を含むので、所有者だけが読めるファイルに保存する（`penumbra_hal::secret`）。
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let cert = self.cert.as_ref();
+        let key = self.key.secret_pkcs8_der();
+        let len = u32::try_from(cert.len()).expect("a certificate is far smaller than 4 GiB");
+        let mut out = Vec::with_capacity(IDENTITY_MAGIC.len() + 4 + cert.len() + key.len());
+        out.extend_from_slice(IDENTITY_MAGIC);
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(cert);
+        out.extend_from_slice(key);
+        out
+    }
+
+    /// `to_bytes` の形式から読み込み、証明書と秘密鍵が TLS で使える組であることを確かめる。
+    ///
+    /// # Errors
+    /// 形式が違う、または証明書と秘密鍵が対にならない場合。
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, TlsError> {
+        let invalid = |why: &str| TlsError::Config(format!("invalid node identity: {why}"));
+        let rest = bytes
+            .strip_prefix(IDENTITY_MAGIC)
+            .ok_or_else(|| invalid("unknown format"))?;
+        let (len, rest) = rest
+            .split_first_chunk::<4>()
+            .ok_or_else(|| invalid("truncated"))?;
+        let len = usize::try_from(u32::from_be_bytes(*len)).map_err(|_| invalid("too large"))?;
+        if rest.len() <= len {
+            return Err(invalid("truncated"));
+        }
+        let (cert, key) = rest.split_at(len);
+        let identity = Self::from_der(cert.to_vec(), key.to_vec());
+        // 自分自身をピン留めした設定を組み立てて、鍵と証明書の対応を検証する
+        server_config(&identity, identity.fingerprint())?;
+        Ok(identity)
     }
 
     /// 相手に設定してもらうフィンガープリント。

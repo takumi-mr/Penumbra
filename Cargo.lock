@@ -2480,6 +2480,8 @@ dependencies = [
  "penumbra_scene",
  "penumbra_shell",
  "penumbra_store",
+ "penumbra_sync",
+ "penumbra_vfs",
  "penumbra_wasm",
  "serde",
  "serde_json",

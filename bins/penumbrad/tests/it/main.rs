@@ -6,3 +6,5 @@
 mod core_integration;
 mod lockdown;
 mod runtime_edge_cases;
+#[cfg(feature = "sync")]
+mod sync;

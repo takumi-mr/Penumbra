@@ -125,7 +125,8 @@
   - [x] `penumbra_sync`: quinn による 3 ストリーム（Protobuf、gRPC 形式のフレーム）、証明書ピン留めの相互 TLS 1.3、クラウド AI の Action 転送、スナップショット・再同期、接続移行（[ADR-0045](docs/adr/0045-quic-state-sync-service.md)。`tonic` は QUIC 非対応のため不採用）
   - [x] `feat/vfs-replication`: VFS の複製（状態のデシリアライズ、blob をスナップショットに添えて転送、[ADR-0051](docs/adr/0051-replicate-bulk-state-with-snapshots.md)）
   - [x] `feat/sync-reconnect`: keep-alive・アイドルタイムアウトによる切断検出と自動再接続（[ADR-0052](docs/adr/0052-sync-keep-alive-and-reconnection.md)）
-  - [ ] 残り: `penumbrad` への組み込み（`--sync-listen` / `--sync-connect`）
+  - [x] `feat/penumbrad-sync`: `penumbrad` への組み込み（`--sync-listen` / `--sync-connect` / `--sync-fingerprint`、0600 で保存するノードの身元、`--vfs-root` だけを許可する封鎖、[ADR-0053](docs/adr/0053-penumbrad-sync-modes-and-node-identity.md)）
+  - [ ] 残り: クラウド AI がクラウドのセッション経由でエッジを操作する入口（MCP）、エッジのディスク変更の監視と再マウント
 - [ ] `feat/merkle-hlc-sync`: 永続データ構造の Merkle ハッシュ差分検証と HLC ベースの分散競合解決
 - [x] `feat/semantic-l7-gateway`: Semantic L7 Gateway（TLS 終端、gRPC/HTTP メソッド単位・引数上限単位の Capability 検証、`.proto` → MCP ツールスキーマ自動生成、[ADR-0031](docs/adr/0031-semantic-l7-gateway.md)）
 - [ ] `feat/cloud-offload-scheduler`: バッテリー残量・RTT・計算コストに基づく `Computed` / Wasm / LLM 推論の縮小委譲トークン付きクラウドオフロード
