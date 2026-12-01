@@ -4,7 +4,7 @@
 //! `/dev/uinput` に書き込めない環境（権限なし・非 Linux）では何もせずに成功する。
 //! CI は `/dev/uinput` と `/dev/input/event*` を読み書きできるよう設定してから実行する。
 
-#![cfg(target_os = "linux")]
+#![cfg(all(target_os = "linux", feature = "kms"))]
 
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, EventType, KeyCode as EvKey, RelativeAxisCode};

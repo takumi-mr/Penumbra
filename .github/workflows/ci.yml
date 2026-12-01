@@ -90,6 +90,9 @@ jobs:
       - if: needs.changes.outputs.rust == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
       - if: needs.changes.outputs.rust == 'true'
+        name: Clippy for the headless PID 1 build (ADR-0046)
+        run: cargo clippy -p penumbrad --no-default-features -- -D warnings
+      - if: needs.changes.outputs.rust == 'true'
         name: Crate layering (ADR-0030, ADR-0033)
         run: bash .github/scripts/check-core-purity.sh
 

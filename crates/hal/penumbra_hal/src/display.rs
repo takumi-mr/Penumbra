@@ -35,10 +35,10 @@ pub fn write_xrgb8888(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "kms"))]
 pub use kms::KmsDisplay;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "kms"))]
 mod kms {
     use super::write_xrgb8888;
     use drm::Device as _;

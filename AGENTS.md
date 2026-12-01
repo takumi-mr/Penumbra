@@ -133,6 +133,8 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 | `task verify` | `fmt-check` + `lint` + `core-purity` + `test` + `miri` + `build`（マージ前必須） | — |
 | `task demo` | OS コアブートデモ実行 | `cargo run -p penumbrad` |
 | `task mcp` | MCP stdio サーバー起動 | `cargo run -p penumbrad -- --mcp-stdio` |
+| `task os-image` | PID 1 イメージ（最小カーネル＋initramfs）を Nix でビルド（[ADR-0046](docs/adr/0046-pid1-image-with-nix.md)。Nix が必要） | `nix build .#image` |
+| `task os-boot` | PID 1 イメージを QEMU で起動して検証（CI の `OS Image` と同じ） | `nix build .#checks.x86_64-linux.boot -L` |
 | `task adr-check` | `Accepted` ADR の改変チェック（`origin/main` 比較） | `bash .github/scripts/check-adr-immutability.sh origin/main` |
 
 ### CI / Release Please ワークフロー

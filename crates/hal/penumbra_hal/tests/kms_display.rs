@@ -10,7 +10,7 @@
 //!
 //! 画面が赤 → 緑 → 青 → 元のコンソールの順に切り替われば成功。
 
-#![cfg(target_os = "linux")]
+#![cfg(all(target_os = "linux", feature = "kms"))]
 
 use penumbra_hal::display::KmsDisplay;
 use std::path::PathBuf;

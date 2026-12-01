@@ -7,7 +7,7 @@
 use crate::{LockdownError, SeccompState};
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-pub(crate) fn apply() -> Result<SeccompState, LockdownError> {
+pub(crate) fn apply(allow_power_off: bool) -> Result<SeccompState, LockdownError> {
     use rules::Rules;
     use seccompiler::{BpfProgram, SeccompAction, SeccompFilter, TargetArch};
 
@@ -27,7 +27,7 @@ pub(crate) fn apply() -> Result<SeccompState, LockdownError> {
         SeccompAction::Errno(errno(libc::ENOSYS)),
     )?;
     let denylist = build(
-        rules::denylist().map_err(|e| err(&e))?,
+        rules::denylist(allow_power_off).map_err(|e| err(&e))?,
         SeccompAction::Errno(errno(libc::EPERM)),
     )?;
 
@@ -39,7 +39,7 @@ pub(crate) fn apply() -> Result<SeccompState, LockdownError> {
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 #[allow(clippy::unnecessary_wraps)]
-pub(crate) fn apply() -> Result<SeccompState, LockdownError> {
+pub(crate) fn apply(_allow_power_off: bool) -> Result<SeccompState, LockdownError> {
     Ok(SeccompState::Unsupported)
 }
 
@@ -90,7 +90,6 @@ mod rules {
         libc::SYS_delete_module,
         libc::SYS_kexec_load,
         libc::SYS_kexec_file_load,
-        libc::SYS_reboot,
         libc::SYS_bpf,
         libc::SYS_perf_event_open,
         libc::SYS_userfaultfd,
@@ -153,7 +152,10 @@ mod rules {
     }
 
     /// 拒否リストのルール集合を組み立てる。一致したシステムコールは `EPERM` になる。
-    pub(super) fn denylist() -> Result<Rules, BackendError> {
+    ///
+    /// `reboot` は既定で拒否する。`allow_power_off`（PID 1 として動くとき、ADR-0046）なら
+    /// 電源オフ（`LINUX_REBOOT_CMD_POWER_OFF`）だけを許し、再起動・kexec などは拒否する。
+    pub(super) fn denylist(allow_power_off: bool) -> Result<Rules, BackendError> {
         let mut rules: Rules = ALWAYS_DENIED.iter().map(|&nr| (nr, Vec::new())).collect();
 
         // clone: 名前空間フラグのいずれかが立っていれば拒否（ルール同士は OR）。
@@ -184,15 +186,32 @@ mod rules {
         let ioctl_rules = DENIED_IOCTLS
             .iter()
             .map(|&request| {
+                // `libc::Ioctl` は glibc では c_ulong、musl では c_int。比較は下位 32 ビット（Dword）
+                let request =
+                    u32::try_from(request).expect("terminal ioctl request numbers fit in 32 bits");
                 SeccompRule::new(vec![cond(
                     1,
                     SeccompCmpArgLen::Dword,
                     SeccompCmpOp::Eq,
-                    request,
+                    u64::from(request),
                 )?])
             })
             .collect::<Result<_, _>>()?;
         rules.insert(libc::SYS_ioctl, ioctl_rules);
+
+        // reboot(magic1, magic2, cmd, arg): cmd は第 3 引数
+        let reboot_rules = if allow_power_off {
+            let power_off = u32::from_ne_bytes(libc::LINUX_REBOOT_CMD_POWER_OFF.to_ne_bytes());
+            vec![SeccompRule::new(vec![cond(
+                2,
+                SeccompCmpArgLen::Dword,
+                SeccompCmpOp::Ne,
+                u64::from(power_off),
+            )?])?]
+        } else {
+            Vec::new()
+        };
+        rules.insert(libc::SYS_reboot, reboot_rules);
 
         Ok(rules)
     }

@@ -74,6 +74,9 @@ pub struct LockdownPolicy {
     pub read_only_paths: Vec<PathBuf>,
     /// 読み書き（作成・削除・切り詰めを含む）を許可するパス。実行は許可しない。
     pub read_write_paths: Vec<PathBuf>,
+    /// 電源オフ（`reboot(LINUX_REBOOT_CMD_POWER_OFF)`）だけを許す。PID 1 として動き、
+    /// 処理の終わりにマシンを止める必要があるときに使う（ADR-0046）。再起動や kexec は拒否のまま。
+    pub allow_power_off: bool,
 }
 
 impl LockdownPolicy {
@@ -84,6 +87,13 @@ impl LockdownPolicy {
             mode,
             ..Self::default()
         }
+    }
+
+    /// 電源オフを許可したポリシーを返す（PID 1 用、ADR-0046）。
+    #[must_use]
+    pub fn with_power_off(mut self) -> Self {
+        self.allow_power_off = true;
+        self
     }
 
     /// DRM/KMS 全画面モード（ADR-0042）のポリシー（ADR-0043）。
@@ -124,6 +134,7 @@ impl LockdownPolicy {
                 "/run/udev",
             ]),
             read_write_paths: paths(&["/dev/dri", "/dev/input"]),
+            allow_power_off: false,
         }
     }
 }

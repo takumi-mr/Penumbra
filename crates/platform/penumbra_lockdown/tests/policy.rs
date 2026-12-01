@@ -31,6 +31,7 @@ fn default_policy_allows_no_paths() {
             mode: LockdownMode::Strict,
             read_only_paths: Vec::new(),
             read_write_paths: Vec::new(),
+            allow_power_off: false,
         }
     );
 }
@@ -78,6 +79,15 @@ fn display_session_allows_only_devices_and_driver_files() {
             .iter()
             .all(|p| p.starts_with("/dev/"))
     );
+}
+
+#[test]
+fn power_off_is_opt_in() {
+    assert!(!LockdownPolicy::deny_all_filesystem(LockdownMode::Strict).allow_power_off);
+    assert!(!LockdownPolicy::display_session(LockdownMode::Strict).allow_power_off);
+    let pid1 = LockdownPolicy::deny_all_filesystem(LockdownMode::Strict).with_power_off();
+    assert!(pid1.allow_power_off);
+    assert!(pid1.read_only_paths.is_empty() && pid1.read_write_paths.is_empty());
 }
 
 #[test]

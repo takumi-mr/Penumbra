@@ -11,10 +11,10 @@ penumbra_capability = { path = "../../crates/core/penumbra_capability" }
 penumbra_console = { path = "../../crates/console/penumbra_console" }
 penumbra_core = { path = "../../crates/core/penumbra_core" }
 penumbra_demo = { path = "../../crates/domains/penumbra_demo" }
-penumbra_hal = { path = "../../crates/hal/penumbra_hal" }
+penumbra_hal = { path = "../../crates/hal/penumbra_hal", default-features = false }
 penumbra_lockdown = { path = "../../crates/platform/penumbra_lockdown" }
 penumbra_mcp = { path = "../../crates/mcp/penumbra_mcp" }
-penumbra_shell = { path = "../../crates/ui/penumbra_shell" }
+penumbra_shell = { path = "../../crates/ui/penumbra_shell", optional = true }
 penumbra_store = { path = "../../crates/runtime/penumbra_store" }
 penumbra_wasm = { path = "../../crates/sandbox/penumbra_wasm" }
 tokio.workspace = true
@@ -22,7 +22,17 @@ tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["fs", "mount", "system"] }
+
+[features]
+# `shell`: ウィンドウモード（--mini-app）と DRM/KMS モード（--kms）。GPU・winit・libinput に依存する。
+# 無効にするとヘッドレスのみになり、C ライブラリなしの静的バイナリ（PID 1 イメージ）を作れる（ADR-0046）。
+default = ["shell"]
+shell = ["dep:penumbra_shell"]
+
 [dev-dependencies]
+penumbra_shell = { path = "../../crates/ui/penumbra_shell" }
 os_ui_macros = { path = "../../crates/os_ui_macros" }
 penumbra_compositor = { path = "../../crates/ui/penumbra_compositor" }
 penumbra_scene = { path = "../../crates/ui/penumbra_scene" }

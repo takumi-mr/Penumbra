@@ -110,7 +110,8 @@
 - [x] `feat/syscall-lockdown`: `seccomp-bpf` と `Landlock` によるホストシステムコール封鎖（`penumbra_lockdown`。Landlock でファイルシステム全面禁止＋ seccomp 拒否リスト、Linux のヘッドレスモードで既定有効、[ADR-0040](docs/adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)）
   - 残り: seccomp 許可リスト化（`feat/buildroot-image` の PID 1 環境で採取）、Landlock ABI v4 ネットワーク制限（`--mini-app` は開発用のウィンドウモードとして対象外のまま、`--kms` は ADR-0043 で封鎖済み）
 - [ ] `feat/legacy-a11y-bridge`: レガシー GUI アプリ向けアクセシビリティツリー（AT-SPI）→ MCP 自動ブリッジ
-- [ ] `feat/buildroot-image`: Buildroot / NixOS ベースの最小 Linux カーネル＋PID 1 initramfs イメージ生成と QEMU 起動検証
+- [x] `feat/buildroot-image`: 最小 Linux カーネル＋PID 1 initramfs イメージ生成と QEMU 起動検証（純 Nix の flake で実装。`penumbrad` をヘッドレスの musl 静的バイナリとして `/init` に置き、封鎖下でブートデモを完走して電源を切る、[ADR-0046](docs/adr/0046-pid1-image-with-nix.md)）
+  - 残り: KMS コンポジタを PID 1 で動かす（virtio-gpu・Mesa・libinput を含むイメージ）、seccomp 許可リストの採取、aarch64 イメージ、実機ブート
 - [ ] `feat/local-slm-offload`: 単一 Capability 内の反復探索・構文チェックをローカル軽量 SLM へオフロードするルーター機構
 
 ---

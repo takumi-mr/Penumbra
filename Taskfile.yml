@@ -60,6 +60,16 @@ tasks:
     cmds:
       - cargo run -p penumbrad -- --mini-app --dev-attestation
 
+  os-image:
+    desc: Build the headless PID 1 image (minimal kernel + initramfs) with Nix (ADR-0046)
+    cmds:
+      - nix build .#image
+
+  os-boot:
+    desc: Boot the PID 1 image in QEMU and check the serial log (same as the OS Image CI job)
+    cmds:
+      - nix build .#checks.x86_64-linux.boot -L
+
   adr-check:
     desc: Verify that Accepted ADRs are not modified relative to origin/main (set ADR_AMEND=true to allow typo fixes)
     cmds:

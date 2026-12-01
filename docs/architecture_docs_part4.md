@@ -40,6 +40,7 @@ ai-native-os/
 │           ├── codegen_mcp.rs      # JSON Schema & Guard連動動的MCPツール生成
 │           └── codegen_wgpu.rs     # 差分ハイライト付きScene IRビルダー生成
 │
+├── flake.nix / os/kernel/         # PID 1 イメージ（最小カーネル＋initramfs）と QEMU 起動検証（ADR-0046）
 └── bins/penumbrad/                 # 統合バイナリ（ブートシーケンス: Store / Compositor / Wasm / MCP / 承認コンソール起動）と統合テスト
 
 ```
@@ -79,7 +80,7 @@ OS開発において最もリスクが高い「初期段階でのブートロー
 
 ### Milestone 3：最小Linuxカーネル上の「専用OSシェル（PID 1 コンポジタ化）」
 
-- **基盤：** 最小構成のLinuxカーネル（Buildroot / NixOSベース）＋ DRM/KMS 出力（`wgpu` のオフスクリーン描画を KMS ダムバッファへ転送してページフリップ。`unsafe` なしで DRM に直接描画する手段が `wgpu` にないため、ADR-0042）＋ `libinput` による物理入力。
+- **基盤：** 最小構成のLinuxカーネル（Nix flake で tinyconfig ベースのカーネルと initramfs を生成し QEMU で起動検証、ADR-0046）＋ DRM/KMS 出力（`wgpu` のオフスクリーン描画を KMS ダムバッファへ転送してページフリップ。`unsafe` なしで DRM に直接描画する手段が `wgpu` にないため、ADR-0042）＋ `libinput` による物理入力。
 - **達成ゴール：**
 - 従来のデスクトップ環境（X11 / Wayland WM）を排除し、マシン起動直後に自作の `wgpu` コンポジタと `OsCoreStore` を `init` プロセス（PID 1）として起動する。
 - システムコールを `seccomp-bpf` と `Landlock` で厳格に封鎖し、すべてのアプリをWasmサンドボックスとSemantic L7ゲートウェイ経由でのみ動作させることで、実機ブート可能な「AIネイティブOS」を成立させる。
