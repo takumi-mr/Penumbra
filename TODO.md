@@ -145,7 +145,7 @@
 - [x] `refactor/platform-boundary`: OS バインディングクレートへの直接依存をプラットフォームのクレート（`penumbra_hal`・`penumbra_lockdown`）に限定する CI ルール、`penumbrad` の PID 1 カーネル操作を `penumbra_hal::boot` へ移動
 - [x] `feat/sys-abi-crate`: `penumbra_sys_abi`（`no_std` + `alloc`、安全なトレイト：`MemoryHal`・`IpcHal`・`TaskHal`・`DeviceHal`、`CapHandle`）の作成と `penumbra_hal` による Linux 実装（`HostPlatform`、共通の適合テスト、[ADR-0055](docs/adr/0055-sys-abi-crate-and-host-backend.md)）
   - [x] `feat/device-capabilities`: デバイスの Capability 化（表示面と入力の取得・独占・権限、`display_info`・`present`・`poll_input`、シェルの KMS モードを `DeviceHal` 経由に、[ADR-0056](docs/adr/0056-device-capabilities-and-evdev-input.md)）
-  - [ ] 残り: プロセス間のチャネルと共有メモリ（`SCM_RIGHTS`・`memfd`）
+  - [x] `feat/cross-process-ipc`: プロセス間のチャネルと共有メモリ（Linux では常に `SOCK_SEQPACKET` と `memfd`、ハンドルは `SCM_RIGHTS`、プロセス内オブジェクトは一度きりのトークン、最初の接続は名前付き Unix ソケット、[ADR-0057](docs/adr/0057-cross-process-channels-and-shared-memory.md)）
 - [x] `refactor/transport-boundary`: 承認コンソール・L7 ゲートウェイ・同期のソケットをトランスポートのトレイトの裏へ移す（`penumbra_transport`・`penumbra_hal_net`、[ADR-0050](docs/adr/0050-transport-capability-crates.md)）
 - [x] `refactor/vfs-storage-capability`: VFS のディスク書き出し（`std::fs`）をストレージ Capability の裏へ移す（[ADR-0049](docs/adr/0049-storage-capability-and-effect-context.md)）
 - [x] `refactor/core-clock-entropy`: 純粋コアの壁時計（`SystemTime`）と OS 乱数（`Uuid::new_v4`）を注入された `Environment`（`Clock`・`Entropy`）へ置き換え、OS 実装は `penumbra_hal::env`。プラットフォーム外での直接利用を CI で禁止（[ADR-0048](docs/adr/0048-injected-clock-and-entropy.md)）

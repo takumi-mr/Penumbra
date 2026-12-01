@@ -15,7 +15,7 @@ memmap2.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 drm = { workspace = true, optional = true }
 evdev = { workspace = true, optional = true }
-rustix = { workspace = true, features = ["fs", "mount", "system", "thread"] }
+rustix = { workspace = true, features = ["event", "fs", "mount", "net", "system", "thread"] }
 
 [features]
 # `kms`: DRM/KMS 出力と evdev 物理入力（Linux）。C ライブラリは要らない（ADR-0056）。

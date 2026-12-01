@@ -61,13 +61,26 @@ fn messages_and_queues_are_bounded() {
         Some(AbiError::InvalidArgument)
     );
 
-    for _ in 0..QUEUE_CAPACITY {
-        platform.send_msg(a, b"x", &[]).expect("room");
+    if cfg!(all(target_os = "linux", not(miri))) {
+        // カーネルのソケットはバッファの大きさで止まる
+        let mut sent = 0;
+        while platform.send_msg(a, b"x", &[]).is_ok() {
+            sent += 1;
+            assert!(sent < 1_000_000, "the socket buffer must fill up");
+        }
+        assert_eq!(
+            platform.send_msg(a, b"x", &[]).err(),
+            Some(AbiError::WouldBlock)
+        );
+    } else {
+        for _ in 0..QUEUE_CAPACITY {
+            platform.send_msg(a, b"x", &[]).expect("room");
+        }
+        assert_eq!(
+            platform.send_msg(a, b"x", &[]).err(),
+            Some(AbiError::WouldBlock)
+        );
     }
-    assert_eq!(
-        platform.send_msg(a, b"x", &[]).err(),
-        Some(AbiError::WouldBlock)
-    );
 }
 
 #[test]
