@@ -556,3 +556,206 @@ async fn cloud_rejects_an_edge_serving_another_domain() {
         edge.close().await;
     }
 }
+
+// ─── VFS の複製（ADR-0051） ────────────────────────────────────────────────────
+
+fn vfs_write(path: &str, content: &str) -> penumbra_vfs::VfsAction {
+    penumbra_vfs::VfsAction::WriteFile {
+        path: path.to_string(),
+        content: content.to_string(),
+        base_hash: None,
+    }
+}
+
+/// レプリカの VFS がエッジと同じリビジョン・ファイル・内容になるまで待つ。
+async fn vfs_converged(
+    edge: &StoreHandle<penumbra_vfs::VfsDomain>,
+    cloud: &StoreHandle<penumbra_vfs::VfsDomain>,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let (e, c) = (edge.snapshot(), cloud.snapshot());
+        if e.revision == c.revision && e.main_state == c.main_state {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "VFS replica did not converge: edge {:?} ({} blobs), cloud {:?} ({} blobs)",
+            e.revision,
+            e.main_state.blobs.len(),
+            c.revision,
+            c.main_state.blobs.len(),
+        );
+        sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires QUIC sockets and ring")]
+async fn the_vfs_replicates_with_file_contents() {
+    use penumbra_vfs::{VfsAction, VfsContext, VfsDomain};
+
+    // エッジ：ホストの一時ディレクトリを許可したストレージを持つ VFS のプライマリ
+    let dir = std::env::temp_dir().join(format!("penumbra-sync-vfs-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let dir = std::fs::canonicalize(&dir).expect("canonical");
+    std::fs::write(
+        dir.join("disk.txt"),
+        "from disk
+",
+    )
+    .expect("seed file");
+    let storage = penumbra_hal::storage::HostDirectoryStorage::new(&dir).expect("grant");
+    let edge_store = OsCoreStore::<VfsDomain>::spawn_with_context(
+        Arc::new(CapabilityAuthority::new_ephemeral(
+            "edge",
+            penumbra_hal::env::system(),
+        )),
+        1,
+        64,
+        StoreConfig::default(),
+        VfsContext::with_storage(Arc::new(storage)),
+    )
+    .0;
+    let cloud_store = OsCoreStore::<VfsDomain>::spawn_with_config(
+        Arc::new(CapabilityAuthority::new_ephemeral(
+            "cloud",
+            penumbra_hal::env::system(),
+        )),
+        2,
+        64,
+        StoreConfig {
+            role: StoreRole::Replica,
+            ..StoreConfig::default()
+        },
+    )
+    .0;
+
+    // 接続前：ディスクから読み込み（Effect）、さらに書き込む。どちらの内容もスナップショットの blob として届く
+    edge_store
+        .dispatch_human(
+            "alice",
+            VfsAction::Mount {
+                root: dir.to_string_lossy().to_string(),
+            },
+        )
+        .await
+        .expect("mount");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while edge_store
+        .snapshot()
+        .main_state
+        .content("disk.txt")
+        .is_none()
+    {
+        assert!(Instant::now() < deadline, "the edge did not load the disk");
+        sleep(Duration::from_millis(20)).await;
+    }
+    edge_store
+        .dispatch_human(
+            "alice",
+            vfs_write(
+                "before.txt",
+                "written before connecting
+",
+            ),
+        )
+        .await
+        .expect("write");
+
+    let edge_id = NodeIdentity::generate().expect("edge");
+    let cloud_id = NodeIdentity::generate().expect("cloud");
+    let listener = CloudListener::bind(
+        &HostNetwork,
+        loopback(),
+        &SyncConfig::new(cloud_id.clone(), edge_id.fingerprint()),
+    )
+    .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let edge_config = SyncConfig::new(edge_id, cloud_id.fingerprint());
+    let (edge, cloud) = tokio::join!(
+        EdgeSync::connect(host(), loopback(), addr, &edge_config, edge_store.clone()),
+        listener.accept(cloud_store.clone()),
+    );
+    let (edge, cloud) = (edge.expect("edge"), cloud.expect("cloud"));
+    timeout(Duration::from_secs(5), cloud.wait_until_synced())
+        .await
+        .expect("snapshot within 5 s")
+        .expect("synced");
+    vfs_converged(&edge_store, &cloud_store).await;
+    assert_eq!(
+        cloud_store.snapshot().main_state.content("before.txt"),
+        Some(
+            "written before connecting
+"
+        )
+    );
+
+    assert_eq!(
+        cloud_store.snapshot().main_state.content("disk.txt"),
+        Some(
+            "from disk
+"
+        )
+    );
+
+    // 接続後：書き込み（複製ログの Action）とディスクへの書き出し（複製ログの Effect の結果）
+    edge_store
+        .dispatch_human(
+            "alice",
+            vfs_write(
+                "after.txt",
+                "written after connecting
+",
+            ),
+        )
+        .await
+        .expect("write");
+    edge_store
+        .dispatch_human("alice", VfsAction::CommitToDisk {})
+        .await
+        .expect("commit");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while cloud_store.snapshot().main_computed.pending_disk_changes != 0
+        || cloud_store
+            .snapshot()
+            .main_state
+            .content("after.txt")
+            .is_none()
+    {
+        assert!(Instant::now() < deadline, "the flush did not replicate");
+        sleep(Duration::from_millis(20)).await;
+    }
+    vfs_converged(&edge_store, &cloud_store).await;
+    assert_eq!(
+        std::fs::read_to_string(dir.join("after.txt")).expect("flushed"),
+        "written after connecting
+"
+    );
+
+    // 再同期のスナップショットでも内容が保たれる
+    cloud.request_resync("test").await.expect("resync");
+    edge_store
+        .dispatch_human(
+            "alice",
+            vfs_write(
+                "after-resync.txt",
+                "x
+",
+            ),
+        )
+        .await
+        .expect("write");
+    vfs_converged(&edge_store, &cloud_store).await;
+    assert_eq!(
+        cloud_store.snapshot().main_state.content("disk.txt"),
+        Some(
+            "from disk
+"
+        )
+    );
+
+    cloud.close().await;
+    edge.close().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

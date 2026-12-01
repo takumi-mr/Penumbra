@@ -7,7 +7,8 @@
 use prost::{Message, Oneof};
 
 /// プロトコルのバージョン。互換性のない変更で上げる。
-pub const PROTOCOL_VERSION: u32 = 1;
+/// 2: スナップショットを `SnapshotPayload`（状態の JSON と `BulkEntry`）で送る（ADR-0051）。
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// 各ストリームの先頭 1 バイト。エッジがストリームを開いた順に関係なく役割を識別する。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,9 +159,29 @@ pub struct SnapshotChunk {
     pub data: Vec<u8>,
     #[prost(bool, tag = "4")]
     pub last: bool,
-    /// 最後の片にだけ入る、全体（`ReplicaSnapshot` の JSON）の SHA-256。
+    /// 最後の片にだけ入る、全体（`SnapshotPayload` のエンコード）の SHA-256。
     #[prost(bytes, tag = "5")]
     pub sha256: Vec<u8>,
+}
+
+/// 1 回の転送で送るスナップショット全体（分割片を連結したもの、ADR-0051）。
+#[derive(Clone, PartialEq, Message)]
+pub struct SnapshotPayload {
+    /// `ReplicaSnapshot` の JSON（serde が省くフィールドを含まない）。
+    #[prost(bytes, tag = "1")]
+    pub snapshot_json: Vec<u8>,
+    /// `ReplicaBulk::bulk_entries`（VFS では内容ハッシュごとの blob）。
+    #[prost(message, repeated, tag = "2")]
+    pub entries: Vec<BulkEntry>,
+}
+
+/// スナップショットに添えるデータの 1 件。
+#[derive(Clone, PartialEq, Message)]
+pub struct BulkEntry {
+    #[prost(string, tag = "1")]
+    pub key: String,
+    #[prost(bytes, tag = "2")]
+    pub data: Vec<u8>,
 }
 
 /// クラウドからの再同期要求（ログの欠落・食い違いを検出したとき）。

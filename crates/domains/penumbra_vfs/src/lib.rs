@@ -19,6 +19,7 @@ use penumbra_core::core_types::{
     ActionMeta, DiffEntry, DiffKind, McpToolSpec, StateDiff, StateDomain, TransitionOutput,
     ViewNodeIr,
 };
+use penumbra_core::replication::{BulkEntry, ReplicaBulk};
 use penumbra_store::EffectExecutor;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::json;
@@ -67,7 +68,9 @@ impl Serialize for Text {
 }
 
 /// VFS の不変状態。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+///
+/// `blobs` はシリアライズしないため、複製のスナップショットでは `ReplicaBulk` で別に運ぶ（ADR-0051）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VfsState {
     /// マウント済みのホストディレクトリ（絶対パス）。
     pub mount_root: Option<String>,
@@ -393,6 +396,46 @@ fn secure_chrome() -> ViewNodeIr {
             button("kernel:btn_approve", "Approve & Commit"),
             button("kernel:btn_reject", "Reject & Rollback"),
         ],
+    }
+}
+
+/// スナップショットに blob の内容を添え、レプリカで内容ハッシュを検証して戻す（ADR-0051）。
+impl ReplicaBulk for VfsDomain {
+    fn bulk_entries(state: &VfsState) -> Vec<BulkEntry> {
+        state
+            .blobs
+            .iter()
+            .map(|(hash, text)| BulkEntry {
+                key: hash.clone(),
+                data: text.as_str().as_bytes().to_vec(),
+            })
+            .collect()
+    }
+
+    fn restore_bulk(mut state: VfsState, entries: Vec<BulkEntry>) -> Result<VfsState, String> {
+        let mut blobs = imbl::OrdMap::new();
+        for entry in entries {
+            let content = String::from_utf8(entry.data)
+                .map_err(|_| format!("blob {} is not UTF-8", entry.key))?;
+            let hash = content_hash(&content);
+            if hash != entry.key {
+                return Err(format!(
+                    "blob {} does not match its content hash {hash}",
+                    entry.key
+                ));
+            }
+            blobs.insert(hash, Text::new(&content));
+        }
+        if let Some(missing) = state
+            .files
+            .values()
+            .chain(state.persisted.values())
+            .find(|hash| !blobs.contains_key(*hash))
+        {
+            return Err(format!("snapshot is missing blob {missing}"));
+        }
+        state.blobs = blobs;
+        Ok(state)
     }
 }
 
