@@ -15,12 +15,14 @@ rayon.workspace = true
 arc-swap.workspace = true
 imbl.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 penumbra_demo = { path = "../../domains/penumbra_demo" }
 penumbra_hal = { path = "../../hal/penumbra_hal" }
+serde.workspace = true
 uuid.workspace = true
 
 [lints]

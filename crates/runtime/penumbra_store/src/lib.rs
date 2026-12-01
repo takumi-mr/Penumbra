@@ -4,6 +4,7 @@
 //! 非同期実行（`EffectExecutor`）、`ArcSwap` によるロックフリーなスナップショット公開を提供する。
 //! `workers` は Rayon による並列 `Computed` 評価ヘルパーと MCP 向け読取ビュー。
 //! `Irreversible` な Effect のコミットには、承認者本人の署名デバイスによる署名を要求する（ADR-0041）。
+//! プライマリは Main の変更を複製ログとして配信し、レプリカはそれを適用する（ADR-0044）。
 
 pub mod workers;
 
@@ -16,6 +17,9 @@ use penumbra_capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityToken, SideEffectLevel, current_time_ms,
 };
 use penumbra_core::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
+use penumbra_core::replication::{
+    MainChange, ReplicaApply, ReplicaSnapshot, ReplicationDelta, StoreRole,
+};
 use penumbra_core::risk::{RiskDecision, RiskEvalContext, RiskEvaluator, RiskPolicy};
 use penumbra_core::runtime_model::{
     BranchId, BranchStatus, DispatchOutcome, EffectId, Origin, PendingEffect, ShadowBranch,
@@ -75,6 +79,16 @@ pub enum Envelope<D: StateDomain> {
         effect_id: EffectId,
         reply: oneshot::Sender<Result<DispatchOutcome<D>, StoreError>>,
     },
+    /// プライマリの複製ログを 1 件適用する（レプリカのみ）。
+    ApplyReplication {
+        delta: Box<ReplicationDelta<D>>,
+        reply: oneshot::Sender<Result<ReplicaApply, StoreError>>,
+    },
+    /// Main 全体をスナップショットで置き換える（レプリカの初期化・再同期）。
+    ResetReplica {
+        snapshot: Box<ReplicaSnapshot<D>>,
+        reply: oneshot::Sender<Result<(), StoreError>>,
+    },
     /// 非同期 Effect ワーカーからの完了通知（内部メッセージ）。
     InternalEffectCompleted {
         effect_id: EffectId,
@@ -124,6 +138,14 @@ impl<D: StateDomain> std::fmt::Debug for Envelope<D> {
                 .debug_struct("CancelEffect")
                 .field("effect_id", effect_id)
                 .finish_non_exhaustive(),
+            Self::ApplyReplication { delta, .. } => f
+                .debug_struct("ApplyReplication")
+                .field("delta", delta)
+                .finish_non_exhaustive(),
+            Self::ResetReplica { snapshot, .. } => f
+                .debug_struct("ResetReplica")
+                .field("snapshot", snapshot)
+                .finish_non_exhaustive(),
             Self::InternalEffectCompleted { effect_id, result } => f
                 .debug_struct("InternalEffectCompleted")
                 .field("effect_id", effect_id)
@@ -140,6 +162,7 @@ pub struct StoreHandle<D: StateDomain> {
     tx: mpsc::Sender<Envelope<D>>,
     published: Arc<ArcSwap<Snapshot<D>>>,
     events_tx: broadcast::Sender<StoreEvent>,
+    replication_tx: broadcast::Sender<Arc<ReplicationDelta<D>>>,
 }
 
 impl<D: StateDomain> std::fmt::Debug for StoreHandle<D> {
@@ -156,6 +179,7 @@ impl<D: StateDomain> Clone for StoreHandle<D> {
             tx: self.tx.clone(),
             published: self.published.clone(),
             events_tx: self.events_tx.clone(),
+            replication_tx: self.replication_tx.clone(),
         }
     }
 }
@@ -171,6 +195,64 @@ impl<D: StateDomain> StoreHandle<D> {
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<StoreEvent> {
         self.events_tx.subscribe()
+    }
+
+    /// プライマリの Main 変更ログ（`ReplicationDelta`）を購読する（ADR-0044）。
+    ///
+    /// 購読者がいる間、プライマリは各エントリに状態ダイジェストを付ける。受信側が遅れて
+    /// `Lagged` になった場合は `replication_snapshot` から取り直す。
+    pub fn subscribe_replication(&self) -> broadcast::Receiver<Arc<ReplicationDelta<D>>> {
+        self.replication_tx.subscribe()
+    }
+
+    /// 現在の Main 全体のスナップショット（レプリカの初期化用）。ロックフリーに取得する。
+    ///
+    /// 取りこぼしを防ぐには、先に `subscribe_replication` してからこれを呼ぶ。スナップショットより
+    /// 古いログはレプリカ側で `AlreadyApplied` として無視される。
+    pub fn replication_snapshot(&self) -> ReplicaSnapshot<D> {
+        let snap = self.published.load_full();
+        ReplicaSnapshot {
+            revision: snap.revision,
+            hlc: snap.hlc,
+            state: snap.main_state.clone(),
+            state_digest: state_digest::<D>(&snap.main_state),
+        }
+    }
+
+    /// 複製ログを 1 件適用する（レプリカのみ）。
+    ///
+    /// # Errors
+    /// プライマリへの適用（`NotAReplica`）、リビジョンの欠落（`ReplicationGap`）、
+    /// 適用結果のダイジェスト不一致（`ReplicationDiverged`。この場合 Main は変わらない）。
+    pub async fn apply_replication(
+        &self,
+        delta: ReplicationDelta<D>,
+    ) -> Result<ReplicaApply, StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(Envelope::ApplyReplication {
+                delta: Box::new(delta),
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| StoreError::StoreClosed)?;
+        reply_rx.await.map_err(|_| StoreError::StoreClosed)?
+    }
+
+    /// Main をスナップショットで置き換える（レプリカのみ）。
+    ///
+    /// # Errors
+    /// プライマリへの適用（`NotAReplica`）、またはスナップショットのダイジェスト不一致。
+    pub async fn reset_replica(&self, snapshot: ReplicaSnapshot<D>) -> Result<(), StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(Envelope::ResetReplica {
+                snapshot: Box::new(snapshot),
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| StoreError::StoreClosed)?;
+        reply_rx.await.map_err(|_| StoreError::StoreClosed)?
     }
 
     /// 人間からの操作をディスパッチする（原則として即座に Main へ適用）。
@@ -359,6 +441,8 @@ pub struct StoreConfig {
     /// `Irreversible` な Effect の承認に使える署名デバイス（ADR-0041）。
     /// 空なら `Irreversible` な Effect は一切コミットできない。
     pub approval_devices: DeviceRegistry,
+    /// プライマリ（既定）か読み取り専用レプリカか（ADR-0044）。
+    pub role: StoreRole,
 }
 
 /// 第3層 OSコアランタイムの中核：単一イベントループによる決定論的状態管理ストア。
@@ -380,6 +464,10 @@ pub struct OsCoreStore<D: StateDomain> {
     approval_devices: DeviceRegistry,
     /// 承認待ちブランチごとに発行した challenge の nonce。
     approval_nonces: HashMap<BranchId, Uuid>,
+    /// プライマリかレプリカか。
+    role: StoreRole,
+    /// Main 変更ログの配信チャネル（ADR-0044）。
+    replication_tx: broadcast::Sender<Arc<ReplicationDelta<D>>>,
     /// 実行中の非同期 Effect タスクに対するキャンセルトークン。
     running_effects: HashMap<EffectId, CancellationToken>,
     /// 統一 MPSC チャネル受信側。
@@ -441,7 +529,9 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         let StoreConfig {
             risk_policy,
             approval_devices,
+            role,
         } = config;
+        let (replication_tx, _) = broadcast::channel(1024);
         let (tx, rx) = mpsc::channel(queue_capacity.max(64));
         let (events_tx, _) = broadcast::channel(256);
 
@@ -463,6 +553,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             tx: tx.clone(),
             published: published.clone(),
             events_tx: events_tx.clone(),
+            replication_tx: replication_tx.clone(),
         };
 
         let store = Self {
@@ -476,6 +567,8 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             risk_policy,
             approval_devices,
             approval_nonces: HashMap::new(),
+            role,
+            replication_tx,
             running_effects: HashMap::new(),
             rx,
             self_tx: tx,
@@ -534,6 +627,10 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                     let _ = reply.send(result);
                 }
                 Envelope::CancelEffect { effect_id, reply } => {
+                    if self.role == StoreRole::Replica {
+                        let _ = reply.send(Err(StoreError::ReadOnlyReplica));
+                        continue;
+                    }
                     let was_running = if let Some(cancel) = self.running_effects.remove(&effect_id)
                     {
                         cancel.cancel();
@@ -545,6 +642,12 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                         effect_id,
                         was_running,
                     }));
+                }
+                Envelope::ApplyReplication { delta, reply } => {
+                    let _ = reply.send(self.handle_apply_replication(*delta));
+                }
+                Envelope::ResetReplica { snapshot, reply } => {
+                    let _ = reply.send(self.handle_reset_replica(*snapshot));
                 }
                 Envelope::InternalEffectCompleted { effect_id, result } => {
                     self.handle_effect_completed(effect_id, result);
@@ -565,6 +668,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         origin: Origin,
         action: D::Action,
     ) -> Result<DispatchOutcome<D>, StoreError> {
+        self.ensure_primary()?;
         let meta = D::action_meta(&action);
 
         match origin {
@@ -597,10 +701,18 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         }
 
         // Main 状態を更新（構造共有のため低コスト）
+        let prev_revision = self.revision;
         self.main_state = out.new_state;
         self.main_computed = D::compute(&self.main_state);
         self.revision = self.revision.next();
         self.hlc.tick();
+        self.emit_replication(
+            prev_revision,
+            MainChange::Action {
+                origin: user_id.to_string(),
+                action: action.clone(),
+            },
+        );
 
         let dispatched_effect = out
             .pending_effect
@@ -833,11 +945,117 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         }
     }
 
+    fn ensure_primary(&self) -> Result<(), StoreError> {
+        match self.role {
+            StoreRole::Primary => Ok(()),
+            StoreRole::Replica => Err(StoreError::ReadOnlyReplica),
+        }
+    }
+
+    /// Main の変更を複製ログとして配信する。購読者がいなければ何もしない。
+    fn emit_replication(&self, prev_revision: Revision, change: MainChange<D>) {
+        if self.replication_tx.receiver_count() == 0 {
+            return;
+        }
+        let _ = self.replication_tx.send(Arc::new(ReplicationDelta {
+            prev_revision,
+            revision: self.revision,
+            hlc: self.hlc,
+            change,
+            state_digest: Some(state_digest::<D>(&self.main_state)),
+        }));
+    }
+
+    fn handle_apply_replication(
+        &mut self,
+        delta: ReplicationDelta<D>,
+    ) -> Result<ReplicaApply, StoreError> {
+        if self.role != StoreRole::Replica {
+            return Err(StoreError::NotAReplica);
+        }
+        if delta.revision <= self.revision {
+            return Ok(ReplicaApply::AlreadyApplied {
+                revision: self.revision,
+            });
+        }
+        if delta.prev_revision != self.revision || delta.revision != delta.prev_revision.next() {
+            return Err(StoreError::ReplicationGap {
+                expected: self.revision,
+                received: delta.prev_revision,
+            });
+        }
+
+        let ReplicationDelta {
+            revision,
+            hlc,
+            change,
+            state_digest: expected_digest,
+            ..
+        } = delta;
+        let action_name = match &change {
+            MainChange::Action { action, .. } => D::action_meta(action).name,
+            MainChange::BranchMerged { .. } => "branch_merged".to_string(),
+            MainChange::EffectApplied { .. } => "effect_applied".to_string(),
+        };
+
+        // プライマリと同じ純粋遷移を再現する（Effect は起動しない）
+        let next_state = match change {
+            MainChange::Action { action, .. } => D::transition(&self.main_state, &action).new_state,
+            MainChange::BranchMerged { actions, .. } => actions
+                .iter()
+                .fold(self.main_state.clone(), |state, action| {
+                    D::transition(&state, action).new_state
+                }),
+            MainChange::EffectApplied { result, .. } => {
+                D::apply_effect_result(&self.main_state, result)
+            }
+        };
+        if let Some(expected) = expected_digest {
+            if state_digest::<D>(&next_state) != expected {
+                warn!(revision = revision.0, "replica diverged from the primary");
+                return Err(StoreError::ReplicationDiverged { revision });
+            }
+        }
+
+        self.main_state = next_state;
+        self.main_computed = D::compute(&self.main_state);
+        self.revision = revision;
+        self.hlc.merge(hlc);
+        self.publish_snapshot();
+        let _ = self.events_tx.send(StoreEvent::StateCommitted {
+            revision: self.revision,
+            origin_label: "Replica".to_string(),
+            action_name,
+        });
+        Ok(ReplicaApply::Applied {
+            revision: self.revision,
+        })
+    }
+
+    fn handle_reset_replica(&mut self, snapshot: ReplicaSnapshot<D>) -> Result<(), StoreError> {
+        if self.role != StoreRole::Replica {
+            return Err(StoreError::NotAReplica);
+        }
+        if state_digest::<D>(&snapshot.state) != snapshot.state_digest {
+            return Err(StoreError::ReplicationDiverged {
+                revision: snapshot.revision,
+            });
+        }
+        self.main_state = snapshot.state;
+        self.main_computed = D::compute(&self.main_state);
+        self.revision = snapshot.revision;
+        self.hlc.merge(snapshot.hlc);
+        self.publish_snapshot();
+        info!(revision = self.revision.0, "replica reset from snapshot");
+        Ok(())
+    }
+
     fn handle_approval_challenge(
         &mut self,
         approver_user_id: &str,
         branch_id: BranchId,
     ) -> Result<Option<ApprovalChallenge>, StoreError> {
+        self.ensure_primary()?;
         let branch = self
             .shadow_branches
             .get(&branch_id)
@@ -899,6 +1117,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         expected_base_revision: Option<Revision>,
         attestation: Option<&ApprovalAttestation>,
     ) -> Result<DispatchOutcome<D>, StoreError> {
+        self.ensure_primary()?;
         let branch = self
             .shadow_branches
             .get(&branch_id)
@@ -941,10 +1160,23 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         }
 
         // 原子的コミット：Main ポインタを O(1) で差し替え
+        let prev_revision = self.revision;
+        let mut merged_actions = branch.action_log.clone();
+        if let Some(pending) = &branch.pending_effect {
+            merged_actions.push(pending.trigger_action.clone());
+        }
         self.main_state = branch.draft_state;
         self.main_computed = branch.draft_computed;
         self.revision = self.revision.next();
         self.hlc.tick();
+        self.emit_replication(
+            prev_revision,
+            MainChange::BranchMerged {
+                branch_id,
+                approver: approver_user_id.to_string(),
+                actions: merged_actions,
+            },
+        );
         self.shadow_branches.remove(&branch_id);
         self.approval_nonces.remove(&branch_id);
 
@@ -980,6 +1212,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         user_id: &str,
         branch_id: BranchId,
     ) -> Result<DispatchOutcome<D>, StoreError> {
+        self.ensure_primary()?;
         let removed = self.shadow_branches.remove(&branch_id);
         self.approval_nonces.remove(&branch_id);
         if removed.is_none() {
@@ -1001,10 +1234,18 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         self.running_effects.remove(&effect_id);
         match result {
             Ok(effect_result) => {
-                self.main_state = D::apply_effect_result(&self.main_state, effect_result);
+                let prev_revision = self.revision;
+                self.main_state = D::apply_effect_result(&self.main_state, effect_result.clone());
                 self.main_computed = D::compute(&self.main_state);
                 self.revision = self.revision.next();
                 self.hlc.tick();
+                self.emit_replication(
+                    prev_revision,
+                    MainChange::EffectApplied {
+                        effect_id,
+                        result: effect_result,
+                    },
+                );
                 self.auto_rebase_all();
                 self.publish_snapshot();
                 let _ = self.events_tx.send(StoreEvent::EffectCompleted {
@@ -1301,4 +1542,14 @@ fn build_challenge<D: StateDomain>(
         summary: pending.summary.clone(),
         payload_digest: ApprovalChallenge::payload_digest(&[&effect, &diff]),
     })
+}
+
+/// Main 状態のダイジェスト（シリアライズ表現の SHA-256、ADR-0044）。
+/// 状態は順序付きコンテナで構成されるため、同じ状態は同じバイト列になる。
+fn state_digest<D: StateDomain>(state: &D::State) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    // シリアライズに失敗する状態は複製できないが、ダイジェストは空入力として扱い
+    // （食い違いはレプリカ側で検出される）、イベントループを止めない
+    let bytes = serde_json::to_vec(state).unwrap_or_default();
+    Sha256::digest(bytes).into()
 }

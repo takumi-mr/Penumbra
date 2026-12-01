@@ -8,6 +8,7 @@
 pub use penumbra_capability::SideEffectLevel;
 
 pub mod core_types;
+pub mod replication;
 pub mod risk;
 pub mod runtime_model;
 
@@ -15,6 +16,7 @@ pub use core_types::{
     ActionMeta, DiffEntry, DiffKind, HlcTimestamp, McpToolSpec, Revision, StateDiff, StateDomain,
     TransitionOutput, ViewNodeIr,
 };
+pub use replication::{MainChange, ReplicaApply, ReplicaSnapshot, ReplicationDelta, StoreRole};
 pub use risk::{
     RiskAssessment, RiskDecision, RiskEvalContext, RiskEvaluator, RiskFactor, RiskPolicy,
 };

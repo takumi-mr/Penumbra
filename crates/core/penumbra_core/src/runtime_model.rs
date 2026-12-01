@@ -362,6 +362,17 @@ pub enum StoreError {
     AttestationRequired(BranchId),
     #[error("approval attestation rejected: {0}")]
     AttestationRejected(String),
+    #[error("this store is a read-only replica; changes must be made on the primary")]
+    ReadOnlyReplica,
+    #[error("replication is only accepted by a replica store")]
+    NotAReplica,
+    #[error("replication gap: replica is at {expected:?} but the delta starts at {received:?}")]
+    ReplicationGap {
+        expected: Revision,
+        received: Revision,
+    },
+    #[error("replica diverged from the primary at {revision:?} (state digest mismatch)")]
+    ReplicationDiverged { revision: Revision },
     #[error("action denied by dynamic risk policy (score={score}): {reason}")]
     RiskPolicyDenied { score: u8, reason: String },
     #[error("store event loop has shut down")]
