@@ -51,3 +51,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0042](0042-drm-kms-output-and-libinput-physical-input.md) | DRM/KMS output by CPU copy and libinput physical input in the HAL | Accepted |
 | [0043](0043-syscall-lockdown-for-the-kms-session.md) | Syscall lockdown for the DRM/KMS session | Accepted |
 | [0044](0044-edge-primary-main-replication-log.md) | Edge-primary replication of Main as an HLC-stamped action log | Accepted |
+| [0045](0045-quic-state-sync-service.md) | StateSyncService over QUIC streams with Protobuf framing and pinned mutual TLS | Accepted |
