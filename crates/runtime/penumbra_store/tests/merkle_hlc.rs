@@ -105,7 +105,7 @@ async fn backlog_catchup_without_snapshot() {
     let a = primary.merkle_index();
     let b = replica.merkle_index();
     assert_eq!(a.root(), b.root());
-    assert!(a.diff(&b).is_empty());
+    assert_eq!(a.diff(&b).changed.len() + a.diff(&b).removed.len(), 0);
 
     // 追加分だけを後から取り出せる（増分追いつき）
     let after = replica.snapshot().revision;
@@ -209,10 +209,10 @@ async fn merge_remote_superseded_by_newer_local() {
         .await
         .expect("merge");
 
-    assert!(report.applied.is_empty(), "superseded by local");
+    assert_eq!(report.applied.len(), 0, "superseded by local");
     assert_eq!(report.superseded.len(), 1);
     assert_eq!(report.superseded[0].resource, "/workspace/tasks/T-9");
-    assert!(report.escalated.is_empty());
+    assert_eq!(report.escalated.len(), 0);
     // Main はローカルの書き込みのまま
     let snap = primary.snapshot();
     let task = snap.main_state.tasks.get("T-9").expect("task");
@@ -284,8 +284,8 @@ async fn merge_remote_escalates_irreversible() {
         .expect("merge");
 
     // Irreversible は人間の承認へ：Main は変わらない
-    assert!(report.applied.is_empty());
-    assert!(report.superseded.is_empty());
+    assert_eq!(report.applied.len(), 0);
+    assert_eq!(report.superseded.len(), 0);
     assert_eq!(report.escalated.len(), 1);
     assert_eq!(primary.snapshot().revision, Revision(0));
 }

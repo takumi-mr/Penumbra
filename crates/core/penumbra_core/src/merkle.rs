@@ -284,7 +284,7 @@ mod tests {
         let b = MerkleIndex::build(Vec::new());
         assert_eq!(a.root(), b.root());
         assert_eq!(a.root(), empty_root());
-        assert!(a.diff(&b).is_empty());
+        assert_eq!(a.diff(&b).changed.len() + a.diff(&b).removed.len(), 0);
     }
 
     #[test]
@@ -325,7 +325,7 @@ mod tests {
         assert_eq!(changed_keys, ["b", "d"]);
         assert_eq!(diff.removed, ["c"]);
         let none = a.diff(&a);
-        assert!(none.is_empty());
+        assert_eq!(none.changed.len() + none.removed.len(), 0);
     }
 
     #[test]

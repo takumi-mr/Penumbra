@@ -337,8 +337,8 @@ mod tests {
             stamp(hlc(5, 0, 2), write("b", "early")),
         ];
         let out = resolve_concurrent::<TestDomain>(&[], remote);
-        assert!(out.superseded.is_empty());
-        assert!(out.escalated.is_empty());
+        assert_eq!(out.superseded.len(), 0);
+        assert_eq!(out.escalated.len(), 0);
         let keys: Vec<&str> = out
             .admitted
             .iter()
@@ -355,8 +355,8 @@ mod tests {
         let local = vec![local("a", hlc(20, 0, 1))];
         let remote = vec![stamp(hlc(10, 0, 2), write("a", "remote-old"))];
         let out = resolve_concurrent::<TestDomain>(&local, remote);
-        assert!(out.admitted.is_empty());
-        assert!(out.escalated.is_empty());
+        assert_eq!(out.admitted.len(), 0);
+        assert_eq!(out.escalated.len(), 0);
         assert_eq!(out.superseded.len(), 1);
         assert_eq!(out.superseded[0].resource, "/res/a");
         assert_eq!(out.superseded[0].winner.hlc, hlc(20, 0, 1));
@@ -369,7 +369,7 @@ mod tests {
         let remote = vec![stamp(hlc(10, 0, 2), write("a", "remote-new"))];
         let out = resolve_concurrent::<TestDomain>(&local, remote);
         assert_eq!(out.admitted.len(), 1);
-        assert!(out.superseded.is_empty());
+        assert_eq!(out.superseded.len(), 0);
     }
 
     #[test]
@@ -392,8 +392,8 @@ mod tests {
             TestAction::IrreversibleWrite { key: "a".into() },
         )];
         let out = resolve_concurrent::<TestDomain>(&local, remote);
-        assert!(out.admitted.is_empty());
-        assert!(out.superseded.is_empty());
+        assert_eq!(out.admitted.len(), 0);
+        assert_eq!(out.superseded.len(), 0);
         assert_eq!(out.escalated.len(), 1);
     }
 
@@ -403,7 +403,7 @@ mod tests {
         let remote = vec![stamp(hlc(10, 0, 2), write("b", "other"))];
         let out = resolve_concurrent::<TestDomain>(&local, remote);
         assert_eq!(out.admitted.len(), 1);
-        assert!(out.superseded.is_empty());
+        assert_eq!(out.superseded.len(), 0);
     }
 
     #[test]
