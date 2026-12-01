@@ -67,3 +67,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0058](0058-ast-semantic-merge-with-tree-sitter.md) | AST semantic merge for Rust sources with Tree-sitter | Accepted |
 | [0059](0059-native-version-history-with-git-protocol-interop.md) | Native version history in the core, with Git as an external protocol | Proposed |
 | [0060](0060-hybrid-sandbox-hardware-microvm-with-wasm-fallback.md) | Hybrid sandboxing: hardware-virtualized microVMs first, pure Wasm as the portable tier | Proposed |
+| [0061](0061-delegated-approval-to-supervisor-agents.md) | Delegating branch approval to supervisor agents, within bounds the human sets | Proposed |
