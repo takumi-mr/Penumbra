@@ -6,6 +6,7 @@ use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
 use penumbra_hal::signer::SoftwareSigner;
 use penumbra_lockdown::{LockdownError, LockdownMode, LockdownPolicy};
 use penumbra_mcp::McpRouter;
+#[cfg(feature = "shell")]
 use penumbra_shell::run_mini_app_window;
 use penumbra_store::{OsCoreStore, StoreConfig};
 use penumbra_wasm::sandbox::{GuestRunConfig, WasmSandboxEngine, WasmSandboxError};
@@ -14,10 +15,33 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
+mod init;
+
 /// `RUST_LOG` 未指定時のログフィルタ。`penumbrad` とリポジトリ内の全クレートを `info` で出力する。
 const DEFAULT_LOG_FILTER: &str = "penumbrad=info,penumbra_capability=info,penumbra_core=info,penumbra_store=info,penumbra_mcp=info,penumbra_wasm=info,penumbra_console=info,penumbra_shell=info,penumbra_net=info,penumbra_vfs=info,penumbra_lockdown=info";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // PID 1（initramfs の /init）なら、封鎖より前に疑似ファイルシステムをマウントする（ADR-0046）
+    let pid1 = init::is_pid1();
+    if pid1 {
+        if let Err(e) = init::prepare() {
+            init::fatal(e);
+        }
+    }
+
+    let result = run();
+    if pid1 {
+        // PID 1 は終了できないので、結果を表示して電源を切る
+        match &result {
+            Ok(()) => println!("penumbrad (PID 1): finished; powering off"),
+            Err(e) => eprintln!("penumbrad (PID 1): {e}; powering off"),
+        }
+        init::power_off();
+    }
+    result
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     let is_mcp_stdio = args.iter().any(|a| a == "--mcp-stdio");
 
@@ -48,10 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let kms_devices = if is_kms {
         match open_kms_devices(&args) {
             Ok(devices) => Some(devices),
-            Err(e) => {
-                eprintln!("penumbrad: --kms: {e}");
-                std::process::exit(2);
-            }
+            Err(e) => init::fatal(format_args!("--kms: {e}")),
         }
     } else {
         None
@@ -63,24 +84,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         // tokio ランタイム（ワーカースレッド）と GPU ドライバの読み込みより前に適用する必要がある。
         // KMS モードはデバイスと GPU ドライバのパスだけを許可し、それ以外はファイルアクセス全面禁止。
-        let policy = if is_kms {
-            LockdownPolicy::display_session
-        } else {
-            LockdownPolicy::deny_all_filesystem
+        // PID 1 は処理の終わりに電源を切るため、電源オフだけを許可する（ADR-0046）
+        let policy = |mode| {
+            let policy = if is_kms {
+                LockdownPolicy::display_session(mode)
+            } else {
+                LockdownPolicy::deny_all_filesystem(mode)
+            };
+            if init::is_pid1() {
+                policy.with_power_off()
+            } else {
+                policy
+            }
         };
         if let Err(e) = lockdown_mode(&args).and_then(|mode| apply_lockdown(&policy(mode))) {
-            eprintln!("penumbrad: {e}");
-            std::process::exit(2);
+            init::fatal(e);
         }
     }
 
-    let signer = match dev_signer(&args) {
-        Ok(signer) => signer,
-        Err(e) => {
-            eprintln!("penumbrad: {e}");
-            std::process::exit(2);
-        }
-    };
+    let signer = dev_signer(&args).unwrap_or_else(|e| init::fatal(e));
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(worker_threads)
@@ -88,8 +110,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
 
     if is_mini_app {
-        run_mini_app_window(&rt, signer)?;
-        return Ok(());
+        return run_mini_app(&rt, signer);
     }
     if let Some(devices) = kms_devices {
         return run_kms(&rt, signer, devices);
@@ -133,16 +154,35 @@ fn lockdown_mode(args: &[String]) -> Result<LockdownMode, LockdownError> {
     arg_value(args, "--lockdown").map_or(Ok(LockdownMode::default()), |m| m.parse())
 }
 
-/// DRM/KMS 全画面モードの表示・入力デバイス（ADR-0042）。Linux 以外では値を作れない。
-#[cfg(target_os = "linux")]
+/// ウィンドウモードのミニアプリ（`shell` feature）。
+#[cfg(feature = "shell")]
+fn run_mini_app(
+    rt: &tokio::runtime::Runtime,
+    signer: Option<Arc<dyn ApprovalSigner>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    run_mini_app_window(rt, signer)?;
+    Ok(())
+}
+
+#[cfg(not(feature = "shell"))]
+fn run_mini_app(
+    _rt: &tokio::runtime::Runtime,
+    _signer: Option<Arc<dyn ApprovalSigner>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    Err("--mini-app is not available: penumbrad was built without the `shell` feature".into())
+}
+
+/// DRM/KMS 全画面モードの表示・入力デバイス（ADR-0042）。Linux で `shell` feature が
+/// 有効なときだけ値を作れる。
+#[cfg(all(target_os = "linux", feature = "shell"))]
 type KmsDevices = penumbra_shell::kms::KmsDevices;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(all(target_os = "linux", feature = "shell")))]
 #[derive(Debug, Clone, Copy)]
 enum KmsDevices {}
 
 /// `--kms-card <path>` で出力先、`--seat <name>` で libinput の udev seat を指定して
 /// KMS モードのデバイスを開く。封鎖の前に呼ぶ（ADR-0043）。
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "shell"))]
 fn open_kms_devices(args: &[String]) -> Result<KmsDevices, String> {
     let options = penumbra_shell::kms::KmsOptions {
         card: arg_value(args, "--kms-card").map(std::path::PathBuf::from),
@@ -153,13 +193,13 @@ fn open_kms_devices(args: &[String]) -> Result<KmsDevices, String> {
     Ok(devices)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(all(target_os = "linux", feature = "shell")))]
 fn open_kms_devices(_args: &[String]) -> Result<KmsDevices, String> {
-    Err("DRM/KMS output with libinput is only available on Linux".to_string())
+    Err("DRM/KMS output needs Linux and the `shell` feature".to_string())
 }
 
 /// DRM/KMS 全画面モード（ADR-0042）を、開いておいたデバイスで実行する。
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "shell"))]
 fn run_kms(
     rt: &tokio::runtime::Runtime,
     signer: Option<Arc<dyn ApprovalSigner>>,
@@ -170,7 +210,7 @@ fn run_kms(
         .map_err(|e| format!("--kms: {e}").into())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(all(target_os = "linux", feature = "shell")))]
 fn run_kms(
     _rt: &tokio::runtime::Runtime,
     _signer: Option<Arc<dyn ApprovalSigner>>,

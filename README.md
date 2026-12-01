@@ -93,6 +93,18 @@ task mcp
 
 JSON-RPC 2.0（NDJSON）で `initialize` / `tools/list` / `tools/call` / `resources/list` / `resources/read` を受け付けます。
 
+### PID 1 イメージ（Nix・QEMU）
+
+`penumbrad` を init（PID 1）として起動する最小の Linux イメージを Nix で作れます（[ADR-0046](docs/adr/0046-pid1-image-with-nix.md)）。カーネルは `tinyconfig` に `os/kernel/penumbra.config` を重ねた最小構成、initramfs の `/init` はヘッドレス版 `penumbrad`（musl 静的バイナリ）です。PID 1 は疑似ファイルシステムをマウントしてから封鎖し、ブートデモを実行して電源を切ります。
+
+```bash
+nix build .#image                     # result/ に bzImage・initramfs.cpio・kernel.config
+nix run .                             # QEMU で起動し、シリアルコンソールに出力
+nix build .#checks.x86_64-linux.boot  # 起動検証（CI の OS Image ジョブと同じ）
+```
+
+Nix（flakes 有効）と x86_64 Linux（WSL2 可）が必要です。`/dev/kvm` があれば KVM、なければ TCG で動きます。
+
 ### DRM/KMS 全画面モード（Linux）
 
 X11 / Wayland を使わず、コンポジタの出力を KMS で直接表示し、マウス・キーボードの物理入力（libinput）だけを人間の操作として受け付けます（[ADR-0042](docs/adr/0042-drm-kms-output-and-libinput-physical-input.md)）。表示サーバーの動いていない仮想コンソール（Ctrl+Alt+F3 など）から root で起動します。

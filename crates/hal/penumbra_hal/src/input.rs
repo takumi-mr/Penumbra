@@ -88,10 +88,10 @@ pub trait InputSource {
     fn poll_events(&mut self, timeout: Option<Duration>) -> io::Result<Vec<InputEvent>>;
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "kms"))]
 pub use libinput_backend::LibinputSource;
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "kms"))]
 mod libinput_backend {
     use super::{InputEvent, InputSource, KeyCode, PointerButton};
     use input::event::keyboard::{KeyState, KeyboardEventTrait};

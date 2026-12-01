@@ -172,6 +172,7 @@ mod linux {
             mode: LockdownMode::BestEffort,
             read_only_paths: vec![dir.join("ro")],
             read_write_paths: vec![dir.join("rw")],
+            allow_power_off: false,
         });
 
         // 読み取り専用パス：読めるが書けない
