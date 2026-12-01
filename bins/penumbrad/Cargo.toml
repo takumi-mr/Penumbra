@@ -17,6 +17,8 @@ penumbra_lockdown = { path = "../../crates/platform/penumbra_lockdown" }
 penumbra_mcp = { path = "../../crates/mcp/penumbra_mcp" }
 penumbra_shell = { path = "../../crates/ui/penumbra_shell", optional = true }
 penumbra_store = { path = "../../crates/runtime/penumbra_store" }
+penumbra_sync = { path = "../../crates/net/penumbra_sync", optional = true }
+penumbra_vfs = { path = "../../crates/domains/penumbra_vfs", optional = true }
 penumbra_wasm = { path = "../../crates/sandbox/penumbra_wasm" }
 tokio.workspace = true
 tokio-util.workspace = true
@@ -26,8 +28,11 @@ tracing-subscriber.workspace = true
 [features]
 # `shell`: ウィンドウモード（--mini-app）と DRM/KMS モード（--kms）。GPU・winit・libinput に依存する。
 # 無効にするとヘッドレスのみになり、C ライブラリなしの静的バイナリ（PID 1 イメージ）を作れる（ADR-0046）。
-default = ["shell"]
+default = ["shell", "sync"]
 shell = ["dep:penumbra_shell"]
+# `sync`: エッジ・クラウド同期（--sync-listen / --sync-connect、ADR-0053）。QUIC（quinn）と TLS（rustls）に依存する。
+# PID 1 イメージは既定の機能を外してビルドするため含まない（ADR-0050）。
+sync = ["dep:penumbra_sync", "dep:penumbra_vfs", "penumbra_hal_net/quic"]
 
 [dev-dependencies]
 penumbra_shell = { path = "../../crates/ui/penumbra_shell" }

@@ -16,9 +16,11 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 mod init;
+#[cfg(feature = "sync")]
+mod sync;
 
 /// `RUST_LOG` 未指定時のログフィルタ。`penumbrad` とリポジトリ内の全クレートを `info` で出力する。
-const DEFAULT_LOG_FILTER: &str = "penumbrad=info,penumbra_capability=info,penumbra_core=info,penumbra_store=info,penumbra_mcp=info,penumbra_wasm=info,penumbra_console=info,penumbra_shell=info,penumbra_net=info,penumbra_vfs=info,penumbra_lockdown=info";
+const DEFAULT_LOG_FILTER: &str = "penumbrad=info,penumbra_capability=info,penumbra_core=info,penumbra_store=info,penumbra_mcp=info,penumbra_wasm=info,penumbra_console=info,penumbra_shell=info,penumbra_net=info,penumbra_vfs=info,penumbra_lockdown=info,penumbra_sync=info";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // PID 1（initramfs の /init）なら、封鎖より前に疑似ファイルシステムをマウントする（ADR-0046）
@@ -63,6 +65,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .init();
     }
 
+    // 同期モードの身元とストレージは封鎖の前に開く（ADR-0053）
+    let sync_setup = sync_setup(&args).unwrap_or_else(|e| init::fatal(e));
+    if sync_setup.as_ref().is_some_and(SyncSetup::show_fingerprint) {
+        return Ok(());
+    }
+    let sync_paths = sync_setup
+        .as_ref()
+        .map(SyncSetup::read_write_paths)
+        .unwrap_or_default();
+
     // 封鎖後は /proc・/sys（cgroup の CPU 上限など）を読めないため、ワーカー数は先に決める
     let worker_threads = std::thread::available_parallelism().map_or(1, usize::from);
     let is_mini_app = args.iter().any(|a| a == "--mini-app");
@@ -86,11 +98,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // KMS モードはデバイスと GPU ドライバのパスだけを許可し、それ以外はファイルアクセス全面禁止。
         // PID 1 は処理の終わりに電源を切るため、電源オフだけを許可する（ADR-0046）
         let policy = |mode| {
-            let policy = if is_kms {
+            let mut policy = if is_kms {
                 LockdownPolicy::display_session(mode)
             } else {
                 LockdownPolicy::deny_all_filesystem(mode)
             };
+            // 同期のエッジがマウントする --vfs-root だけは読み書きを許可する
+            policy.read_write_paths.extend(sync_paths.iter().cloned());
             if init::is_pid1() {
                 policy.with_power_off()
             } else {
@@ -117,7 +131,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     rt.block_on(async move {
-        if is_mcp_stdio {
+        if let Some(setup) = sync_setup {
+            let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
+            let approval_addr =
+                arg_value(&args, "--approval-addr").unwrap_or_else(|| "127.0.0.1:0".to_string());
+            run_sync(setup, user_id, approval_addr, signer).await
+        } else if is_mcp_stdio {
             let approval_addr =
                 arg_value(&args, "--approval-addr").unwrap_or_else(|| "127.0.0.1:0".to_string());
             let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
@@ -136,7 +155,64 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     })
 }
 
-fn arg_value(args: &[String], flag: &str) -> Option<String> {
+#[cfg(feature = "sync")]
+use sync::SyncSetup;
+
+#[cfg(feature = "sync")]
+fn sync_setup(args: &[String]) -> Result<Option<SyncSetup>, String> {
+    SyncSetup::from_args(args)
+}
+
+#[cfg(feature = "sync")]
+async fn run_sync(
+    setup: SyncSetup,
+    user_id: String,
+    approval_addr: String,
+    signer: Option<Arc<dyn ApprovalSigner>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    setup.run(user_id, approval_addr, signer).await
+}
+
+/// `sync` feature なしのビルド（PID 1 イメージなど）では同期モードを使えない。
+#[cfg(not(feature = "sync"))]
+#[derive(Debug)]
+enum SyncSetup {}
+
+#[cfg(not(feature = "sync"))]
+impl SyncSetup {
+    fn show_fingerprint(&self) -> bool {
+        match *self {}
+    }
+
+    fn read_write_paths(&self) -> Vec<std::path::PathBuf> {
+        match *self {}
+    }
+}
+
+#[cfg(not(feature = "sync"))]
+fn sync_setup(args: &[String]) -> Result<Option<SyncSetup>, String> {
+    if args.iter().any(|a| a.starts_with("--sync-")) {
+        Err("sync is not available: penumbrad was built without the `sync` feature".into())
+    } else {
+        Ok(None)
+    }
+}
+
+#[cfg(not(feature = "sync"))]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the setup is uninhabited without the sync feature"
+)]
+fn run_sync(
+    setup: SyncSetup,
+    _user_id: String,
+    _approval_addr: String,
+    _signer: Option<Arc<dyn ApprovalSigner>>,
+) -> std::future::Ready<Result<(), Box<dyn std::error::Error>>> {
+    match setup {}
+}
+
+pub(crate) fn arg_value(args: &[String], flag: &str) -> Option<String> {
     args.windows(2)
         .find(|pair| pair[0] == flag)
         .map(|pair| pair[1].clone())
@@ -239,7 +315,10 @@ fn dev_signer(args: &[String]) -> Result<Option<Arc<dyn ApprovalSigner>>, String
 }
 
 /// 承認者 `approver` の署名デバイスを登録したストア設定。
-fn store_config(approver: &str, signer: Option<&Arc<dyn ApprovalSigner>>) -> StoreConfig {
+pub(crate) fn store_config(
+    approver: &str,
+    signer: Option<&Arc<dyn ApprovalSigner>>,
+) -> StoreConfig {
     let mut approval_devices = DeviceRegistry::new();
     if let Some(signer) = signer {
         approval_devices

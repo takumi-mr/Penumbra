@@ -59,3 +59,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0050](0050-transport-capability-crates.md) | Reach the network only through a granted transport, with the host sockets in a platform crate | Accepted |
 | [0051](0051-replicate-bulk-state-with-snapshots.md) | Carry the state that serde leaves out alongside replication snapshots (VFS blobs) | Accepted |
 | [0052](0052-sync-keep-alive-and-reconnection.md) | Detect dead sync links with QUIC keep-alive and reconnect them automatically | Accepted |
+| [0053](0053-penumbrad-sync-modes-and-node-identity.md) | penumbrad sync modes with a persistent node identity | Accepted |

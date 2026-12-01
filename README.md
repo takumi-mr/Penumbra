@@ -57,7 +57,7 @@ Penumbra/
 │   ├── hal/penumbra_hal_net/          # ホストのネットワーク（TCP・QUIC 用 UDP、プラットフォームのクレート、ADR-0050）
 │   └── os_ui_macros/                  # Dual Projection Procedural Macro
 └── bins/
-    └── penumbrad/                     # 統合バイナリ（ブートデモ・--mcp-stdio・承認コンソール・ミニアプリ）
+    └── penumbrad/                     # 統合バイナリ（ブートデモ・--mcp-stdio・承認コンソール・ミニアプリ・エッジ/クラウド同期）
         ├── src/main.rs
         └── tests/it/                  # クロスクレート統合テスト（単一バイナリ。純粋テストは各クレートの tests/ に配置）
 ```
@@ -95,6 +95,25 @@ task mcp
 
 JSON-RPC 2.0（NDJSON）で `initialize` / `tools/list` / `tools/call` / `resources/list` / `resources/read` を受け付けます。
 
+### エッジ・クラウド同期（QUIC）
+
+2 つの `penumbrad` の間で VFS を複製します（[ADR-0053](docs/adr/0053-penumbrad-sync-modes-and-node-identity.md)）。エッジが Main を持つプライマリ、クラウドは読み取り専用のレプリカで、証明書ピン留めの相互 TLS でつなぎ、切れたら自動で再接続します。
+
+```bash
+# 1. それぞれの身元（秘密鍵を含む。0600 で作成）を作り、フィンガープリントを交換する
+penumbrad --sync-identity ~/.penumbra/edge.id  --sync-fingerprint   # → EDGE_FP
+penumbrad --sync-identity ~/.penumbra/cloud.id --sync-fingerprint   # → CLOUD_FP
+
+# 2. クラウド（レプリカ）
+penumbrad --sync-listen 0.0.0.0:4433 --sync-identity ~/.penumbra/cloud.id --sync-peer EDGE_FP
+
+# 3. エッジ（プライマリ）。--vfs-root のディレクトリだけを読み書きできる状態で封鎖してマウントする
+penumbrad --sync-connect 192.0.2.10:4433 --sync-identity ~/.penumbra/edge.id --sync-peer CLOUD_FP \
+  --vfs-root /home/me/project
+```
+
+エッジはクラウド AI のブランチを承認するためのループバックの承認コンソールも開きます（接続コマンドを表示）。アドレスは IP アドレスで指定します。PID 1 イメージ（`--no-default-features`）には含まれません。
+
 ### PID 1 イメージ（Nix・QEMU）
 
 `penumbrad` を init（PID 1）として起動する最小の Linux イメージを Nix で作れます（[ADR-0046](docs/adr/0046-pid1-image-with-nix.md)）。カーネルは `tinyconfig` に `os/kernel/penumbra.config` を重ねた最小構成、initramfs の `/init` はヘッドレス版 `penumbrad`（musl 静的バイナリ）です。PID 1 は疑似ファイルシステムをマウントしてから封鎖し、ブートデモを実行して電源を切ります。
@@ -127,13 +146,15 @@ sudo ./target/debug/penumbrad --kms --kms-card /dev/dri/card1      # 出力先�
 
 ### システムコール封鎖（Linux）
 
-ヘッドレスモード（ブートデモ・`--mcp-stdio`・`--interactive`・`--approve-console`）は、tokio ランタイムを起動する前に自プロセスを封鎖します（[ADR-0040](docs/adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)）。Landlock でファイルシステムアクセスを全面禁止し、seccomp-bpf で `exec`・`ptrace`・名前空間・マウントなどを拒否します。
+ヘッドレスモード（ブートデモ・`--mcp-stdio`・`--interactive`・`--approve-console`・`--sync-listen`・`--sync-connect`）は、tokio ランタイムを起動する前に自プロセスを封鎖します（[ADR-0040](docs/adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)）。Landlock でファイルシステムアクセスを全面禁止し、seccomp-bpf で `exec`・`ptrace`・名前空間・マウントなどを拒否します。
 
 | オプション | 動作 |
 | :-- | :-- |
 | （指定なし）/ `--lockdown=best-effort` | カーネルが対応する範囲で適用し、未対応の機能は警告ログに出す |
 | `--lockdown=strict` | Landlock（ABI v3 以上）と seccomp を両方適用できなければ起動しない |
 | `--no-lockdown` / `--lockdown=off` | 封鎖しない（デバッグ用） |
+
+同期のエッジは `--vfs-root` のディレクトリだけを読み書きできます（身元のファイルは封鎖の前に読み込みます）。
 
 `--kms`（DRM/KMS 全画面モード）も封鎖されます。表示・入力デバイスを開いてから封鎖し、`/dev/dri`・`/dev/input` の読み書きと GPU ドライバ・Vulkan 設定の読み取りだけを許可します（[ADR-0043](docs/adr/0043-syscall-lockdown-for-the-kms-session.md)）。GPU ドライバが読み込めない場合は `--no-lockdown` で切り分けてください。
 
