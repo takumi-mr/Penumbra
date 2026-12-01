@@ -57,7 +57,11 @@ service PaymentService {
 "#;
 
 fn test_authority() -> CapabilityAuthority {
-    CapabilityAuthority::new("penumbra-kernel", [0x42u8; 32])
+    CapabilityAuthority::new(
+        "penumbra-kernel",
+        [0x42u8; 32],
+        penumbra_capability::env::Environment::deterministic(1, 1_700_000_000_000).0,
+    )
 }
 
 fn build_payment_policy() -> L7PolicyEngine {

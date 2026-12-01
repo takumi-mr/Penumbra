@@ -79,7 +79,10 @@ fn full_workspace_manifest(subject: &str) -> CapabilityManifest {
     ignore = "requires tokio multi-thread runtime unsupported under Miri"
 )]
 async fn shadow_branch_isolation_auto_rebase_and_conflict_detection() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
     let mut events = store.subscribe_events();
     let token = auth.approve_manifest(&full_workspace_manifest("ai-1"));
@@ -191,7 +194,10 @@ async fn shadow_branch_isolation_auto_rebase_and_conflict_detection() {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio timer/runtime unsupported under Miri")]
 async fn approve_commits_atomically_and_runs_async_effect_while_reject_rolls_back() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (config, signer) = attested_config("human-1");
     let (store, handle) =
         OsCoreStore::<WorkspaceDomain>::spawn_with_config(auth.clone(), 1, 128, config);
@@ -287,7 +293,10 @@ async fn approve_commits_atomically_and_runs_async_effect_while_reject_rolls_bac
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn dual_projection_guarantees_ui_and_mcp_guard_equivalence() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
     let full_token = auth.approve_manifest(&full_workspace_manifest("ai-dual"));
 
@@ -357,7 +366,10 @@ async fn dual_projection_guarantees_ui_and_mcp_guard_equivalence() {
     ignore = "requires Cranelift JIT/Wasmtime unsupported under Miri"
 )]
 async fn wasm_sandbox_capability_confinement_aot_and_fuel_limit() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
     let sandbox = WasmSandboxEngine::new().unwrap();
 
@@ -476,7 +488,10 @@ async fn wasm_sandbox_capability_confinement_aot_and_fuel_limit() {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn mcp_router_jsonrpc_dynamic_filtering_and_tool_call() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
     let router = McpRouter::new(store.clone());
 
@@ -560,7 +575,10 @@ async fn mcp_router_jsonrpc_dynamic_filtering_and_tool_call() {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn dynamic_risk_escalation_freezes_reversible_and_denies_extreme_risk() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let mut policy = RiskPolicy {
         sensitive_resource_prefixes: vec!["/workspace/lock".to_string()],
         escalate_threshold: 55,
@@ -758,7 +776,10 @@ async fn cli_approval_console_end_to_end_mcp_to_tcp_approval_and_effect() {
         .expect("timed out waiting for console output")
     }
 
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (config, signer) = attested_config("takumi");
     let (store, store_handle) =
         OsCoreStore::<WorkspaceDomain>::spawn_with_config(auth.clone(), 1, 128, config);
@@ -914,7 +935,10 @@ async fn cli_approval_console_end_to_end_mcp_to_tcp_approval_and_effect() {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn layout_engine_integrates_with_live_store_dual_projection_and_approval_click() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (config, signer) = attested_config("takumi");
     let (store, store_handle) =
         OsCoreStore::<WorkspaceDomain>::spawn_with_config(auth.clone(), 1, 128, config);
@@ -1001,7 +1025,10 @@ async fn layout_engine_integrates_with_live_store_dual_projection_and_approval_c
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn scene_ir_pipeline_end_to_end_from_store_to_gpu_instance_bytes() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (config, signer) = attested_config("takumi");
     let (store, store_handle) =
         OsCoreStore::<WorkspaceDomain>::spawn_with_config(auth.clone(), 1, 128, config);
@@ -1111,7 +1138,10 @@ async fn wgpu_headless_compositor_renders_3_layers_and_secure_chrome_border() {
         Err(err) => panic!("unexpected wgpu headless initialization error: {err}"),
     };
 
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (config, signer) = attested_config("takumi");
     let (store, store_handle) =
         OsCoreStore::<WorkspaceDomain>::spawn_with_config(auth.clone(), 1, 128, config);
@@ -1522,7 +1552,10 @@ impl EffectExecutor for DeployDomain {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn ui_component_macro_end_to_end_with_store_mcp_rebase_and_scene_ir() {
-    let authority = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let authority = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (config, signer) = attested_config("takumi");
     let (store, store_handle) =
         OsCoreStore::<DeployDomain>::spawn_with_config(authority.clone(), 1, 64, config);

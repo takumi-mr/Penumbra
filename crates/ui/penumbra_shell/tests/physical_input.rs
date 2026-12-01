@@ -124,7 +124,7 @@ fn snapshot_with(branches: &[(u128, BranchStatus)]) -> Snapshot<WorkspaceDomain>
     }
     Snapshot {
         revision: Revision(0),
-        hlc: HlcTimestamp::new(1),
+        hlc: HlcTimestamp::new(1, 1_700_000_000_000),
         main_state: state,
         main_computed: computed,
         shadow_branches,

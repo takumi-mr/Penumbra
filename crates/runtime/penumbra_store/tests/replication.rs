@@ -28,7 +28,10 @@ struct Pair {
 
 impl Pair {
     fn boot() -> Self {
-        let auth = Arc::new(CapabilityAuthority::new_ephemeral("edge"));
+        let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+            "edge",
+            penumbra_hal::env::system(),
+        ));
         let signer = SoftwareSigner::generate().expect("signer");
         let mut approval_devices = DeviceRegistry::new();
         approval_devices
@@ -98,7 +101,10 @@ impl Pair {
 }
 
 fn spawn_replica() -> StoreHandle<WorkspaceDomain> {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("cloud"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "cloud",
+        penumbra_hal::env::system(),
+    ));
     OsCoreStore::<WorkspaceDomain>::spawn_with_config(
         auth,
         2,
@@ -268,7 +274,10 @@ async fn irreversible_effects_run_only_on_the_primary_and_their_results_replicat
 #[cfg_attr(miri, ignore = "requires tokio runtime")]
 async fn replica_refuses_local_changes() {
     let pair = Pair::boot();
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("cloud"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "cloud",
+        penumbra_hal::env::system(),
+    ));
     let token = auth.approve_manifest(&CapabilityManifest {
         task_name: "cloud agent".to_string(),
         justification: "must not write to a replica".to_string(),
@@ -293,7 +302,7 @@ async fn replica_refuses_local_changes() {
             .await,
         Err(StoreError::ReadOnlyReplica)
     ));
-    let missing = penumbra_core::runtime_model::BranchId::new();
+    let missing = penumbra_core::runtime_model::BranchId::random(&penumbra_hal::env::OsEntropy);
     assert!(matches!(
         pair.replica.approve_branch("mallory", missing, None).await,
         Err(StoreError::ReadOnlyReplica)

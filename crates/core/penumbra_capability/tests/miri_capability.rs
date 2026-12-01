@@ -1,5 +1,6 @@
 //! Capability 層の Miri 検証（HMAC チェーンと単調縮小委譲）。
 
+use penumbra_capability::env::Environment;
 use penumbra_capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityError, CapabilityManifest, Caveat,
     SideEffectLevel,
@@ -8,7 +9,11 @@ use std::collections::BTreeSet;
 
 #[test]
 fn miri_capability_hmac_chain_and_monotonic_attenuation() {
-    let auth = CapabilityAuthority::new("miri-kernel", [0x5Au8; 32]);
+    let auth = CapabilityAuthority::new(
+        "miri-kernel",
+        [0x5Au8; 32],
+        Environment::deterministic(1, 1_700_000_000_000).0,
+    );
     let token = auth.mint(
         "agent-alpha",
         BTreeSet::from([

@@ -6,12 +6,14 @@
 //! 非同期ランタイム・I/O・描画系に依存しない（ADR-0030）。
 
 pub mod attestation;
+pub mod env;
+
+use crate::env::Environment;
 
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use std::collections::BTreeSet;
-use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -288,6 +290,8 @@ impl CapabilityManifest {
 pub struct CapabilityAuthority {
     issuer: String,
     root_secret: [u8; 32],
+    /// 発行時刻・トークン ID に使う時計と乱数源（ADR-0048）。
+    env: Environment,
 }
 
 impl std::fmt::Debug for CapabilityAuthority {
@@ -295,31 +299,36 @@ impl std::fmt::Debug for CapabilityAuthority {
         f.debug_struct("CapabilityAuthority")
             .field("issuer", &self.issuer)
             .field("root_secret", &"<redacted>")
-            .finish()
+            // 環境（乱数源の状態など）は出力しない
+            .finish_non_exhaustive()
     }
 }
 
 impl CapabilityAuthority {
-    pub fn new(issuer: impl Into<String>, root_secret: [u8; 32]) -> Self {
+    pub fn new(issuer: impl Into<String>, root_secret: [u8; 32], env: Environment) -> Self {
         Self {
             issuer: issuer.into(),
             root_secret,
+            env,
         }
     }
 
-    /// 起動時ランダムシークレットで新しいオーソリティを生成する。
-    pub fn new_ephemeral(issuer: impl Into<String>) -> Self {
+    /// `env` の乱数源から 256 ビットのルートシークレットを作り、新しいオーソリティを生成する。
+    pub fn new_ephemeral(issuer: impl Into<String>, env: Environment) -> Self {
         let mut secret = [0u8; 32];
-        let u1 = Uuid::new_v4();
-        let u2 = Uuid::new_v4();
-        secret[..16].copy_from_slice(u1.as_bytes());
-        secret[16..].copy_from_slice(u2.as_bytes());
-        Self::new(issuer, secret)
+        env.entropy.fill(&mut secret);
+        Self::new(issuer, secret, env)
+    }
+
+    /// このオーソリティの時計と乱数源。ストアなど同じ信頼の起点を共有する層が使う。
+    #[must_use]
+    pub fn environment(&self) -> &Environment {
+        &self.env
     }
 
     /// マニフェストを承認し、署名済みルート `CapabilityToken` を発行する。
     pub fn approve_manifest(&self, manifest: &CapabilityManifest) -> CapabilityToken {
-        let now_ms = current_time_ms();
+        let now_ms = self.env.now_ms();
         self.mint(
             manifest.requested_subject.clone(),
             manifest.requested_actions.clone(),
@@ -340,9 +349,9 @@ impl CapabilityAuthority {
         expires_at_ms: u64,
         max_effect_budget: u32,
     ) -> CapabilityToken {
-        let now_ms = current_time_ms();
+        let now_ms = self.env.now_ms();
         let mut token = CapabilityToken {
-            id: Uuid::new_v4(),
+            id: self.env.random_uuid(),
             issuer: self.issuer.clone(),
             subject: subject.into(),
             issued_at_ms: now_ms,
@@ -431,12 +440,6 @@ impl CapabilityAuthority {
 
         Ok(grant)
     }
-}
-
-pub fn current_time_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
 }
 
 fn compute_base_mac(secret: &[u8; 32], token: &CapabilityToken) -> Vec<u8> {

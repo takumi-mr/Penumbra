@@ -16,6 +16,7 @@ tokio.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
+penumbra_hal = { path = "../../hal/penumbra_hal", default-features = false }
 penumbra_capability = { path = "../../core/penumbra_capability" }
 penumbra_demo = { path = "../../domains/penumbra_demo" }
 penumbra_lockdown = { path = "../../platform/penumbra_lockdown" }

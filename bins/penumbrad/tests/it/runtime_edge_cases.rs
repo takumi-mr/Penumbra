@@ -35,7 +35,10 @@ fn manifest(subject: &str, max_side_effect: SideEffectLevel) -> CapabilityManife
 }
 
 fn boot(subject: &str) -> (Store, JoinHandle<()>, CapabilityToken) {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 16);
     let token = auth.approve_manifest(&manifest(subject, SideEffectLevel::Irreversible));
     (store, handle, token)
@@ -139,12 +142,15 @@ async fn read_only_actions_do_not_mutate_state_or_create_branches() {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn agent_errors_for_unknown_branch_guard_failure_and_capability_denial() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 16);
     let token = auth.approve_manifest(&manifest("ai-err", SideEffectLevel::Irreversible));
 
     // 存在しないブランチ
-    let missing = BranchId::new();
+    let missing = BranchId::random(&penumbra_hal::env::OsEntropy);
     let err = store
         .dispatch_agent("ai-err", token.clone(), Some(missing), set_note("x"))
         .await
@@ -174,7 +180,7 @@ async fn agent_errors_for_unknown_branch_guard_failure_and_capability_denial() {
     assert!(matches!(err, StoreError::CapabilityDenied(_)));
 
     // 別オーソリティが発行したトークンも拒否
-    let foreign = CapabilityAuthority::new_ephemeral("kernel")
+    let foreign = CapabilityAuthority::new_ephemeral("kernel", penumbra_hal::env::system())
         .approve_manifest(&manifest("ai-err", SideEffectLevel::Irreversible));
     let err = store
         .dispatch_agent("ai-err", foreign, None, set_note("x"))
@@ -196,7 +202,10 @@ async fn agent_errors_for_unknown_branch_guard_failure_and_capability_denial() {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn agent_effect_budget_is_enforced_across_calls() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 16);
     let mut m = manifest("ai-budget", SideEffectLevel::Reversible);
     m.max_effect_budget = 2;
@@ -230,7 +239,7 @@ async fn agent_effect_budget_is_enforced_across_calls() {
 #[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn reject_and_approve_unknown_branch_report_not_found() {
     let (store, handle, _token) = boot("ai-x");
-    let ghost = BranchId::new();
+    let ghost = BranchId::random(&penumbra_hal::env::OsEntropy);
     assert!(matches!(
         store.reject_branch("human", ghost).await,
         Err(StoreError::BranchNotFound(id)) if id == ghost
@@ -336,7 +345,7 @@ async fn human_irreversible_action_runs_effect_and_can_be_cancelled() {
     assert!(store.snapshot().main_state.published_releases.is_empty());
 
     // 同じ Effect の再キャンセル、未知の Effect は was_running = false
-    for id in [effect_id, EffectId::new()] {
+    for id in [effect_id, EffectId::random(&penumbra_hal::env::OsEntropy)] {
         assert!(matches!(
             store.cancel_effect(id).await.unwrap(),
             DispatchOutcome::EffectCancelled {
@@ -426,15 +435,25 @@ async fn shutdown_cancels_running_effects_and_closes_handle() {
         Err(StoreError::StoreClosed)
     ));
     assert!(matches!(
-        store.approve_branch("human", BranchId::new(), None).await,
+        store
+            .approve_branch(
+                "human",
+                BranchId::random(&penumbra_hal::env::OsEntropy),
+                None
+            )
+            .await,
         Err(StoreError::StoreClosed)
     ));
     assert!(matches!(
-        store.reject_branch("human", BranchId::new()).await,
+        store
+            .reject_branch("human", BranchId::random(&penumbra_hal::env::OsEntropy))
+            .await,
         Err(StoreError::StoreClosed)
     ));
     assert!(matches!(
-        store.cancel_effect(EffectId::new()).await,
+        store
+            .cancel_effect(EffectId::random(&penumbra_hal::env::OsEntropy))
+            .await,
         Err(StoreError::StoreClosed)
     ));
     // Effect は完了前にキャンセルされたため Main に反映されない
@@ -720,7 +739,10 @@ async fn mcp_router_meta_tools_reflect_shadow_branch_and_approval_gate() {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn mcp_router_reports_capability_denial_as_store_error() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 16);
     let read_only = auth.approve_manifest(&manifest("mcp-edge", SideEffectLevel::ReadOnly));
     let mut h = RouterHarness {
@@ -951,7 +973,11 @@ async fn wasm_host_functions_reject_out_of_bounds_and_malformed_input() {
 
     // 存在しないブランチからの開始はストア内部エラー
     let rep = h
-        .run(&module, "set_note", Some(BranchId::new()))
+        .run(
+            &module,
+            "set_note",
+            Some(BranchId::random(&penumbra_hal::env::OsEntropy)),
+        )
         .await
         .unwrap();
     assert_eq!(rep.return_code, HOST_RC_INTERNAL_ERROR);

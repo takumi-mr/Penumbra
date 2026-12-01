@@ -26,6 +26,7 @@ thiserror.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+penumbra_hal = { path = "../../hal/penumbra_hal", default-features = false }
 rcgen.workspace = true
 
 [lints]

@@ -106,7 +106,8 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
   - 純粋 Rust コアロジック（Capability 検証・不変状態遷移・差分抽出・Dual Projection・HLC 等）は `task miri`（`penumbrad` 以外の全クレート。CI と同一コマンドで、Windows でも実行可）で未定義動作（UB）が無いことを継続検証する（[ADR-0034](docs/adr/0034-miri-scope-and-test-colocation.md) / [ADR-0038](docs/adr/0038-single-miri-tier.md)）。
 - **プラットフォーム境界（OS への直接依存の禁止）**（[ADR-0047](docs/adr/0047-os-system-abi-boundary.md)）:
   - OS のバインディングクレート（`libc`・`rustix`・`nix`・`winapi`・`windows-sys`・`windows`）を直接依存に持てるのは、プラットフォームのクレート（`penumbra_hal`・`penumbra_lockdown`）だけとする（`task core-purity` / CI で検証）。上位層は HAL と、今後の `penumbra_sys_abi`（Capability ハンドル指向の安全なトレイト）を通じて OS を使う。
-  - ホストのソケット・ファイルシステム・壁時計・OS 乱数を上位層で新たに直接使わない（既存の箇所は ADR-0047 の移行対象として TODO で管理）。
+  - ホストのソケット・ファイルシステムを上位層で新たに直接使わない（既存の箇所は ADR-0047 の移行対象として TODO で管理）。
+  - 壁時計と乱数は注入された `penumbra_capability::env::Environment`（`Clock`・`Entropy`）から取る。プラットフォームのクレート以外の `src/` での `SystemTime::now`・`Uuid::new_v4`・`getrandom::` は CI で拒否される（[ADR-0048](docs/adr/0048-injected-clock-and-entropy.md)）。
 - **パニック・デッドロック防止**:
   - プロダクションコードでの `.unwrap()` (`clippy::unwrap_used`)、`dbg!()`、`todo!()`、`unimplemented!()` を禁止し、`Result` / `?` または不変条件を明示した `.expect("...")` を使う（テストコード内は `clippy.toml` で許容）。
   - `clippy::await_holding_lock = "deny"` により非同期タスク内でのロック保持デッドロックを防止する。

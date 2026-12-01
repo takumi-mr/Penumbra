@@ -180,7 +180,10 @@ impl MiniAppRuntime {
     /// `signer` は承認者 `human-ui` の署名デバイスとして登録される。`None` の場合、
     /// AI の公開（`Irreversible`）は Secure Chrome で承認できない（ADR-0041）。
     pub fn spawn_demo(signer: Option<Arc<dyn ApprovalSigner>>) -> (Self, JoinHandle<()>) {
-        let authority = Arc::new(CapabilityAuthority::new_ephemeral("penumbra-mini-app"));
+        let authority = Arc::new(CapabilityAuthority::new_ephemeral(
+            "penumbra-mini-app",
+            penumbra_hal::env::system(),
+        ));
         let mut approval_devices = DeviceRegistry::new();
         if let Some(signer) = &signer {
             approval_devices

@@ -3,6 +3,7 @@
 //! 外部 MCP クライアントが接続中でも、別ペインから `ShadowBranch` の差分確認・承認・却下ができる。
 
 use penumbra_capability::attestation::ApprovalSigner;
+use penumbra_capability::env::Entropy;
 use penumbra_core::core_types::{DiffKind, StateDomain};
 use penumbra_core::runtime_model::{
     BranchId, BranchStatus, DispatchOutcome, EffectId, Snapshot, StoreEvent,
@@ -659,8 +660,14 @@ impl<D: StateDomain> ApprovalConsoleServer<D> {
     }
 
     /// 接続認証用の一時ランダムトークンを生成する。
-    pub fn generate_ephemeral_token() -> String {
-        format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+    /// 接続用の一時トークン（256 ビット、16 進 64 文字）を `entropy` から作る（ADR-0048）。
+    pub fn generate_ephemeral_token(entropy: &dyn Entropy) -> String {
+        let mut bytes = [0u8; 32];
+        entropy.fill(&mut bytes);
+        bytes.iter().fold(String::with_capacity(64), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
     }
 
     /// バックグラウンドでクライアント接続を受け付けるタスクを起動する。

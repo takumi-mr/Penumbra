@@ -1,8 +1,9 @@
 //! Macaroon の縮小委譲と改ざん検知の Miri 対応テスト。
 
+use penumbra_capability::env::Environment;
 use penumbra_capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityError, CapabilityManifest, Caveat,
-    SideEffectLevel, current_time_ms,
+    SideEffectLevel,
 };
 
 fn full_workspace_manifest(subject: &str) -> CapabilityManifest {
@@ -30,7 +31,10 @@ fn full_workspace_manifest(subject: &str) -> CapabilityManifest {
 
 #[test]
 fn capability_macaroon_attenuation_and_tamper_detection() {
-    let auth = CapabilityAuthority::new_ephemeral("kernel");
+    let auth = CapabilityAuthority::new_ephemeral(
+        "kernel",
+        Environment::deterministic(1, 1_700_000_000_000).0,
+    );
     let root = auth.approve_manifest(&full_workspace_manifest("parent-agent"));
 
     // 1. 正常な縮小委譲（副作用レベル・リソース・サブジェクト・予算を狭める）
@@ -52,7 +56,7 @@ fn capability_macaroon_attenuation_and_tamper_detection() {
         side_effect: SideEffectLevel::Reversible,
         cost: 1,
         used_budget: 0,
-        now_ms: current_time_ms(),
+        now_ms: auth.environment().now_ms(),
     };
     assert!(auth.verify(&sub, &ok_req).is_ok());
 
