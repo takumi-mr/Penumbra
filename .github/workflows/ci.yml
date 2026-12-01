@@ -80,6 +80,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: x86_64-unknown-none
       - if: needs.changes.outputs.rust == 'true'
         name: Install libinput / libudev (ADR-0042)
         run: |
@@ -95,6 +96,9 @@ jobs:
       - if: needs.changes.outputs.rust == 'true'
         name: Crate layering (ADR-0030, ADR-0033)
         run: bash .github/scripts/check-core-purity.sh
+      - if: needs.changes.outputs.rust == 'true'
+        name: The system ABI builds without std (ADR-0055)
+        run: cargo clippy -p penumbra_sys_abi --all-features --target x86_64-unknown-none -- -D warnings
 
   test:
     name: Test & Build

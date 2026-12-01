@@ -1,0 +1,14 @@
+[package]
+name = "penumbra_sys_abi"
+description = "Safe, capability-handle-oriented OS system ABI (no_std + alloc): memory, IPC, tasks and devices (ADR-0047)."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+# `conformance`: バックエンドが ABI の約束を守るかを確かめる共通テスト（ADR-0055）。
+conformance = []
+
+[lints]
+workspace = true

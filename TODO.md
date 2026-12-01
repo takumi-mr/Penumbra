@@ -142,7 +142,8 @@
 > **Goal**: 上位層が OS を直接使う箇所をなくし、Milestone 5 のカーネル差し替えをバックエンドの交換だけで済むようにする。
 
 - [x] `refactor/platform-boundary`: OS バインディングクレートへの直接依存をプラットフォームのクレート（`penumbra_hal`・`penumbra_lockdown`）に限定する CI ルール、`penumbrad` の PID 1 カーネル操作を `penumbra_hal::boot` へ移動
-- [ ] `feat/sys-abi-crate`: `penumbra_sys_abi`（`no_std` + `alloc`、安全なトレイト：`MemoryHal`・`IpcHal`・`TaskHal`・`DeviceHal`、`CapHandle`）の作成と `penumbra_hal` による Linux 実装
+- [x] `feat/sys-abi-crate`: `penumbra_sys_abi`（`no_std` + `alloc`、安全なトレイト：`MemoryHal`・`IpcHal`・`TaskHal`・`DeviceHal`、`CapHandle`）の作成と `penumbra_hal` による Linux 実装（`HostPlatform`、共通の適合テスト、[ADR-0055](docs/adr/0055-sys-abi-crate-and-host-backend.md)）
+  - [ ] 残り: デバイスの Capability 化（KMS・libinput を `DeviceHal` 経由に）、プロセス間のチャネルと共有メモリ（`SCM_RIGHTS`・`memfd`）
 - [x] `refactor/transport-boundary`: 承認コンソール・L7 ゲートウェイ・同期のソケットをトランスポートのトレイトの裏へ移す（`penumbra_transport`・`penumbra_hal_net`、[ADR-0050](docs/adr/0050-transport-capability-crates.md)）
 - [x] `refactor/vfs-storage-capability`: VFS のディスク書き出し（`std::fs`）をストレージ Capability の裏へ移す（[ADR-0049](docs/adr/0049-storage-capability-and-effect-context.md)）
 - [x] `refactor/core-clock-entropy`: 純粋コアの壁時計（`SystemTime`）と OS 乱数（`Uuid::new_v4`）を注入された `Environment`（`Clock`・`Entropy`）へ置き換え、OS 実装は `penumbra_hal::env`。プラットフォーム外での直接利用を CI で禁止（[ADR-0048](docs/adr/0048-injected-clock-and-entropy.md)）

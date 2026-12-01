@@ -1,0 +1,666 @@
+//! `penumbra_sys_abi` のホスト OS 実装（ADR-0047 / ADR-0055）。
+//!
+//! Milestone 3〜4 のバックエンド。上位層はまだこれを直接使わず（tokio・rayon・std はそのまま）、
+//! ABI の形と約束を実際の OS で確かめ、Milestone 5 のマイクロカーネル実装と差し替えられるようにする。
+//!
+//! | 領域 | 実装 |
+//! | :-- | :-- |
+//! | 匿名メモリ・保護属性 | `memmap2` の匿名マッピング（`mmap` / `mprotect`、Windows は `VirtualAlloc` / `VirtualProtect`） |
+//! | ハンドル | プロセス内のハンドル表。Linux の fd は開いたモード以上に絞れないため、権限は表で管理する |
+//! | チャネル・共有メモリ | プロセス内のキューとメモリ（`penumbrad` は 1 プロセス）。プロセス間は今後 |
+//! | 待機・起床 | Linux は `futex`（`rustix`）、ほかの OS はアドレスごとの条件変数 |
+//! | 時刻 | `Instant` / `SystemTime` |
+//! | 乱数 | `getrandom` |
+//! | デバイスの取得・TPM 署名 | 未対応（`NotSupported`）。KMS・libinput は既存の `display` / `input` モジュールを使う |
+
+use penumbra_sys_abi::{
+    AbiError, AnonymousMemory, AnonymousRegion, CapHandle, CapRights, DeviceHal, IpcHal,
+    MemoryFlags, MemoryHal, Received, SharedMapping, SharedMemory, TaskHal, WaitOutcome,
+};
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// 1 メッセージのバイト数の上限。
+pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+/// 1 メッセージに添えられるハンドルの上限。
+pub const MAX_MESSAGE_HANDLES: usize = 64;
+/// チャネルの片方向に溜められるメッセージの上限。
+pub const QUEUE_CAPACITY: usize = 256;
+/// 共有メモリオブジェクト 1 つの上限。
+pub const MAX_SHARED_OBJECT_BYTES: usize = 256 * 1024 * 1024;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // 毒されたロックの中身（表・キュー）は一貫した状態のまま残るので、そのまま使う
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+// ─── ハンドル表 ─────────────────────────────────────────────────────────────────
+
+/// チャネルの片側が開いていることを表す印。この側を指すハンドル（送信中のものを含む）が持つ。
+#[derive(Debug)]
+struct Side;
+
+struct Message {
+    bytes: Vec<u8>,
+    handles: Vec<Entry>,
+}
+
+struct Channel {
+    /// `queues[i]` は側 `i` が受け取るメッセージ。
+    queues: [Mutex<VecDeque<Message>>; 2],
+    /// 各側を指すハンドルがまだあるか。
+    presence: [Weak<Side>; 2],
+}
+
+#[derive(Clone)]
+struct EndpointRef {
+    channel: Arc<Channel>,
+    side: usize,
+    _presence: Arc<Side>,
+}
+
+/// 共有メモリオブジェクト。同時に読み書きされても競合しないよう、1 バイトずつアトミックに扱う。
+struct SharedObject {
+    bytes: Box<[AtomicU8]>,
+}
+
+#[derive(Clone)]
+enum Object {
+    Endpoint(EndpointRef),
+    Shared(Arc<SharedObject>),
+}
+
+#[derive(Clone)]
+struct Entry {
+    object: Object,
+    rights: CapRights,
+}
+
+#[derive(Default)]
+struct HandleTable {
+    next: u64,
+    entries: BTreeMap<u64, Entry>,
+}
+
+impl HandleTable {
+    fn insert(&mut self, entry: Entry) -> CapHandle {
+        // 0 は使わない（未初期化の値と区別する）
+        self.next += 1;
+        self.entries.insert(self.next, entry);
+        CapHandle(self.next)
+    }
+
+    fn get(&self, handle: CapHandle) -> Result<&Entry, AbiError> {
+        self.entries.get(&handle.0).ok_or(AbiError::InvalidHandle)
+    }
+}
+
+/// ホスト OS 上の `penumbra_sys_abi` の実装。ハンドルはこのインスタンスの中でだけ有効。
+#[derive(Default)]
+pub struct HostPlatform {
+    handles: Mutex<HandleTable>,
+}
+
+impl fmt::Debug for HostPlatform {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HostPlatform")
+            .field("open_handles", &lock(&self.handles).entries.len())
+            .finish()
+    }
+}
+
+impl HostPlatform {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn endpoint(&self, handle: CapHandle) -> Result<(EndpointRef, CapRights), AbiError> {
+        let table = lock(&self.handles);
+        match table.get(handle)? {
+            Entry {
+                object: Object::Endpoint(endpoint),
+                rights,
+            } => Ok((endpoint.clone(), *rights)),
+            _ => Err(AbiError::InvalidHandle),
+        }
+    }
+}
+
+// ─── メモリ ─────────────────────────────────────────────────────────────────────
+
+enum Mapping {
+    Writable(memmap2::MmapMut),
+    Fixed(memmap2::Mmap),
+    /// 保護属性の変更に失敗して失われた。
+    Lost,
+}
+
+struct HostAnonymous {
+    mapping: Mapping,
+    flags: MemoryFlags,
+}
+
+impl fmt::Debug for HostAnonymous {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HostAnonymous")
+            .field("len", &self.len())
+            .field("flags", &self.flags)
+            .finish_non_exhaustive()
+    }
+}
+
+fn fault(_: std::io::Error) -> AbiError {
+    AbiError::HardwareFault
+}
+
+impl AnonymousMemory for HostAnonymous {
+    fn len(&self) -> usize {
+        self.bytes().len()
+    }
+
+    fn flags(&self) -> MemoryFlags {
+        self.flags
+    }
+
+    fn bytes(&self) -> &[u8] {
+        match &self.mapping {
+            Mapping::Writable(m) => m,
+            Mapping::Fixed(m) => m,
+            Mapping::Lost => &[],
+        }
+    }
+
+    fn bytes_mut(&mut self) -> Result<&mut [u8], AbiError> {
+        match &mut self.mapping {
+            Mapping::Writable(m) if self.flags == MemoryFlags::ReadWrite => Ok(m),
+            _ => Err(AbiError::PermissionDenied),
+        }
+    }
+
+    fn set_flags(&mut self, flags: MemoryFlags) -> Result<(), AbiError> {
+        if flags == MemoryFlags::DmaUncached {
+            return Err(AbiError::NotSupported);
+        }
+        if flags == self.flags {
+            return Ok(());
+        }
+        // 書き込み可能な形に戻してから目的の属性にする（W^X：書き込みと実行は同時に許さない）
+        let writable = match std::mem::replace(&mut self.mapping, Mapping::Lost) {
+            Mapping::Writable(m) => m,
+            Mapping::Fixed(m) => m.make_mut().map_err(fault)?,
+            Mapping::Lost => return Err(AbiError::HardwareFault),
+        };
+        self.mapping = match flags {
+            MemoryFlags::ReadWrite => Mapping::Writable(writable),
+            MemoryFlags::ReadOnly => Mapping::Fixed(writable.make_read_only().map_err(fault)?),
+            MemoryFlags::ReadExecute => Mapping::Fixed(writable.make_exec().map_err(fault)?),
+            MemoryFlags::DmaUncached => unreachable!("rejected above"),
+        };
+        self.flags = flags;
+        Ok(())
+    }
+}
+
+struct HostSharedMapping {
+    object: Arc<SharedObject>,
+    offset: usize,
+    len: usize,
+    flags: MemoryFlags,
+}
+
+impl fmt::Debug for HostSharedMapping {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HostSharedMapping")
+            .field("offset", &self.offset)
+            .field("len", &self.len)
+            .field("flags", &self.flags)
+            .finish_non_exhaustive()
+    }
+}
+
+impl HostSharedMapping {
+    fn window(&self, offset: usize, len: usize) -> Result<&[AtomicU8], AbiError> {
+        let end = offset.checked_add(len).ok_or(AbiError::InvalidArgument)?;
+        if end > self.len {
+            return Err(AbiError::InvalidArgument);
+        }
+        Ok(&self.object.bytes[self.offset + offset..self.offset + end])
+    }
+}
+
+impl SharedMemory for HostSharedMapping {
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn flags(&self) -> MemoryFlags {
+        self.flags
+    }
+
+    fn read_at(&self, offset: usize, out: &mut [u8]) -> Result<(), AbiError> {
+        let window = self.window(offset, out.len())?;
+        for (dst, src) in out.iter_mut().zip(window) {
+            *dst = src.load(Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    fn write_at(&self, offset: usize, data: &[u8]) -> Result<(), AbiError> {
+        if self.flags != MemoryFlags::ReadWrite {
+            return Err(AbiError::PermissionDenied);
+        }
+        for (dst, &src) in self.window(offset, data.len())?.iter().zip(data) {
+            dst.store(src, Ordering::Relaxed);
+        }
+        Ok(())
+    }
+}
+
+impl MemoryHal for HostPlatform {
+    fn map_anonymous(&self, size: usize, flags: MemoryFlags) -> Result<AnonymousRegion, AbiError> {
+        if size == 0 {
+            return Err(AbiError::InvalidArgument);
+        }
+        if flags == MemoryFlags::DmaUncached {
+            return Err(AbiError::NotSupported);
+        }
+        let mapping = memmap2::MmapMut::map_anon(size).map_err(|_| AbiError::OutOfMemory)?;
+        let mut memory = HostAnonymous {
+            mapping: Mapping::Writable(mapping),
+            flags: MemoryFlags::ReadWrite,
+        };
+        memory.set_flags(flags)?;
+        Ok(AnonymousRegion::new(Box::new(memory)))
+    }
+
+    fn create_shared_object(&self, size: usize) -> Result<CapHandle, AbiError> {
+        if size == 0 {
+            return Err(AbiError::InvalidArgument);
+        }
+        if size > MAX_SHARED_OBJECT_BYTES {
+            return Err(AbiError::OutOfMemory);
+        }
+        let object = SharedObject {
+            bytes: (0..size).map(|_| AtomicU8::new(0)).collect(),
+        };
+        Ok(lock(&self.handles).insert(Entry {
+            object: Object::Shared(Arc::new(object)),
+            // 共有メモリは実行できない
+            rights: CapRights {
+                execute: false,
+                ..CapRights::ALL
+            },
+        }))
+    }
+
+    fn map_shared_object(
+        &self,
+        cap: CapHandle,
+        offset: usize,
+        size: usize,
+        flags: MemoryFlags,
+    ) -> Result<SharedMapping, AbiError> {
+        let (object, rights) = match lock(&self.handles).get(cap)? {
+            Entry {
+                object: Object::Shared(object),
+                rights,
+            } => (object.clone(), *rights),
+            _ => return Err(AbiError::InvalidHandle),
+        };
+        let needed = match flags {
+            MemoryFlags::ReadOnly => CapRights::READ,
+            MemoryFlags::ReadWrite => CapRights {
+                read: true,
+                write: true,
+                ..CapRights::NONE
+            },
+            MemoryFlags::ReadExecute => return Err(AbiError::PermissionDenied),
+            MemoryFlags::DmaUncached => return Err(AbiError::NotSupported),
+        };
+        if !rights.contains(needed) {
+            return Err(AbiError::PermissionDenied);
+        }
+        let end = offset.checked_add(size).ok_or(AbiError::InvalidArgument)?;
+        if size == 0 || end > object.bytes.len() {
+            return Err(AbiError::InvalidArgument);
+        }
+        Ok(SharedMapping::new(Box::new(HostSharedMapping {
+            object,
+            offset,
+            len: size,
+            flags,
+        })))
+    }
+}
+
+// ─── IPC ─────────────────────────────────────────────────────────────────────────
+
+impl IpcHal for HostPlatform {
+    fn create_channel(&self) -> Result<(CapHandle, CapHandle), AbiError> {
+        let (first, second) = (Arc::new(Side), Arc::new(Side));
+        let channel = Arc::new(Channel {
+            queues: [Mutex::default(), Mutex::default()],
+            presence: [Arc::downgrade(&first), Arc::downgrade(&second)],
+        });
+        let mut table = lock(&self.handles);
+        let mut end = |side, presence| {
+            table.insert(Entry {
+                object: Object::Endpoint(EndpointRef {
+                    channel: channel.clone(),
+                    side,
+                    _presence: presence,
+                }),
+                rights: CapRights::READ_WRITE_GRANT,
+            })
+        };
+        let a = end(0, first);
+        let b = end(1, second);
+        Ok((a, b))
+    }
+
+    fn attenuate_handle(&self, cap: CapHandle, rights: CapRights) -> Result<CapHandle, AbiError> {
+        let mut table = lock(&self.handles);
+        let entry = table.get(cap)?;
+        let narrowed = entry
+            .rights
+            .attenuate(rights)
+            .ok_or(AbiError::PermissionDenied)?;
+        let object = entry.object.clone();
+        Ok(table.insert(Entry {
+            object,
+            rights: narrowed,
+        }))
+    }
+
+    fn close_handle(&self, cap: CapHandle) -> Result<(), AbiError> {
+        lock(&self.handles)
+            .entries
+            .remove(&cap.0)
+            .map(drop)
+            .ok_or(AbiError::InvalidHandle)
+    }
+
+    fn send_msg(
+        &self,
+        endpoint: CapHandle,
+        bytes: &[u8],
+        handles: &[CapHandle],
+    ) -> Result<(), AbiError> {
+        if bytes.len() > MAX_MESSAGE_BYTES || handles.len() > MAX_MESSAGE_HANDLES {
+            return Err(AbiError::InvalidArgument);
+        }
+        let (target, attached) = {
+            let table = lock(&self.handles);
+            let (target, rights) = match table.get(endpoint)? {
+                Entry {
+                    object: Object::Endpoint(target),
+                    rights,
+                } => (target.clone(), *rights),
+                _ => return Err(AbiError::InvalidHandle),
+            };
+            if !rights.write || (!handles.is_empty() && !rights.grant) {
+                return Err(AbiError::PermissionDenied);
+            }
+            let mut attached = Vec::with_capacity(handles.len());
+            for &handle in handles {
+                let entry = table.get(handle)?;
+                if !entry.rights.grant {
+                    return Err(AbiError::PermissionDenied);
+                }
+                attached.push(entry.clone());
+            }
+            (target, attached)
+        };
+        let peer = 1 - target.side;
+        if target.channel.presence[peer].strong_count() == 0 {
+            return Err(AbiError::PeerClosed);
+        }
+        let mut queue = lock(&target.channel.queues[peer]);
+        if queue.len() >= QUEUE_CAPACITY {
+            return Err(AbiError::WouldBlock);
+        }
+        queue.push_back(Message {
+            bytes: bytes.to_vec(),
+            handles: attached,
+        });
+        Ok(())
+    }
+
+    fn recv_msg(
+        &self,
+        endpoint: CapHandle,
+        out_bytes: &mut [u8],
+        out_handles: &mut [CapHandle],
+    ) -> Result<Received, AbiError> {
+        let (source, rights) = self.endpoint(endpoint)?;
+        if !rights.read {
+            return Err(AbiError::PermissionDenied);
+        }
+        // ロックの順序はキュー → ハンドル表（送信は表を放してからキューを取る）
+        let mut queue = lock(&source.channel.queues[source.side]);
+        let Some(next) = queue.front() else {
+            let peer = 1 - source.side;
+            return Err(if source.channel.presence[peer].strong_count() == 0 {
+                AbiError::PeerClosed
+            } else {
+                AbiError::WouldBlock
+            });
+        };
+        if next.bytes.len() > out_bytes.len() || next.handles.len() > out_handles.len() {
+            return Err(AbiError::BufferTooSmall {
+                bytes: next.bytes.len(),
+                handles: next.handles.len(),
+            });
+        }
+        let message = queue.pop_front().expect("checked above");
+        drop(queue);
+        out_bytes[..message.bytes.len()].copy_from_slice(&message.bytes);
+        let mut table = lock(&self.handles);
+        for (slot, entry) in out_handles.iter_mut().zip(message.handles.iter()) {
+            *slot = table.insert(entry.clone());
+        }
+        Ok(Received {
+            bytes: message.bytes.len(),
+            handles: message.handles.len(),
+        })
+    }
+}
+
+// ─── タスク ───────────────────────────────────────────────────────────────────────
+
+fn process_start() -> Instant {
+    static START: OnceLock<Instant> = OnceLock::new();
+    *START.get_or_init(Instant::now)
+}
+
+fn saturating_ns(duration: Duration) -> u64 {
+    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+}
+
+#[cfg(target_os = "linux")]
+mod wait {
+    use super::{AbiError, AtomicU32, Duration, WaitOutcome};
+    use rustix::io::Errno;
+    use rustix::thread::futex;
+
+    pub(super) fn wait(
+        word: &AtomicU32,
+        expected: u32,
+        timeout: Option<Duration>,
+    ) -> Result<WaitOutcome, AbiError> {
+        let timeout = timeout.map(|t| futex::Timespec {
+            tv_sec: i64::try_from(t.as_secs()).unwrap_or(i64::MAX),
+            tv_nsec: i64::from(t.subsec_nanos()),
+        });
+        match futex::wait(word, futex::Flags::PRIVATE, expected, timeout.as_ref()) {
+            // 割り込み（EINTR）も「起こされた」として返す。呼び出し側は値を確かめ直す
+            Ok(()) | Err(Errno::INTR) => Ok(WaitOutcome::Woken),
+            Err(Errno::AGAIN) => Ok(WaitOutcome::ValueChanged),
+            Err(Errno::TIMEDOUT) => Ok(WaitOutcome::TimedOut),
+            Err(_) => Err(AbiError::HardwareFault),
+        }
+    }
+
+    pub(super) fn wake(word: &AtomicU32, count: u32) -> Result<u32, AbiError> {
+        futex::wake(word, futex::Flags::PRIVATE, count)
+            .map(|woken| u32::try_from(woken).unwrap_or(u32::MAX))
+            .map_err(|_| AbiError::HardwareFault)
+    }
+}
+
+/// Linux 以外：アドレスごとの世代番号と条件変数で futex と同じ約束を守る。
+#[cfg(not(target_os = "linux"))]
+mod wait {
+    use super::{AbiError, AtomicU32, Duration, WaitOutcome, lock};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+    use std::time::Instant;
+
+    #[derive(Default)]
+    struct Parker {
+        /// (世代, 待っている数)
+        state: Mutex<(u64, u32)>,
+        condvar: Condvar,
+    }
+
+    fn parker(word: &AtomicU32) -> Arc<Parker> {
+        static PARKERS: OnceLock<Mutex<HashMap<usize, Arc<Parker>>>> = OnceLock::new();
+        // アドレスを鍵にするだけで、参照外しはしない
+        let key = std::ptr::from_ref(word) as usize;
+        lock(PARKERS.get_or_init(Mutex::default))
+            .entry(key)
+            .or_default()
+            .clone()
+    }
+
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "same signature as the futex backend, which can fail"
+    )]
+    pub(super) fn wait(
+        word: &AtomicU32,
+        expected: u32,
+        timeout: Option<Duration>,
+    ) -> Result<WaitOutcome, AbiError> {
+        let parker = parker(word);
+        let mut state = lock(&parker.state);
+        // 起こす側は値を変えてから同じロックを取るので、ここで確かめれば取りこぼさない
+        if word.load(std::sync::atomic::Ordering::SeqCst) != expected {
+            return Ok(WaitOutcome::ValueChanged);
+        }
+        let generation = state.0;
+        state.1 += 1;
+        let deadline = timeout.map(|t| Instant::now() + t);
+        let outcome = loop {
+            if state.0 != generation {
+                break WaitOutcome::Woken;
+            }
+            match deadline {
+                None => {
+                    state = parker
+                        .condvar
+                        .wait(state)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+                Some(deadline) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        break WaitOutcome::TimedOut;
+                    }
+                    state = parker
+                        .condvar
+                        .wait_timeout(state, left)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0;
+                }
+            }
+        };
+        state.1 -= 1;
+        Ok(outcome)
+    }
+
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "same signature as the futex backend, which can fail"
+    )]
+    pub(super) fn wake(word: &AtomicU32, count: u32) -> Result<u32, AbiError> {
+        let parker = parker(word);
+        let mut state = lock(&parker.state);
+        state.0 = state.0.wrapping_add(1);
+        let waiting = state.1;
+        drop(state);
+        // 待っている全員を起こす（futex と同じく、余分に起きた側は値を確かめ直す）
+        parker.condvar.notify_all();
+        Ok(waiting.min(count))
+    }
+}
+
+impl TaskHal for HostPlatform {
+    fn spawn_thread(&self, task: Box<dyn FnOnce() + Send + 'static>) -> Result<(), AbiError> {
+        std::thread::Builder::new()
+            .name("penumbra-abi-task".into())
+            .spawn(task)
+            .map(drop)
+            .map_err(|_| AbiError::OutOfMemory)
+    }
+
+    fn wait_on_address(
+        &self,
+        word: &AtomicU32,
+        expected: u32,
+        timeout: Option<Duration>,
+    ) -> Result<WaitOutcome, AbiError> {
+        wait::wait(word, expected, timeout)
+    }
+
+    fn wake_address(&self, word: &AtomicU32, count: u32) -> Result<u32, AbiError> {
+        wait::wake(word, count)
+    }
+
+    fn monotonic_now_ns(&self) -> u64 {
+        saturating_ns(process_start().elapsed())
+    }
+
+    fn realtime_now_ns(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, saturating_ns)
+    }
+}
+
+// ─── デバイス ─────────────────────────────────────────────────────────────────────
+
+impl DeviceHal for HostPlatform {
+    fn acquire_nic_dma_ring(&self, _cap: CapHandle) -> Result<CapHandle, AbiError> {
+        // AF_XDP / VFIO は `feat/userspace-net-stack` で
+        Err(AbiError::NotSupported)
+    }
+
+    fn acquire_display_surface(&self, _cap: CapHandle) -> Result<CapHandle, AbiError> {
+        // ホストでは `display::KmsDisplay` を直接使う（デバイスの Capability 化は今後）
+        Err(AbiError::NotSupported)
+    }
+
+    fn acquire_input_device(&self, _cap: CapHandle) -> Result<CapHandle, AbiError> {
+        // ホストでは `input::LibinputSource` を直接使う
+        Err(AbiError::NotSupported)
+    }
+
+    fn sign_hardware_attestation(
+        &self,
+        _tpm_cap: CapHandle,
+        _digest: &[u8; 32],
+        _out_signature: &mut [u8],
+    ) -> Result<usize, AbiError> {
+        // TPM 2.0 は `feat/hal-tpm-signer` で
+        Err(AbiError::NotSupported)
+    }
+
+    fn fill_random(&self, out: &mut [u8]) -> Result<(), AbiError> {
+        getrandom::getrandom(out).map_err(|_| AbiError::HardwareFault)
+    }
+}

@@ -39,7 +39,8 @@ Penumbra/
 ├── crates/
 │   ├── core/                          # 純粋コア（tokio・I/O・描画系に非依存、ADR-0030）
 │   │   ├── penumbra_capability/       # Macaroon CapabilityToken・縮小委譲・Manifest
-│   │   └── penumbra_core/             # StateDomain trait・HLC・ShadowBranch・Snapshot・RiskPolicy
+│   │   ├── penumbra_core/             # StateDomain trait・HLC・ShadowBranch・Snapshot・RiskPolicy
+│   │   └── penumbra_sys_abi/          # 安全な OS システム ABI（no_std・Capability ハンドル、ADR-0055）。ホスト実装は penumbra_hal::sys_abi
 │   ├── runtime/penumbra_store/        # 単一イベントループ OsCoreStore・EffectExecutor・自動リベース・Rayon/ArcSwap workers
 │   ├── domains/penumbra_vfs/          # VFS CoW オーバーレイ（VfsDomain・3方向マージ）
 │   ├── domains/penumbra_demo/         # リファレンスドメイン (WorkspaceDomain)・純粋コアのテストの土台

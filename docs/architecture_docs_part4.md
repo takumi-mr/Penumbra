@@ -14,7 +14,8 @@ ai-native-os/
 ├── crates/
 │   ├── core/                       # 純粋コア（tokio・I/O・描画系への依存を CI で禁止、ADR-0030）
 │   │   ├── penumbra_capability/    # CapabilityToken(Macaroon), SideEffectLevel, CapabilityManifest
-│   │   └── penumbra_core/          # StateDomain, HLC, StateDiff, ShadowBranch, Snapshot, RiskPolicy
+│   │   ├── penumbra_core/          # StateDomain, HLC, StateDiff, ShadowBranch, Snapshot, RiskPolicy
+│   │   └── penumbra_sys_abi/       # 安全な OS システム ABI（no_std + alloc。MemoryHal・IpcHal・TaskHal・DeviceHal・CapHandle、ADR-0047 / ADR-0055）
 │   │
 │   ├── runtime/penumbra_store/     # 単一イベントループ(OsCoreStore), Envelope, EffectExecutor, 自動リベース, Tokio Effect委譲, Rayon並列評価・MCPロックフリー読取(workers)
 │   ├── domains/penumbra_vfs/       # VFS CoW オーバーレイ（VfsDomain）
@@ -101,7 +102,7 @@ OS開発において最もリスクが高い「初期段階でのブートロー
 - **基盤：** seL4 / Fuchsia (Zircon) / あるいは Rust製独自マイクロカーネル（UEFIブート＋DMAリングバッファのみ提供）。
 - **達成ゴール：**
 - 上位のすべてのアプリ・UI・ネットワークスタックがすでに「不変State・Wasm・Capability・L7 RPC」に統一されPOSIX依存がゼロになっているため、下回りのLinuxカーネルを純粋なCapabilityマイクロカーネルへ差し替える。これにより、攻撃面を極限まで削ぎ落とした純粋なAIネイティブOSが完成する。
-- **差し替え境界（ADR-0047）：** glibc は移植しない。上位層と OS の間に、Capability ハンドル指向で `unsafe` を含まない薄いシステム ABI（`penumbra_sys_abi`：メモリ・IPC・タスク同期と時刻・デバイス委譲と署名・乱数の 4 領域、約 17 メソッド）を置き、Milestone 3〜4 は `penumbra_hal`（Linux バックエンド）、Milestone 5 は `penumbra_hal_microkernel` がこれを実装する。`OsCoreStore` などはトレイトを直接受け取らず、メモリ・スレッドは Rust `std` のターゲット移植（PAL）・Wasmtime のカスタムプラットフォーム・mio の代替がこの ABI の上に載る。OS のバインディングクレートへの直接依存はプラットフォームのクレートだけに許し、CI で検証する。wgpu をそのまま使うには新カーネル上の Vulkan ドライバが必要で、これは未解決の課題として扱う。
+- **差し替え境界（ADR-0047）：** glibc は移植しない。上位層と OS の間に、Capability ハンドル指向で `unsafe` を含まない薄いシステム ABI（`penumbra_sys_abi`：メモリ・IPC・タスク同期と時刻・デバイス委譲と署名・乱数の 4 領域、19 メソッド。共有メモリの作成とハンドルの破棄を加えた詳細は ADR-0055）を置き、Milestone 3〜4 は `penumbra_hal`（Linux バックエンド）、Milestone 5 は `penumbra_hal_microkernel` がこれを実装する。`OsCoreStore` などはトレイトを直接受け取らず、メモリ・スレッドは Rust `std` のターゲット移植（PAL）・Wasmtime のカスタムプラットフォーム・mio の代替がこの ABI の上に載る。OS のバインディングクレートへの直接依存はプラットフォームのクレートだけに許し、CI で検証する。wgpu をそのまま使うには新カーネル上の Vulkan ドライバが必要で、これは未解決の課題として扱う。
 
 ---
 

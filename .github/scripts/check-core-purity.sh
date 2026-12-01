@@ -13,6 +13,7 @@
 #   penumbra_transport <- {penumbra_console, penumbra_net, penumbra_sync, penumbra_hal_net}  (network traits; ADR-0050)
 #   penumbra_transport <- penumbra_hal_net <- penumbrad  (host sockets, a platform crate; ADR-0050)
 #   penumbra_ipc  (zero-copy Cap'n Proto ring, no penumbra_* or runtime dependencies; ADR-0054)
+#   penumbra_sys_abi <- penumbra_hal  (no_std + alloc system ABI traits, no dependencies at all; ADR-0047, ADR-0055)
 #   penumbra_ipc_codegen  (developer tool; nothing depends on it; ADR-0054)
 #
 # - Pure core crates must not (transitively) depend on async runtimes,
@@ -64,6 +65,10 @@ HAL_NET_FORBIDDEN="${TRANSPORT_FORBIDDEN/penumbra_hal_net /}"
 IPC_FORBIDDEN="$PURE_FORBIDDEN $UPPER_LAYERS penumbra_capability penumbra_core hyper rustls quinn"
 IPC_FORBIDDEN="${IPC_FORBIDDEN/penumbra_ipc /}"
 
+# The system ABI is the fixed boundary every backend implements: no_std + alloc and no
+# dependencies at all, so a microkernel backend can implement it without std (ADR-0055).
+SYS_ABI_FORBIDDEN="$PURE_FORBIDDEN $UPPER_LAYERS penumbra_capability penumbra_core capnp quinn rustls hyper"
+
 # crate|space-separated forbidden packages
 RULES=(
   "penumbra_capability|$PURE_FORBIDDEN $UPPER_LAYERS penumbra_core"
@@ -84,6 +89,7 @@ RULES=(
   "penumbra_transport|$TRANSPORT_FORBIDDEN"
   "penumbra_hal_net|$HAL_NET_FORBIDDEN"
   "penumbra_ipc|$IPC_FORBIDDEN capnpc"
+  "penumbra_sys_abi|$SYS_ABI_FORBIDDEN"
 )
 
 status=0
@@ -99,6 +105,14 @@ for rule in "${RULES[@]}"; do
     fi
   done
 done
+
+# The system ABI has no dependencies at all (ADR-0055).
+abi_deps=$(cargo tree -p penumbra_sys_abi -e normal --prefix none --format '{p}' | awk '{print $1}' | sort -u | grep -vx penumbra_sys_abi || true)
+if [ -n "$abi_deps" ]; then
+  echo "::error::penumbra_sys_abi must not have dependencies (ADR-0055); found:"
+  echo "$abi_deps"
+  status=1
+fi
 
 # ── Platform boundary (ADR-0047) ──────────────────────────────────────────────
 # Only the platform crates may depend directly on OS binding crates. Everything
