@@ -20,6 +20,7 @@ use penumbra_core::core_types::StateDomain;
 use penumbra_core::replication::{ReplicaSnapshot, ReplicationDelta};
 use penumbra_core::runtime_model::{BranchId, StoreError, StoreEvent};
 use penumbra_store::StoreHandle;
+use penumbra_transport::quic::DatagramNetwork;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -117,10 +118,27 @@ fn json<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, SyncError> {
     serde_json::to_vec(value).map_err(|e| SyncError::Encode(e.to_string()))
 }
 
+/// ネットワークの Capability から得た UDP ソケットで QUIC エンドポイントを作る（ADR-0050）。
+/// `quinn::Endpoint::client` / `server` はホストのソケットを自分で開くため使わない。
+fn abstract_endpoint(
+    network: &dyn DatagramNetwork,
+    addr: SocketAddr,
+    server_config: Option<quinn::ServerConfig>,
+) -> std::io::Result<quinn::Endpoint> {
+    let socket = network.bind_quic_socket(addr)?;
+    quinn::Endpoint::new_with_abstract_socket(
+        quinn::EndpointConfig::default(),
+        server_config,
+        socket.socket,
+        socket.runtime,
+    )
+}
+
 // ─── エッジ（プライマリ） ─────────────────────────────────────────────────────
 
 /// エッジ側の同期セッション。Main を持つプライマリのストアをクラウドへ公開する。
 pub struct EdgeSync {
+    network: Arc<dyn DatagramNetwork>,
     endpoint: quinn::Endpoint,
     connection: quinn::Connection,
     tasks: JoinSet<()>,
@@ -135,17 +153,18 @@ impl std::fmt::Debug for EdgeSync {
 }
 
 impl EdgeSync {
-    /// `bind` から `cloud` へ接続し、プライマリ `store` の同期を始める。
+    /// `network` で `bind` にソケットを開いて `cloud` へ接続し、プライマリ `store` の同期を始める。
     ///
     /// # Errors
-    /// TLS 設定・接続・ストリームの確立に失敗した場合（ピン留めの不一致を含む）。
+    /// ソケット・TLS 設定・接続・ストリームの確立に失敗した場合（ピン留めの不一致を含む）。
     pub async fn connect<D: StateDomain>(
+        network: Arc<dyn DatagramNetwork>,
         bind: SocketAddr,
         cloud: SocketAddr,
         config: &SyncConfig,
         store: StoreHandle<D>,
     ) -> Result<Self, SyncError> {
-        let mut endpoint = quinn::Endpoint::client(bind)?;
+        let mut endpoint = abstract_endpoint(network.as_ref(), bind, None)?;
         endpoint.set_default_client_config(tls::client_config(&config.identity, config.peer)?);
         let connection = endpoint
             .connect(cloud, tls::SERVER_NAME)
@@ -187,19 +206,21 @@ impl EdgeSync {
         tasks.spawn(edge_bulk_receiver(bulk_recv, resync_tx, max));
         tasks.spawn(edge_agent_service(store, agent_send, agent_recv, max));
         Ok(Self {
+            network,
             endpoint,
             connection,
             tasks,
         })
     }
 
-    /// ローカルの UDP ソケットを差し替える（回線の切り替え）。QUIC の接続移行により
-    /// セッションはそのまま続く。
+    /// 接続時のネットワークで `addr` に新しい UDP ソケットを開き、差し替える（回線の切り替え）。
+    /// QUIC の接続移行によりセッションはそのまま続く。
     ///
     /// # Errors
-    /// ソケットを使えない場合。
-    pub fn rebind(&self, socket: std::net::UdpSocket) -> std::io::Result<()> {
-        self.endpoint.rebind(socket)
+    /// ソケットを開けない、または使えない場合。
+    pub fn rebind(&self, addr: SocketAddr) -> std::io::Result<()> {
+        let socket = self.network.bind_quic_socket(addr)?;
+        self.endpoint.rebind_abstract(socket.socket)
     }
 
     /// 現在のローカルアドレス。
@@ -531,13 +552,20 @@ enum Inbound<D: StateDomain> {
 }
 
 impl CloudListener {
-    /// `addr` で待ち受ける。
+    /// `network` で `addr` にソケットを開いて待ち受ける。
     ///
     /// # Errors
     /// TLS 設定やソケットの作成に失敗した場合。
-    pub fn bind(addr: SocketAddr, config: &SyncConfig) -> Result<Self, SyncError> {
-        let endpoint =
-            quinn::Endpoint::server(tls::server_config(&config.identity, config.peer)?, addr)?;
+    pub fn bind(
+        network: &dyn DatagramNetwork,
+        addr: SocketAddr,
+        config: &SyncConfig,
+    ) -> Result<Self, SyncError> {
+        let endpoint = abstract_endpoint(
+            network,
+            addr,
+            Some(tls::server_config(&config.identity, config.peer)?),
+        )?;
         Ok(Self {
             endpoint,
             max_message_bytes: config.max_message_bytes,

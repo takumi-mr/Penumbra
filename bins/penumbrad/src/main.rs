@@ -124,7 +124,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             run_mcp_stdio(approval_addr, user_id, signer).await
         } else if let Some(addr) = arg_value(&args, "--approve-console") {
             let token = arg_value(&args, "--token");
-            run_console_client(&addr, token.as_deref())
+            run_console_client(&penumbra_hal_net::HostNetwork, &addr, token.as_deref())
                 .await
                 .map_err(Into::into)
         } else if args.iter().any(|a| a == "--interactive") {
@@ -313,8 +313,13 @@ async fn run_mcp_stdio(
     let auth_token = ApprovalConsoleServer::<WorkspaceDomain>::generate_ephemeral_token(
         authority.environment().entropy.as_ref(),
     );
-    let server =
-        ApprovalConsoleServer::bind(&approval_addr, console, Some(auth_token.clone())).await?;
+    let server = ApprovalConsoleServer::bind(
+        &penumbra_hal_net::HostNetwork,
+        &approval_addr,
+        console,
+        Some(auth_token.clone()),
+    )
+    .await?;
     let bound_addr = server.local_addr();
     let server_handle = server.spawn(shutdown.clone());
 

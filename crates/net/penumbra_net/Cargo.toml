@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 penumbra_capability = { path = "../../core/penumbra_capability" }
 penumbra_core = { path = "../../core/penumbra_core" }
+penumbra_transport = { path = "../penumbra_transport" }
 base64.workspace = true
 hex.workspace = true
 bytes.workspace = true
@@ -27,6 +28,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 penumbra_hal = { path = "../../hal/penumbra_hal", default-features = false }
+penumbra_hal_net = { path = "../../hal/penumbra_hal_net", default-features = false }
 rcgen.workspace = true
 
 [lints]

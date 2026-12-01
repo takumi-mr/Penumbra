@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verify the crate dependency layering (ADR-0030, ADR-0033, ADR-0035, ADR-0036, ADR-0040, ADR-0041, ADR-0042, ADR-0045)
-# the platform boundary for OS binding crates (ADR-0047) and injected time/randomness (ADR-0048).
+# the platform boundary for OS binding crates (ADR-0047), injected time/randomness (ADR-0048),
+# storage (ADR-0049) and transport (ADR-0050) capabilities.
 #
 #   penumbra_capability <- penumbra_core <- penumbra_store <- {penumbra_demo, penumbra_vfs, penumbra_wasm, penumbra_mcp} <- penumbrad
 #   penumbra_core <- penumbra_scene <- penumbra_compositor <- penumbra_shell <- penumbrad
@@ -9,6 +10,8 @@
 #   penumbra_store <- penumbra_sync  (edge-cloud QUIC sync; ADR-0045)
 #   penumbra_lockdown <- penumbrad  (host syscall lockdown, no penumbra_* dependencies; ADR-0040)
 #   penumbra_capability <- penumbra_hal <- {penumbra_shell, penumbrad}  (hardware: signers, KMS, input; ADR-0041, ADR-0042)
+#   penumbra_transport <- {penumbra_console, penumbra_net, penumbra_sync, penumbra_hal_net}  (network traits; ADR-0050)
+#   penumbra_transport <- penumbra_hal_net <- penumbrad  (host sockets, a platform crate; ADR-0050)
 #
 # - Pure core crates must not (transitively) depend on async runtimes,
 #   parallel runtimes or rendering stacks.
@@ -20,12 +23,12 @@
 set -euo pipefail
 
 PURE_FORBIDDEN="tokio tokio-util rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber"
-UPPER_LAYERS="penumbra_sync penumbra_hal penumbra_lockdown penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
-RUNTIME_FORBIDDEN="wgpu winit taffy hyper rustls tracing-subscriber penumbra_sync penumbra_hal penumbra_lockdown penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
-SCENE_FORBIDDEN="penumbra_sync penumbra_hal penumbra_lockdown tokio tokio-util rayon arc-swap wasmtime wgpu winit hyper rustls tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
-UI_FORBIDDEN="penumbra_sync penumbra_hal penumbra_lockdown wasmtime hyper rustls tracing-subscriber penumbra_vfs penumbra_wasm penumbra_mcp penumbra_net penumbra_console penumbrad"
-NET_FORBIDDEN="penumbra_sync penumbra_hal penumbra_lockdown rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_console penumbrad"
-CONSOLE_FORBIDDEN="penumbra_sync penumbra_hal penumbra_lockdown wasmtime wgpu winit taffy hyper rustls tracing-subscriber penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbrad"
+UPPER_LAYERS="penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+RUNTIME_FORBIDDEN="wgpu winit taffy hyper rustls tracing-subscriber penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+SCENE_FORBIDDEN="penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown tokio tokio-util rayon arc-swap wasmtime wgpu winit hyper rustls tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+UI_FORBIDDEN="penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown wasmtime hyper rustls tracing-subscriber penumbra_vfs penumbra_wasm penumbra_mcp penumbra_net penumbra_console penumbrad"
+NET_FORBIDDEN="penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_console penumbrad"
+CONSOLE_FORBIDDEN="penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown wasmtime wgpu winit taffy hyper rustls tracing-subscriber penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbrad"
 
 # The lockdown layer is synchronous and runs before any thread starts: no async /
 # parallel runtimes, no rendering or network stacks, and no penumbra_* crates.
@@ -43,7 +46,15 @@ SHELL_FORBIDDEN="${UI_FORBIDDEN/penumbra_hal /}"
 
 # The sync layer joins the store to the network. It may use QUIC and TLS, but not the
 # UI, sandbox, MCP, HTTP gateway, hardware or lockdown layers.
-SYNC_FORBIDDEN="wasmtime wgpu winit taffy hyper tracing-subscriber penumbra_hal penumbra_lockdown penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+SYNC_FORBIDDEN="wasmtime wgpu winit taffy hyper tracing-subscriber penumbra_hal_net penumbra_hal penumbra_lockdown penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+
+# The transport traits sit below every networked crate: no penumbra_* crates, no
+# rendering, sandbox, HTTP or TLS stacks of their own (quinn only behind `quic`).
+TRANSPORT_FORBIDDEN="$UPPER_LAYERS penumbra_capability penumbra_core rayon arc-swap wasmtime wgpu winit taffy hyper tracing-subscriber"
+TRANSPORT_FORBIDDEN="${TRANSPORT_FORBIDDEN/penumbra_transport /}"
+
+# The host network backend is a platform crate: it builds only on the transport traits.
+HAL_NET_FORBIDDEN="${TRANSPORT_FORBIDDEN/penumbra_hal_net /}"
 
 # crate|space-separated forbidden packages
 RULES=(
@@ -62,6 +73,8 @@ RULES=(
   "penumbra_lockdown|$LOCKDOWN_FORBIDDEN"
   "penumbra_hal|$HAL_FORBIDDEN"
   "penumbra_sync|$SYNC_FORBIDDEN"
+  "penumbra_transport|$TRANSPORT_FORBIDDEN"
+  "penumbra_hal_net|$HAL_NET_FORBIDDEN"
 )
 
 status=0
@@ -83,7 +96,7 @@ done
 # else reaches the operating system through them (and, later, penumbra_sys_abi),
 # so that replacing the kernel in Milestone 5 swaps backends instead of callers.
 OS_BINDINGS="libc rustix nix winapi windows-sys windows"
-PLATFORM_CRATES="penumbra_hal penumbra_lockdown"
+PLATFORM_CRATES="penumbra_hal penumbra_hal_net penumbra_lockdown"
 members=$(sed -n '/^members = \[/,/^\]/p' Cargo.toml | grep -o '"[^"]*"' | tr -d '"' | xargs -n1 basename)
 checked=0
 for crate in $members; do
@@ -128,10 +141,26 @@ for path in $(sed -n '/^members = \[/,/^\]/p' Cargo.toml | grep -o '"[^"]*"' | t
   fi
 done
 
+# ── Network through a granted transport (ADR-0050) ────────────────────────────
+# Host sockets are opened only by the platform crates. Everything else takes a
+# penumbra_transport network (StreamNetwork / DatagramNetwork) at startup.
+AMBIENT_NET='tokio::net|std::net::(TcpListener|TcpStream|UdpSocket)|std::net::[{][^}]*(TcpListener|TcpStream|UdpSocket)|Endpoint::(client|server)[(]'
+for path in $(sed -n '/^members = \[/,/^\]/p' Cargo.toml | grep -o '"[^"]*"' | tr -d '"'); do
+  crate=$(basename "$path")
+  case " $PLATFORM_CRATES " in *" $crate "*) continue ;; esac
+  hits=$(grep -rnE "$AMBIENT_NET" "$path/src" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
+  if [ -n "$hits" ]; then
+    echo "::error::$crate opens host sockets directly; take a penumbra_transport network instead (ADR-0050):"
+    echo "$hits"
+    status=1
+  fi
+done
+
 if [ "$status" -eq 0 ]; then
   echo "Crate layering OK: ${#RULES[@]} crates checked (pure core, runtime and UI layers)."
   echo "Platform boundary OK: $checked crates have no direct OS bindings (ADR-0047)."
   echo "Injected environment OK: no direct OS clock or randomness outside $PLATFORM_CRATES (ADR-0048)."
   echo "Storage boundary OK: no direct host filesystem access outside $PLATFORM_CRATES (ADR-0049)."
+  echo "Transport boundary OK: no direct host sockets outside $PLATFORM_CRATES (ADR-0050)."
 fi
 exit "$status"

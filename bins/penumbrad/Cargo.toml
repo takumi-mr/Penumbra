@@ -12,6 +12,7 @@ penumbra_console = { path = "../../crates/console/penumbra_console" }
 penumbra_core = { path = "../../crates/core/penumbra_core" }
 penumbra_demo = { path = "../../crates/domains/penumbra_demo" }
 penumbra_hal = { path = "../../crates/hal/penumbra_hal", default-features = false }
+penumbra_hal_net = { path = "../../crates/hal/penumbra_hal_net", default-features = false }
 penumbra_lockdown = { path = "../../crates/platform/penumbra_lockdown" }
 penumbra_mcp = { path = "../../crates/mcp/penumbra_mcp" }
 penumbra_shell = { path = "../../crates/ui/penumbra_shell", optional = true }

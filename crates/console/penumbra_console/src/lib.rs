@@ -1,6 +1,8 @@
 //! ループバック限定の対話型承認コンソール（ADR-0010 / ADR-0036）。
 //!
 //! 外部 MCP クライアントが接続中でも、別ペインから `ShadowBranch` の差分確認・承認・却下ができる。
+//! 通信は起動時に渡されたネットワークの Capability（`penumbra_transport::StreamNetwork`）を通じて行い、
+//! ホストのソケットを直接開かない（ADR-0050）。
 
 use penumbra_capability::attestation::ApprovalSigner;
 use penumbra_capability::env::Entropy;
@@ -9,13 +11,13 @@ use penumbra_core::runtime_model::{
     BranchId, BranchStatus, DispatchOutcome, EffectId, Snapshot, StoreEvent,
 };
 use penumbra_store::StoreHandle;
+use penumbra_transport::{BoxedStream, StreamListener, StreamNetwork};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::io;
 use std::net::SocketAddr;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -608,7 +610,7 @@ impl<D: StateDomain> ApprovalConsole<D> {
 
 /// `--mcp-stdio` と並行起動するローカルループバック専用の認証付き承認コンソールサーバー。
 pub struct ApprovalConsoleServer<D: StateDomain> {
-    listener: TcpListener,
+    listener: Box<dyn StreamListener>,
     local_addr: SocketAddr,
     console: ApprovalConsole<D>,
     auth_token: Option<String>,
@@ -624,9 +626,10 @@ impl<D: StateDomain> std::fmt::Debug for ApprovalConsoleServer<D> {
 }
 
 impl<D: StateDomain> ApprovalConsoleServer<D> {
-    /// ループバックアドレス限定で承認コンソールサーバーをバインドする。
+    /// `network` を通じて、ループバックアドレス限定で承認コンソールサーバーをバインドする。
     /// 非ループバックアドレスが指定された場合は `PermissionDenied` を返し外部公開を防ぐ。
     pub async fn bind(
+        network: &dyn StreamNetwork,
         bind_addr: &str,
         console: ApprovalConsole<D>,
         auth_token: Option<String>,
@@ -641,8 +644,8 @@ impl<D: StateDomain> ApprovalConsoleServer<D> {
             ));
         }
 
-        let listener = TcpListener::bind(addr).await?;
-        let local_addr = listener.local_addr()?;
+        let listener = network.listen(addr).await?;
+        let local_addr = listener.local_addr();
         Ok(Self {
             listener,
             local_addr,
@@ -704,12 +707,12 @@ impl<D: StateDomain> ApprovalConsoleServer<D> {
 }
 
 async fn handle_tcp_client<D: StateDomain>(
-    stream: TcpStream,
+    stream: BoxedStream,
     console: ApprovalConsole<D>,
     expected_token: Option<String>,
     shutdown: CancellationToken,
 ) -> io::Result<()> {
-    let (read_half, mut write_half) = stream.into_split();
+    let (read_half, mut write_half) = tokio::io::split(stream);
     let mut reader = BufReader::new(read_half);
 
     if let Some(expected) = expected_token {
@@ -735,10 +738,17 @@ async fn handle_tcp_client<D: StateDomain>(
     console.serve_stream(reader, write_half, shutdown).await
 }
 
-/// 稼働中の `ApprovalConsoleServer` へ接続するローカル CLI クライアント。
-pub async fn run_console_client(addr: &str, auth_token: Option<&str>) -> io::Result<()> {
-    let stream = TcpStream::connect(addr).await?;
-    let (mut read_half, mut write_half) = stream.into_split();
+/// 稼働中の `ApprovalConsoleServer` へ `network` を通じて接続するローカル CLI クライアント。
+pub async fn run_console_client(
+    network: &dyn StreamNetwork,
+    addr: &str,
+    auth_token: Option<&str>,
+) -> io::Result<()> {
+    let addr: SocketAddr = addr
+        .parse()
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("invalid addr: {e}")))?;
+    let stream = network.connect(addr).await?;
+    let (mut read_half, mut write_half) = tokio::io::split(stream);
 
     if let Some(token) = auth_token {
         write_half

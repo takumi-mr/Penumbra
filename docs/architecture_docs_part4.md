@@ -21,11 +21,13 @@ ai-native-os/
 │   ├── domains/penumbra_demo/      # リファレンスドメイン（WorkspaceDomain）
 │   ├── net/penumbra_net/           # Semantic L7 Gateway（TLS終端, gRPC/HTTPメソッド・引数単位のCapability検証, .proto→MCP）。M4 で quinn(QUIC) + tonic(gRPC) の双方向ActionDelta同期（net_sync）を追加予定
 │   ├── net/penumbra_sync/          # エッジ・クラウド間 StateSyncService（quinn の 3 ストリーム、Protobuf、証明書ピン留めの相互 TLS、ADR-0045）
+│   ├── net/penumbra_transport/     # トランスポートの Capability（StreamNetwork・QUIC 用 DatagramNetwork）とプロセス内 MemoryNetwork（ADR-0050）
 │   ├── console/penumbra_console/   # ループバック限定の承認コンソール
 │   ├── ui/penumbra_scene/          # Taffy Retained Tree, Flexbox解決, ヒットテスト逆変換 (layout_engine), Main/Shadow差分抽出・QuadInstance・Secure Chrome強制注入 (scene_ir)
 │   ├── ui/penumbra_compositor/     # wgpu HAL初期化, 120Hz Dirty-Rect描画ループ (gpu_compositor), 確定UI・AI差分ハッチング・カーネル保護枠シェーダ (compositor.wgsl), frame_snapshot
 │   ├── ui/penumbra_shell/          # OS シェル（ミニアプリ）。winit ウィンドウ、または DRM/KMS 全画面＋物理入力（ADR-0042）
 │   ├── hal/penumbra_hal/           # 最小 HAL：承認署名デバイス（ADR-0041）、DRM/KMS 出力・libinput 物理入力（ADR-0042）
+│   ├── hal/penumbra_hal_net/       # ホストのネットワーク（tokio TCP・QUIC 用 UDP）。プラットフォームのクレート（ADR-0050）
 │   ├── platform/penumbra_lockdown/ # ホストシステムコール封鎖：Landlock・seccomp-bpf（ADR-0040）
 │   ├── sandbox/penumbra_wasm/      # Wasmtime AOTエンジン, Capability注入ホスト関数, Fuel制限, Component Model（wit/penumbra-os.wit）
 │   ├── mcp/penumbra_mcp/           # JSON-RPC 2.0 MCP ルーター, 動的ツールフィルタリング

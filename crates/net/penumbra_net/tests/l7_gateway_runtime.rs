@@ -220,6 +220,7 @@ async fn tls_http1_gateway_enforces_capabilities_strips_token_and_tracks_budget(
     let (certs, key, client_tls) = generate_self_signed_tls();
     let server_tls = build_tls_server_config(certs, key).expect("build server TLS config");
     let gateway = SemanticL7Gateway::new(GatewayConfig {
+        network: Arc::new(penumbra_hal_net::HostNetwork),
         upstream_addr,
         authority: authority.clone(),
         policy,
@@ -354,6 +355,7 @@ async fn tls_grpc_http2_gateway_inspects_protobuf_payload_before_forwarding() {
     let (certs, key, client_tls) = generate_self_signed_tls();
     let server_tls = build_tls_server_config(certs, key).expect("build server TLS config");
     let gateway = SemanticL7Gateway::new(GatewayConfig {
+        network: Arc::new(penumbra_hal_net::HostNetwork),
         upstream_addr,
         authority: authority.clone(),
         policy,

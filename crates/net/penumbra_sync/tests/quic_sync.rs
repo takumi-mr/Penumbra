@@ -9,8 +9,10 @@ use penumbra_core::replication::StoreRole;
 use penumbra_core::runtime_model::{BranchId, StoreError};
 use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
 use penumbra_hal::signer::SoftwareSigner;
+use penumbra_hal_net::HostNetwork;
 use penumbra_store::{OsCoreStore, StoreConfig, StoreHandle};
 use penumbra_sync::{CloudListener, CloudSession, EdgeSync, NodeIdentity, SyncConfig, SyncError};
+use penumbra_transport::quic::DatagramNetwork;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +22,11 @@ const LOOPBACK: &str = "127.0.0.1:0";
 
 fn loopback() -> SocketAddr {
     LOOPBACK.parse().expect("addr")
+}
+
+/// ホストのネットワーク（ADR-0050）。
+fn host() -> Arc<dyn DatagramNetwork> {
+    Arc::new(HostNetwork)
 }
 
 struct Nodes {
@@ -77,6 +84,7 @@ async fn connect(
     let edge_id = NodeIdentity::generate().expect("edge identity");
     let cloud_id = NodeIdentity::generate().expect("cloud identity");
     let listener = CloudListener::bind(
+        &HostNetwork,
         loopback(),
         &SyncConfig::new(cloud_id.clone(), edge_id.fingerprint()),
     )
@@ -86,7 +94,7 @@ async fn connect(
 
     let edge_config = SyncConfig::new(edge_id, cloud_id.fingerprint());
     let (edge, cloud) = tokio::join!(
-        EdgeSync::connect(loopback(), addr, &edge_config, edge_store.clone()),
+        EdgeSync::connect(host(), loopback(), addr, &edge_config, edge_store.clone()),
         listener.accept(cloud_store.clone()),
     );
     let (edge, cloud) = (edge.expect("edge connects"), cloud.expect("cloud accepts"));
@@ -368,6 +376,7 @@ async fn edge_refuses_a_cloud_with_an_unpinned_certificate() {
     let impostor = NodeIdentity::generate().expect("impostor");
     // 偽のクラウド：正しいエッジを受け入れる設定だが、証明書がピン留めと違う
     let listener = CloudListener::bind(
+        &HostNetwork,
         loopback(),
         &SyncConfig::new(impostor, edge_id.fingerprint()),
     )
@@ -382,6 +391,7 @@ async fn edge_refuses_a_cloud_with_an_unpinned_certificate() {
     );
     let accept = tokio::spawn(async move { listener.accept(replica()).await.map(|_| ()) });
     let err = EdgeSync::connect(
+        host(),
         loopback(),
         addr,
         &SyncConfig::new(edge_id, cloud_id.fingerprint()),
@@ -400,6 +410,7 @@ async fn cloud_refuses_an_edge_with_an_unpinned_certificate() {
     let cloud_id = NodeIdentity::generate().expect("cloud");
     let impostor = NodeIdentity::generate().expect("impostor");
     let listener = CloudListener::bind(
+        &HostNetwork,
         loopback(),
         &SyncConfig::new(cloud_id.clone(), edge_id.fingerprint()),
     )
@@ -418,7 +429,7 @@ async fn cloud_refuses_an_edge_with_an_unpinned_certificate() {
     let (edge, cloud) = tokio::join!(
         timeout(
             Duration::from_secs(5),
-            EdgeSync::connect(loopback(), addr, &impostor_config, impostor_store),
+            EdgeSync::connect(host(), loopback(), addr, &impostor_config, impostor_store),
         ),
         timeout(Duration::from_secs(5), listener.accept(cloud_store.clone())),
     );
@@ -447,10 +458,9 @@ async fn session_survives_an_address_change_via_quic_migration() {
     let before = nodes.cloud.edge_address();
 
     // 回線の切り替え：エッジの UDP ソケットを新しいものに差し替える
-    let socket = std::net::UdpSocket::bind(LOOPBACK).expect("new socket");
-    let new_port = socket.local_addr().expect("addr").port();
+    nodes.edge.rebind(loopback()).expect("rebind");
+    let new_port = nodes.edge.local_addr().expect("addr").port();
     assert_ne!(new_port, before.port());
-    nodes.edge.rebind(socket).expect("rebind");
 
     nodes
         .edge_store
@@ -516,6 +526,7 @@ async fn cloud_rejects_an_edge_serving_another_domain() {
     let edge_id = NodeIdentity::generate().expect("edge");
     let cloud_id = NodeIdentity::generate().expect("cloud");
     let listener = CloudListener::bind(
+        &HostNetwork,
         loopback(),
         &SyncConfig::new(cloud_id.clone(), edge_id.fingerprint()),
     )
@@ -533,7 +544,7 @@ async fn cloud_rejects_an_edge_serving_another_domain() {
     .0;
     let edge_config = SyncConfig::new(edge_id, cloud_id.fingerprint());
     let (edge, cloud) = tokio::join!(
-        EdgeSync::connect(loopback(), addr, &edge_config, vfs_primary),
+        EdgeSync::connect(host(), loopback(), addr, &edge_config, vfs_primary),
         listener.accept(replica()),
     );
     let err = cloud.expect_err("domain mismatch");
