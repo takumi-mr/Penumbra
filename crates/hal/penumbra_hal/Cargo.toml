@@ -8,13 +8,15 @@ license.workspace = true
 
 [dependencies]
 penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_sys_abi = { path = "../../core/penumbra_sys_abi" }
 getrandom.workspace = true
+memmap2.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 drm = { workspace = true, optional = true }
 input = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
-rustix = { workspace = true, features = ["fs", "mount", "system"] }
+rustix = { workspace = true, features = ["fs", "mount", "system", "thread"] }
 
 [features]
 # `kms`: DRM/KMS 出力と libinput 物理入力（Linux）。libinput / libudev の C ライブラリが必要。
@@ -23,6 +25,7 @@ default = ["kms"]
 kms = ["dep:drm", "dep:input", "dep:libc", "rustix/event"]
 
 [dev-dependencies]
+penumbra_sys_abi = { path = "../../core/penumbra_sys_abi", features = ["conformance"] }
 uuid.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]

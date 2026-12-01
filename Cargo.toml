@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/core/penumbra_capability",
     "crates/core/penumbra_core",
+    "crates/core/penumbra_sys_abi",
     "crates/runtime/penumbra_store",
     "crates/domains/penumbra_vfs",
     "crates/domains/penumbra_demo",
@@ -67,6 +68,7 @@ seccompiler = "0.5"
 libc = "0.2"
 rustix = "1"
 getrandom = "0.2"
+memmap2 = "0.9.12"
 drm = "0.15"
 input = "0.10"
 evdev = "0.13"
