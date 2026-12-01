@@ -811,6 +811,42 @@ impl StateDomain for VfsDomain {
         obj.insert("type".to_string(), json!(kind));
         serde_json::from_value(serde_json::Value::Object(obj)).map_err(|e| e.to_string())
     }
+
+    /// VFS の Merkle 葉集合（`feat/merkle-hlc-sync`、ADR-0062）。
+    ///
+    /// マウント情報・各ファイル（パスと参照先 blob の内容）・各 persisted ハッシュ・
+    /// 全 blob の内容を、シリアライズから外れた分も含めて葉に載せる。これにより
+    /// `state_digest` では検証できなかった blob の改ざん・欠落も Merkle ルートで
+    /// 検出できる。
+    fn merkle_leaves(state: &Self::State) -> Vec<penumbra_core::MerkleLeaf> {
+        use penumbra_core::MerkleLeaf;
+
+        let mut leaves = Vec::with_capacity(2 + state.files.len() + state.persisted.len());
+        match &state.mount_root {
+            Some(root) => leaves.push(MerkleLeaf::from_bytes("vfs:mount_root", root.as_bytes())),
+            None => leaves.push(MerkleLeaf::new("vfs:mount_root", [0; 32])),
+        }
+        for (path, hash) in &state.files {
+            // パス → 実内容（blob）を指す葉。blob が欠けている場合も内容ハッシュが変わる
+            let content = state.blobs.get(hash).map(Text::as_str).unwrap_or_default();
+            let value = Sha256::digest(format!("{path}\0{content}").as_bytes());
+            leaves.push(MerkleLeaf::new(format!("vfs:file:{path}"), value.into()));
+        }
+        for (path, hash) in &state.persisted {
+            let value = Sha256::digest(format!("{path}\0{hash}").as_bytes());
+            leaves.push(MerkleLeaf::new(
+                format!("vfs:persisted:{path}"),
+                value.into(),
+            ));
+        }
+        for (hash, text) in &state.blobs {
+            leaves.push(MerkleLeaf::from_bytes(
+                format!("vfs:blob:{hash}"),
+                text.as_str().as_bytes(),
+            ));
+        }
+        leaves
+    }
 }
 
 /// VFS の Effect 実行コンテキスト（ADR-0049）。

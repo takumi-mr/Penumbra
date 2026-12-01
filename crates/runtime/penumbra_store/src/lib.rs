@@ -17,7 +17,9 @@ use penumbra_capability::env::{Clock, Environment, random_uuid};
 use penumbra_capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityToken, SideEffectLevel,
 };
+use penumbra_core::conflict::{LocalStamp, MergeReport, StampedAction, resolve_concurrent};
 use penumbra_core::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
+use penumbra_core::merkle::MerkleIndex;
 use penumbra_core::replication::{
     MainChange, ReplicaApply, ReplicaSnapshot, ReplicationDelta, StoreRole,
 };
@@ -26,15 +28,19 @@ use penumbra_core::runtime_model::{
     BranchId, BranchStatus, DispatchOutcome, EffectId, Origin, PendingEffect, ShadowBranch,
     Snapshot, StoreError, StoreEvent,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
+
+/// 複製ログのバックログ容量（ADR-0062）。超えたぶんは古い方から破棄し、
+/// 範囲を外れたレプリカはスナップショットで再同期する。
+const REPLICATION_BACKLOG_CAPACITY: usize = 1024;
 
 /// 承認済み `Effect` を非同期ワーカープール上で実行するランタイム側の契約。
 ///
@@ -99,6 +105,13 @@ pub enum Envelope<D: StateDomain> {
         snapshot: Box<ReplicaSnapshot<D>>,
         reply: oneshot::Sender<Result<(), StoreError>>,
     },
+    /// 接続切れの間にクラウドへ溜まった HLC 付き Action 群を、HLC 競合解決を通して
+    /// Main へ適用する（`feat/merkle-hlc-sync`、ADR-0062）。
+    MergeRemote {
+        remote: Vec<StampedAction<D>>,
+        base_revision: Revision,
+        reply: oneshot::Sender<Result<MergeReport<D>, StoreError>>,
+    },
     /// 非同期 Effect ワーカーからの完了通知（内部メッセージ）。
     InternalEffectCompleted {
         effect_id: EffectId,
@@ -156,6 +169,15 @@ impl<D: StateDomain> std::fmt::Debug for Envelope<D> {
                 .debug_struct("ResetReplica")
                 .field("snapshot", snapshot)
                 .finish_non_exhaustive(),
+            Self::MergeRemote {
+                remote,
+                base_revision,
+                ..
+            } => f
+                .debug_struct("MergeRemote")
+                .field("remote", &remote.len())
+                .field("base_revision", base_revision)
+                .finish_non_exhaustive(),
             Self::InternalEffectCompleted { effect_id, result } => f
                 .debug_struct("InternalEffectCompleted")
                 .field("effect_id", effect_id)
@@ -175,6 +197,8 @@ pub struct StoreHandle<D: StateDomain> {
     published: Arc<ArcSwap<Snapshot<D>>>,
     events_tx: broadcast::Sender<StoreEvent>,
     replication_tx: broadcast::Sender<Arc<ReplicationDelta<D>>>,
+    /// 複製ログの有界バックログ（取りこぼしたレプリカの増分追いつき用、ADR-0062）。
+    backlog: Arc<Mutex<VecDeque<Arc<ReplicationDelta<D>>>>>,
 }
 
 impl<D: StateDomain> std::fmt::Debug for StoreHandle<D> {
@@ -193,6 +217,7 @@ impl<D: StateDomain> Clone for StoreHandle<D> {
             published: self.published.clone(),
             events_tx: self.events_tx.clone(),
             replication_tx: self.replication_tx.clone(),
+            backlog: self.backlog.clone(),
         }
     }
 }
@@ -229,7 +254,57 @@ impl<D: StateDomain> StoreHandle<D> {
             hlc: snap.hlc,
             state: snap.main_state.clone(),
             state_digest: state_digest::<D>(&snap.main_state),
+            merkle_root: Some(merkle_root_of::<D>(&snap.main_state)),
         }
+    }
+
+    /// 現在の Main 状態の Merkle 索引（`feat/merkle-hlc-sync`、ADR-0062）。
+    ///
+    /// 同期層はレプリカ側の索引との [`MerkleIndex::diff`] で「転送すべき差分」を決め、
+    /// 包含証明（[`penumbra_core::merkle::MerkleProof`]）で検証できる。
+    pub fn merkle_index(&self) -> MerkleIndex {
+        let snap = self.published.load_full();
+        MerkleIndex::build(D::merkle_leaves(&snap.main_state))
+    }
+
+    /// `after` 以降の複製ログの有界バックログ（取りこぼし後の増分追いつき、ADR-0062）。
+    ///
+    /// `after` がバックログの範囲を外れているときは先頭が `after.next()` から始まらない
+    /// 部分リストが返るため、呼び出し側（同期層）は先頭の `prev_revision` を確認し、
+    /// 繋がっていない場合は `replication_snapshot` にフォールバックすること。
+    pub fn replication_backlog_since(&self, after: Revision) -> Vec<Arc<ReplicationDelta<D>>> {
+        self.backlog
+            .lock()
+            .map(|b| b.iter().filter(|d| d.revision > after).cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// 接続切れの間にクラウドへ溜まった HLC 付き Action 群を、HLC 競合解決を通して
+    /// Main へ適用する（`feat/merkle-hlc-sync`、ADR-0062）。
+    ///
+    /// `base_revision` はクラウドが最後に見た Main のリビジョン（共通祖先）。
+    /// プライマリ側のその後の操作はバックログから取り出して競合判定に使う。
+    /// `Irreversible` なリモート操作は一切適用されず、`MergeReport::escalated` として
+    /// 人間の承認へ回される（不変条件 4）。
+    ///
+    /// # Errors
+    /// レプリカでの呼び出し（`ReadOnlyReplica`）、または共通祖先がバックログの
+    /// 範囲を外れている場合（`ReplicationGap`。スナップショット再同期が必要）。
+    pub async fn merge_remote_actions(
+        &self,
+        remote: Vec<StampedAction<D>>,
+        base_revision: Revision,
+    ) -> Result<MergeReport<D>, StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(Envelope::MergeRemote {
+                remote,
+                base_revision,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| StoreError::StoreClosed)?;
+        reply_rx.await.map_err(|_| StoreError::StoreClosed)?
     }
 
     /// 複製ログを 1 件適用する（レプリカのみ）。
@@ -485,6 +560,9 @@ pub struct OsCoreStore<D: EffectExecutor> {
     role: StoreRole,
     /// Main 変更ログの配信チャネル（ADR-0044）。
     replication_tx: broadcast::Sender<Arc<ReplicationDelta<D>>>,
+    /// 複製ログの有界バックログ（ADR-0062）。購読者の有無にかかわらず記録し、
+    /// 取りこぼしたレプリカの増分追いつき（`replication_backlog_since`）に使う。
+    backlog: Arc<Mutex<VecDeque<Arc<ReplicationDelta<D>>>>>,
     /// 実行中の非同期 Effect タスクに対するキャンセルトークン。
     running_effects: HashMap<EffectId, CancellationToken>,
     /// 統一 MPSC チャネル受信側。
@@ -569,6 +647,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         let (replication_tx, _) = broadcast::channel(1024);
         let (tx, rx) = mpsc::channel(queue_capacity.max(64));
         let (events_tx, _) = broadcast::channel(256);
+        let backlog = Arc::new(Mutex::new(VecDeque::new()));
 
         let main_state = D::initial_state();
         let main_computed = D::compute(&main_state);
@@ -592,6 +671,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             published: published.clone(),
             events_tx: events_tx.clone(),
             replication_tx: replication_tx.clone(),
+            backlog: backlog.clone(),
         };
 
         let store = Self {
@@ -609,6 +689,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             approval_nonces: HashMap::new(),
             role,
             replication_tx,
+            backlog,
             running_effects: HashMap::new(),
             rx,
             self_tx: tx,
@@ -688,6 +769,14 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                 }
                 Envelope::ResetReplica { snapshot, reply } => {
                     let _ = reply.send(self.handle_reset_replica(*snapshot));
+                }
+                Envelope::MergeRemote {
+                    remote,
+                    base_revision,
+                    reply,
+                } => {
+                    let result = self.handle_merge_remote(remote, base_revision);
+                    let _ = reply.send(result);
                 }
                 Envelope::InternalEffectCompleted { effect_id, result } => {
                     self.handle_effect_completed(effect_id, result);
@@ -992,18 +1081,27 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         }
     }
 
-    /// Main の変更を複製ログとして配信する。購読者がいなければ何もしない。
+    /// Main の変更を複製ログとして配信する（ADR-0044）。
+    ///
+    /// 購読者の有無にかかわらず、取りこぼしたレプリカの増分追いつきのため
+    /// バックログへも記録する（ADR-0062）。`state_digest` は状態の全体シリアライズを
+    /// 必要とするため、購読者がいる間だけ計算して付ける。
     fn emit_replication(&self, prev_revision: Revision, change: MainChange<D>) {
-        if self.replication_tx.receiver_count() == 0 {
-            return;
-        }
-        let _ = self.replication_tx.send(Arc::new(ReplicationDelta {
+        let has_receivers = self.replication_tx.receiver_count() > 0;
+        let delta = Arc::new(ReplicationDelta {
             prev_revision,
             revision: self.revision,
             hlc: self.hlc,
             change,
-            state_digest: Some(state_digest::<D>(&self.main_state)),
-        }));
+            state_digest: has_receivers.then(|| state_digest::<D>(&self.main_state)),
+        });
+        let _ = self.replication_tx.send(Arc::clone(&delta));
+        if let Ok(mut backlog) = self.backlog.lock() {
+            backlog.push_back(Arc::clone(&delta));
+            while backlog.len() > REPLICATION_BACKLOG_CAPACITY {
+                backlog.pop_front();
+            }
+        }
     }
 
     fn handle_apply_replication(
@@ -1081,6 +1179,19 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                 revision: snapshot.revision,
             });
         }
+        // Merkle ルートの検証（ADR-0062）：シリアライズから外れたフィールド（VFS の blob など）
+        // も葉に含むため、`state_digest` では検出できない改ざん・欠落をここで検出する。
+        if let Some(expected_root) = snapshot.merkle_root {
+            if merkle_root_of::<D>(&snapshot.state) != expected_root {
+                warn!(
+                    revision = snapshot.revision.0,
+                    "replica snapshot failed the Merkle root check"
+                );
+                return Err(StoreError::ReplicationDiverged {
+                    revision: snapshot.revision,
+                });
+            }
+        }
         self.main_state = snapshot.state;
         self.main_computed = D::compute(&self.main_state);
         self.revision = snapshot.revision;
@@ -1088,6 +1199,96 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         self.publish_snapshot();
         info!(revision = self.revision.0, "replica reset from snapshot");
         Ok(())
+    }
+
+    /// 接続切れの間にクラウドへ溜まった HLC 付き Action 群を競合解決して Main へ適用する
+    /// （`feat/merkle-hlc-sync`、ADR-0062）。
+    fn handle_merge_remote(
+        &mut self,
+        remote: Vec<StampedAction<D>>,
+        base_revision: Revision,
+    ) -> Result<MergeReport<D>, StoreError> {
+        self.ensure_primary()?;
+        if base_revision > self.revision {
+            return Err(StoreError::ReplicationGap {
+                expected: self.revision,
+                received: base_revision,
+            });
+        }
+
+        // 共通祖先以降のプライマリ側操作をバックログから取り出す
+        let deltas: Vec<Arc<ReplicationDelta<D>>> = self
+            .backlog
+            .lock()
+            .map(|b| {
+                b.iter()
+                    .filter(|d| d.revision > base_revision)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        // 追い出し分を除いた最古のエントリが base_revision から始まっていなければ、
+        // 共通祖先はバックログの外（スナップショット再同期が必要）
+        if let Some(first) = deltas.first() {
+            if first.prev_revision != base_revision {
+                warn!(
+                    base = base_revision.0,
+                    oldest = first.prev_revision.0,
+                    "merge remote: base revision outside the backlog"
+                );
+                return Err(StoreError::ReplicationGap {
+                    expected: self.revision,
+                    received: base_revision,
+                });
+            }
+        }
+
+        // ローカル適用済み操作の要約（リソース・HLC・由来ラベル）
+        let mut local: Vec<LocalStamp> = Vec::new();
+        for delta in &deltas {
+            match &delta.change {
+                MainChange::Action { origin, action } => {
+                    local.push(LocalStamp {
+                        resource: D::action_meta(action).resource,
+                        hlc: delta.hlc,
+                        origin_label: origin.clone(),
+                    });
+                }
+                MainChange::BranchMerged {
+                    approver, actions, ..
+                } => {
+                    for action in actions {
+                        local.push(LocalStamp {
+                            resource: D::action_meta(action).resource,
+                            hlc: delta.hlc,
+                            origin_label: format!("branch:{approver}"),
+                        });
+                    }
+                }
+                // Effect の結果はローカルのリソース競合判定には不要（リソースを持たない）
+                MainChange::EffectApplied { .. } => {}
+            }
+        }
+
+        let admission = resolve_concurrent(&local, remote);
+        let escalated = admission.escalated;
+        let superseded = admission.superseded;
+        let mut applied = Vec::new();
+        for stamped in admission.admitted {
+            // 受け取ったイベントの HLC を先に取り込んで因果順序を保つ
+            self.hlc.merge(stamped.hlc, self.env.now_ms());
+            let outcome = self.handle_dispatch(stamped.origin, stamped.action);
+            applied.push(outcome);
+        }
+        for stamped in &escalated {
+            self.hlc.merge(stamped.hlc, self.env.now_ms());
+        }
+
+        Ok(MergeReport {
+            applied,
+            superseded,
+            escalated,
+        })
     }
 
     fn handle_approval_challenge(
@@ -1593,4 +1794,11 @@ fn state_digest<D: StateDomain>(state: &D::State) -> [u8; 32] {
     // （食い違いはレプリカ側で検出される）、イベントループを止めない
     let bytes = serde_json::to_vec(state).unwrap_or_default();
     Sha256::digest(bytes).into()
+}
+
+/// Main 状態の Merkle ルート（`D::merkle_leaves` の投影、ADR-0062）。
+/// VFS のようにシリアライズから外れたフィールドを持つドメインでは、
+/// そこも含めた被覆になる。
+fn merkle_root_of<D: StateDomain>(state: &D::State) -> [u8; 32] {
+    MerkleIndex::build(D::merkle_leaves(state)).root()
 }

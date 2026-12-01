@@ -203,4 +203,14 @@ pub trait StateDomain: Send + Sync + 'static {
 
     /// MCP `tools/call` のツール名と JSON 引数から型付き `Action` へデシリアライズする。
     fn parse_mcp_call(tool_name: &str, args: serde_json::Value) -> Result<Self::Action, String>;
+
+    /// 状態の Merkle 葉集合への投影（`feat/merkle-hlc-sync`、ADR-0062）。
+    ///
+    /// 既定では状態全体のシリアライズを 1 葉にする（`state_digest` と同等の被覆）。
+    /// 細かい単位で差分検証・包含証明したいドメイン（VFS など）はこれを上書きし、
+    /// シリアライズから外れるフィールド（blob など）を含めた安定なキーの葉を返す。
+    /// 葉のキーはドメイン内で一意・安定（状態の変化で変わらない）であること。
+    fn merkle_leaves(state: &Self::State) -> Vec<crate::merkle::MerkleLeaf> {
+        crate::merkle::default_merkle_leaves::<Self>(state)
+    }
 }
