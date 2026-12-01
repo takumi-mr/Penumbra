@@ -6,7 +6,10 @@
 //! `Irreversible` な Effect のコミットには、承認者本人の署名デバイスによる署名を要求する（ADR-0041）。
 //! プライマリは Main の変更を複製ログとして配信し、レプリカはそれを適用する（ADR-0044）。
 
+pub mod saga;
 pub mod workers;
+
+pub use saga::{CommitStepOutcome, SagaCoordinator, SagaParticipant, StagedStepOutcome};
 
 use crate::workers::McpReadView;
 use arc_swap::ArcSwap;
