@@ -53,3 +53,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0044](0044-edge-primary-main-replication-log.md) | Edge-primary replication of Main as an HLC-stamped action log | Accepted |
 | [0045](0045-quic-state-sync-service.md) | StateSyncService over QUIC streams with Protobuf framing and pinned mutual TLS | Accepted |
 | [0046](0046-pid1-image-with-nix.md) | Headless PID 1 image built with Nix and verified in QEMU | Accepted |
+| [0047](0047-os-system-abi-boundary.md) | A safe OS system ABI (`penumbra_sys_abi`) as the only path from upper layers to the kernel | Accepted |

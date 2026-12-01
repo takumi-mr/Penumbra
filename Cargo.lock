@@ -2454,7 +2454,6 @@ dependencies = [
  "penumbra_shell",
  "penumbra_store",
  "penumbra_wasm",
- "rustix 1.1.6",
  "serde",
  "serde_json",
  "tokio",
