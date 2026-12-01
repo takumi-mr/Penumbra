@@ -173,3 +173,92 @@ fn threads_hand_off_work_through_a_channel_and_a_futex_word() {
         }
     }
 }
+
+#[test]
+fn conforms_to_the_display_contract() {
+    let platform = HostPlatform::new();
+    let (output, view) = penumbra_hal::display::MemoryDisplay::new(320, 200);
+    let display = platform.grant_display(Box::new(output));
+    conformance::display(&platform, display);
+    // 表示できたフレームだけが出力へ届く（大きさの合わないものは届かない）
+    let frames = view.frames();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].1, (64, 64));
+    assert!(frames[0].0.iter().all(|&b| b == 0x80));
+}
+
+#[test]
+fn conforms_to_the_input_contract() {
+    use penumbra_sys_abi::{InputEvent, KeyCode, PointerButton};
+    let platform = HostPlatform::new();
+    let (source, feed) = penumbra_hal::input::ScriptedInput::new();
+    let device = platform.grant_input(Box::new(source));
+    let expected = vec![
+        InputEvent::PointerMotion { dx: 3.0, dy: -1.0 },
+        InputEvent::PointerButton {
+            button: PointerButton::Left,
+            pressed: true,
+        },
+        InputEvent::Key {
+            key: KeyCode::Q,
+            pressed: true,
+        },
+    ];
+    let injected = expected.clone();
+    conformance::input(&platform, device, move || feed.push(injected), &expected);
+}
+
+#[test]
+fn granted_devices_have_the_expected_rights_and_kinds() {
+    use penumbra_sys_abi::{CapRights, DeviceHal};
+    let platform = HostPlatform::new();
+    let (output, _view) = penumbra_hal::display::MemoryDisplay::new(8, 8);
+    let display = platform.grant_display(Box::new(output));
+    let (source, _feed) = penumbra_hal::input::ScriptedInput::new();
+    let input = platform.grant_input(Box::new(source));
+
+    // 種類の違うハンドルでは取得できない
+    assert_eq!(
+        platform.acquire_input_device(display).err(),
+        Some(AbiError::InvalidHandle)
+    );
+    assert_eq!(
+        platform.acquire_display_surface(input).err(),
+        Some(AbiError::InvalidHandle)
+    );
+    let (a, _b) = platform.create_channel().expect("channel");
+    assert_eq!(
+        platform.acquire_display_surface(a).err(),
+        Some(AbiError::InvalidHandle)
+    );
+    // 入力デバイスには書き込みの権限がない（作った時点で読み取りと委譲だけ）
+    assert_eq!(
+        platform
+            .attenuate_handle(
+                input,
+                CapRights {
+                    write: true,
+                    ..CapRights::NONE
+                }
+            )
+            .err(),
+        Some(AbiError::PermissionDenied)
+    );
+    // デバイスの Capability はチャネルで渡せ、受け手が取得できる
+    let (tx, rx) = platform.create_channel().expect("channel");
+    platform.send_msg(tx, b"display", &[display]).expect("send");
+    let mut bytes = [0u8; 16];
+    let mut handles = [CapHandle(0); 1];
+    platform
+        .recv_msg(rx, &mut bytes, &mut handles)
+        .expect("recv");
+    let surface = platform
+        .acquire_display_surface(handles[0])
+        .expect("the receiver acquires the delegated display");
+    assert_eq!(
+        platform.acquire_display_surface(display).err(),
+        Some(AbiError::WouldBlock),
+        "the display is held through the delegated capability"
+    );
+    platform.close_handle(surface).expect("close");
+}

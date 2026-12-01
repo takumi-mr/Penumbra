@@ -11,11 +11,15 @@
 //! | 待機・起床 | Linux は `futex`（`rustix`）、ほかの OS はアドレスごとの条件変数 |
 //! | 時刻 | `Instant` / `SystemTime` |
 //! | 乱数 | `getrandom` |
-//! | デバイスの取得・TPM 署名 | 未対応（`NotSupported`）。KMS・libinput は既存の `display` / `input` モジュールを使う |
+//! | 表示・入力デバイス | `grant_display` / `grant_input` で渡された出力・供給元（KMS・evdev・テスト用）を Capability にする（ADR-0056） |
+//! | NIC・TPM 署名 | 未対応（`NotSupported`） |
 
+use crate::display::DisplayOutput;
+use crate::input::InputSource;
 use penumbra_sys_abi::{
-    AbiError, AnonymousMemory, AnonymousRegion, CapHandle, CapRights, DeviceHal, IpcHal,
-    MemoryFlags, MemoryHal, Received, SharedMapping, SharedMemory, TaskHal, WaitOutcome,
+    AbiError, AnonymousMemory, AnonymousRegion, CapHandle, CapRights, DeviceHal, DisplayInfo,
+    InputEvent, IpcHal, MemoryFlags, MemoryHal, Received, SharedMapping, SharedMemory, TaskHal,
+    WaitOutcome,
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -67,10 +71,63 @@ struct SharedObject {
     bytes: Box<[AtomicU8]>,
 }
 
+/// デバイスを独占的に使っている印。取得したハンドル（とその縮小版）が持ち、すべて閉じると解放される。
+#[derive(Debug)]
+struct Lease;
+
+/// 独占的に取得できるデバイス。
+struct Exclusive<T: ?Sized> {
+    holder: Mutex<Weak<Lease>>,
+    device: Mutex<Box<T>>,
+}
+
+impl<T: ?Sized> Exclusive<T> {
+    fn new(device: Box<T>) -> Self {
+        Self {
+            holder: Mutex::new(Weak::new()),
+            device: Mutex::new(device),
+        }
+    }
+
+    /// 使用中でなければ印を作って返す。
+    fn lease(&self) -> Result<Arc<Lease>, AbiError> {
+        let mut holder = lock(&self.holder);
+        if holder.strong_count() > 0 {
+            return Err(AbiError::WouldBlock);
+        }
+        let lease = Arc::new(Lease);
+        *holder = Arc::downgrade(&lease);
+        Ok(lease)
+    }
+}
+
+type DisplayDevice = Exclusive<dyn DisplayOutput + Send>;
+type InputDevice = Exclusive<dyn InputSource + Send>;
+
+/// 取得したデバイス（表示面・入力の読み取り口）。
+struct Acquired<T: ?Sized> {
+    device: Arc<Exclusive<T>>,
+    /// 取得している間だけデバイスを独占する印。
+    lease: Arc<Lease>,
+}
+
+impl<T: ?Sized> Clone for Acquired<T> {
+    fn clone(&self) -> Self {
+        Self {
+            device: self.device.clone(),
+            lease: self.lease.clone(),
+        }
+    }
+}
+
 #[derive(Clone)]
 enum Object {
     Endpoint(EndpointRef),
     Shared(Arc<SharedObject>),
+    Display(Arc<DisplayDevice>),
+    Surface(Acquired<dyn DisplayOutput + Send>),
+    Input(Arc<InputDevice>),
+    InputReader(Acquired<dyn InputSource + Send>),
 }
 
 #[derive(Clone)]
@@ -116,6 +173,46 @@ impl HostPlatform {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 表示デバイスの Capability を作る（信頼の起点だけが呼ぶ。ABI の外）。
+    /// 起動時に開いた出力（`KmsDisplay` など）を渡し、返ったハンドルを使う側へ委譲する。
+    pub fn grant_display(&self, output: Box<dyn DisplayOutput + Send>) -> CapHandle {
+        lock(&self.handles).insert(Entry {
+            object: Object::Display(Arc::new(Exclusive::new(output))),
+            rights: CapRights::READ_WRITE_GRANT,
+        })
+    }
+
+    /// 物理入力デバイスの Capability を作る（信頼の起点だけが呼ぶ。ABI の外）。
+    /// ここから読んだイベントだけが `Origin::Human` の起点になる。
+    pub fn grant_input(&self, source: Box<dyn InputSource + Send>) -> CapHandle {
+        lock(&self.handles).insert(Entry {
+            object: Object::Input(Arc::new(Exclusive::new(source))),
+            rights: CapRights {
+                read: true,
+                grant: true,
+                ..CapRights::NONE
+            },
+        })
+    }
+
+    /// ハンドルの指すオブジェクトと権限（表の外で使えるよう複製する）。
+    fn object(&self, handle: CapHandle) -> Result<(Object, CapRights), AbiError> {
+        let table = lock(&self.handles);
+        let entry = table.get(handle)?;
+        Ok((entry.object.clone(), entry.rights))
+    }
+
+    /// 取得したデバイスを表すハンドルを作る。権限は元の Capability と同じ（実行は除く）。
+    fn insert_acquired(&self, object: Object, rights: CapRights) -> CapHandle {
+        lock(&self.handles).insert(Entry {
+            object,
+            rights: CapRights {
+                execute: false,
+                ..rights
+            },
+        })
     }
 
     fn endpoint(&self, handle: CapHandle) -> Result<(EndpointRef, CapRights), AbiError> {
@@ -640,14 +737,84 @@ impl DeviceHal for HostPlatform {
         Err(AbiError::NotSupported)
     }
 
-    fn acquire_display_surface(&self, _cap: CapHandle) -> Result<CapHandle, AbiError> {
-        // ホストでは `display::KmsDisplay` を直接使う（デバイスの Capability 化は今後）
-        Err(AbiError::NotSupported)
+    fn acquire_display_surface(&self, cap: CapHandle) -> Result<CapHandle, AbiError> {
+        let (Object::Display(device), rights) = self.object(cap)? else {
+            return Err(AbiError::InvalidHandle);
+        };
+        if !rights.write {
+            return Err(AbiError::PermissionDenied);
+        }
+        let lease = device.lease()?;
+        Ok(self.insert_acquired(Object::Surface(Acquired { device, lease }), rights))
     }
 
-    fn acquire_input_device(&self, _cap: CapHandle) -> Result<CapHandle, AbiError> {
-        // ホストでは `input::LibinputSource` を直接使う
-        Err(AbiError::NotSupported)
+    fn display_info(&self, surface: CapHandle) -> Result<DisplayInfo, AbiError> {
+        let (Object::Surface(surface), rights) = self.object(surface)? else {
+            return Err(AbiError::InvalidHandle);
+        };
+        if !rights.read {
+            return Err(AbiError::PermissionDenied);
+        }
+        let output = lock(&surface.device.device);
+        let (width, height) = output.size();
+        Ok(DisplayInfo {
+            width,
+            height,
+            refresh_hz: output.refresh_hz(),
+            name: output.summary(),
+        })
+    }
+
+    fn present(
+        &self,
+        surface: CapHandle,
+        rgba: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<(), AbiError> {
+        let (Object::Surface(surface), rights) = self.object(surface)? else {
+            return Err(AbiError::InvalidHandle);
+        };
+        if !rights.write {
+            return Err(AbiError::PermissionDenied);
+        }
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or(AbiError::InvalidArgument)?;
+        if rgba.len() != expected {
+            return Err(AbiError::InvalidArgument);
+        }
+        lock(&surface.device.device)
+            .present(rgba, (width, height))
+            .map_err(fault)
+    }
+
+    fn acquire_input_device(&self, cap: CapHandle) -> Result<CapHandle, AbiError> {
+        let (Object::Input(device), rights) = self.object(cap)? else {
+            return Err(AbiError::InvalidHandle);
+        };
+        if !rights.read {
+            return Err(AbiError::PermissionDenied);
+        }
+        let lease = device.lease()?;
+        Ok(self.insert_acquired(Object::InputReader(Acquired { device, lease }), rights))
+    }
+
+    fn poll_input(
+        &self,
+        input: CapHandle,
+        timeout: Option<Duration>,
+    ) -> Result<Vec<InputEvent>, AbiError> {
+        let (Object::InputReader(reader), rights) = self.object(input)? else {
+            return Err(AbiError::InvalidHandle);
+        };
+        if !rights.read {
+            return Err(AbiError::PermissionDenied);
+        }
+        lock(&reader.device.device)
+            .poll_events(timeout)
+            .map_err(fault)
     }
 
     fn sign_hardware_attestation(

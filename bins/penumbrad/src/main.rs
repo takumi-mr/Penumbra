@@ -256,13 +256,17 @@ type KmsDevices = penumbra_shell::kms::KmsDevices;
 #[derive(Debug, Clone, Copy)]
 enum KmsDevices {}
 
-/// `--kms-card <path>` で出力先、`--seat <name>` で libinput の udev seat を指定して
+/// `--kms-card <path>` で出力先、`--input-device <path>`（複数可。省略時は `/dev/input` のすべて）で入力を指定して
 /// KMS モードのデバイスを開く。封鎖の前に呼ぶ（ADR-0043）。
 #[cfg(all(target_os = "linux", feature = "shell"))]
 fn open_kms_devices(args: &[String]) -> Result<KmsDevices, String> {
     let options = penumbra_shell::kms::KmsOptions {
         card: arg_value(args, "--kms-card").map(std::path::PathBuf::from),
-        seat: arg_value(args, "--seat").unwrap_or_else(|| "seat0".to_string()),
+        input_devices: args
+            .windows(2)
+            .filter(|pair| pair[0] == "--input-device")
+            .map(|pair| std::path::PathBuf::from(&pair[1]))
+            .collect(),
     };
     let devices = KmsDevices::open(&options).map_err(|e| e.to_string())?;
     info!(display = %devices.mode_summary(), "KMS devices opened");

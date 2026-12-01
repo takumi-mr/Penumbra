@@ -8,7 +8,7 @@
 //! | メモリ | `MemoryHal` | 匿名メモリ・保護属性の変更・共有メモリオブジェクト |
 //! | IPC | `IpcHal` | チャネル・ハンドルの縮小委譲と破棄・メッセージとハンドルの送受信 |
 //! | タスク | `TaskHal` | スレッド・アドレス上の待機と起床・時刻 |
-//! | デバイス | `DeviceHal` | NIC・表示・入力・署名デバイスの取得・乱数 |
+//! | デバイス | `DeviceHal` | NIC・表示・入力・署名デバイスの取得と操作（表示・入力の読み取り）・乱数 |
 //!
 //! - `no_std` + `alloc` で、OS のコードを含まない。`unsafe fn`・生ポインタ・`extern "C"` もない（ADR-0013）。
 //! - バックエンド: Linux などのホスト OS は `penumbra_hal::sys_abi::HostPlatform`、
@@ -20,12 +20,17 @@
 extern crate alloc;
 
 use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
 use core::sync::atomic::AtomicU32;
 use core::time::Duration;
 
 #[cfg(feature = "conformance")]
 pub mod conformance;
+pub mod input;
+
+pub use input::{InputEvent, KeyCode, PointerButton};
 
 // ─── ハンドルと権限 ─────────────────────────────────────────────────────────────
 
@@ -411,7 +416,31 @@ pub trait TaskHal {
 
 // ─── デバイス ─────────────────────────────────────────────────────────────────────
 
-/// デバイスの委譲と署名と乱数。
+/// 表示面の情報。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisplayInfo {
+    pub width: u32,
+    pub height: u32,
+    /// リフレッシュレート（Hz。不明なら 0）。
+    pub refresh_hz: u32,
+    /// 例: `HDMI-A-1 1920x1080@60 on /dev/dri/card0`。
+    pub name: String,
+}
+
+/// デバイスの委譲と操作と署名と乱数（ADR-0047 / ADR-0056）。
+///
+/// デバイスの Capability は起動時に信頼の起点（ホストでは `penumbrad`、マイクロカーネルでは
+/// ルートタスク）が渡す。`acquire_*` はそれを独占的に使うハンドル（表示面・入力の読み取り口）に
+/// 換える。使用中のデバイスをもう一度取得しようとすると `WouldBlock`。取得したハンドルを
+/// すべて閉じると解放される。
+///
+/// | 操作 | 必要な権限 |
+/// | :-- | :-- |
+/// | `acquire_display_surface(デバイス)` | `write` |
+/// | `display_info(表示面)` | `read` |
+/// | `present(表示面)` | `write` |
+/// | `acquire_input_device(デバイス)` | `read` |
+/// | `poll_input(入力)` | `read` |
 pub trait DeviceHal {
     /// NIC の DMA リングを取得する（ユーザー空間ネットワークスタック用）。
     ///
@@ -419,17 +448,47 @@ pub trait DeviceHal {
     /// `cap` が不正、または未対応。
     fn acquire_nic_dma_ring(&self, cap: CapHandle) -> Result<CapHandle, AbiError>;
 
-    /// 表示面を取得する。
+    /// 表示デバイスの Capability から、表示面を独占的に取得する。
     ///
     /// # Errors
-    /// `cap` が不正、または未対応。
+    /// `cap` が表示デバイスでない（`InvalidHandle`）、権限不足、使用中（`WouldBlock`）、または未対応。
     fn acquire_display_surface(&self, cap: CapHandle) -> Result<CapHandle, AbiError>;
 
-    /// 物理入力デバイスを取得する（`Origin::Human` の起点、ADR-0042）。
+    /// 表示面の大きさと名前。
     ///
     /// # Errors
-    /// `cap` が不正、または未対応。
+    /// `surface` が表示面でない、または権限不足。
+    fn display_info(&self, surface: CapHandle) -> Result<DisplayInfo, AbiError>;
+
+    /// RGBA8（`[r, g, b, a]`、行の詰め物なし）の `width` x `height` のフレームを表示する。
+    /// 表示面より大きい部分は切り詰め、垂直同期を待つことがある。
+    ///
+    /// # Errors
+    /// `rgba` の長さが `width * height * 4` でない（`InvalidArgument`）、権限不足、デバイスの失敗。
+    fn present(
+        &self,
+        surface: CapHandle,
+        rgba: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<(), AbiError>;
+
+    /// 物理入力デバイスの Capability から、入力の読み取り口を独占的に取得する
+    /// （`Origin::Human` の起点、ADR-0042）。
+    ///
+    /// # Errors
+    /// `cap` が入力デバイスでない（`InvalidHandle`）、権限不足、使用中（`WouldBlock`）、または未対応。
     fn acquire_input_device(&self, cap: CapHandle) -> Result<CapHandle, AbiError>;
+
+    /// 入力を最大 `timeout` まで待ち、届いたイベントを返す（なければ空）。`None` は無期限に待つ。
+    ///
+    /// # Errors
+    /// `input` が入力の読み取り口でない、権限不足、デバイスの失敗。
+    fn poll_input(
+        &self,
+        input: CapHandle,
+        timeout: Option<Duration>,
+    ) -> Result<Vec<InputEvent>, AbiError>;
 
     /// 署名デバイス（TPM など）で 32 バイトのダイジェストに署名し、署名の長さを返す。
     ///

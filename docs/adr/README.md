@@ -62,3 +62,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0053](0053-penumbrad-sync-modes-and-node-identity.md) | penumbrad sync modes with a persistent node identity | Accepted |
 | [0054](0054-zero-copy-ipc-with-capnp-on-a-shared-ring.md) | Zero-copy IPC with Cap'n Proto messages on a shared-memory ring | Accepted |
 | [0055](0055-sys-abi-crate-and-host-backend.md) | The `penumbra_sys_abi` crate and its host backend | Accepted |
+| [0056](0056-device-capabilities-and-evdev-input.md) | Display and input as device capabilities, with physical input read through evdev | Accepted |

@@ -1,6 +1,6 @@
 [package]
 name = "penumbra_hal"
-description = "Hardware abstraction layer: approval signing devices, DRM/KMS display output and physical input (libinput)."
+description = "Hardware abstraction layer: approval signing devices, DRM/KMS display output, physical input (evdev) and the host sys_abi backend."
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -14,15 +14,14 @@ memmap2.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 drm = { workspace = true, optional = true }
-input = { workspace = true, optional = true }
-libc = { workspace = true, optional = true }
+evdev = { workspace = true, optional = true }
 rustix = { workspace = true, features = ["fs", "mount", "system", "thread"] }
 
 [features]
-# `kms`: DRM/KMS 出力と libinput 物理入力（Linux）。libinput / libudev の C ライブラリが必要。
+# `kms`: DRM/KMS 出力と evdev 物理入力（Linux）。C ライブラリは要らない（ADR-0056）。
 # 無効にすると署名デバイスだけになる（ヘッドレスの静的ビルド用、ADR-0046）。
 default = ["kms"]
-kms = ["dep:drm", "dep:input", "dep:libc", "rustix/event"]
+kms = ["dep:drm", "dep:evdev", "rustix/event"]
 
 [dev-dependencies]
 penumbra_sys_abi = { path = "../../core/penumbra_sys_abi", features = ["conformance"] }

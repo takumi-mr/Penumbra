@@ -29,7 +29,7 @@ ai-native-os/
 │   ├── ui/penumbra_scene/          # Taffy Retained Tree, Flexbox解決, ヒットテスト逆変換 (layout_engine), Main/Shadow差分抽出・QuadInstance・Secure Chrome強制注入 (scene_ir)
 │   ├── ui/penumbra_compositor/     # wgpu HAL初期化, 120Hz Dirty-Rect描画ループ (gpu_compositor), 確定UI・AI差分ハッチング・カーネル保護枠シェーダ (compositor.wgsl), frame_snapshot
 │   ├── ui/penumbra_shell/          # OS シェル（ミニアプリ）。winit ウィンドウ、または DRM/KMS 全画面＋物理入力（ADR-0042）
-│   ├── hal/penumbra_hal/           # 最小 HAL：承認署名デバイス（ADR-0041）、DRM/KMS 出力・libinput 物理入力（ADR-0042）
+│   ├── hal/penumbra_hal/           # 最小 HAL：承認署名デバイス（ADR-0041）、DRM/KMS 出力・evdev 物理入力（ADR-0042 / ADR-0056）、sys_abi のホスト実装（デバイスの Capability を含む）
 │   ├── hal/penumbra_hal_net/       # ホストのネットワーク（tokio TCP・QUIC 用 UDP）。プラットフォームのクレート（ADR-0050）
 │   ├── platform/penumbra_lockdown/ # ホストシステムコール封鎖：Landlock・seccomp-bpf（ADR-0040）
 │   ├── sandbox/penumbra_wasm/      # Wasmtime AOTエンジン, Capability注入ホスト関数, Fuel制限, Component Model（wit/penumbra-os.wit）
@@ -85,7 +85,7 @@ OS開発において最もリスクが高い「初期段階でのブートロー
 
 ### Milestone 3：最小Linuxカーネル上の「専用OSシェル（PID 1 コンポジタ化）」
 
-- **基盤：** 最小構成のLinuxカーネル（Nix flake で tinyconfig ベースのカーネルと initramfs を生成し QEMU で起動検証、ADR-0046）＋ DRM/KMS 出力（`wgpu` のオフスクリーン描画を KMS ダムバッファへ転送してページフリップ。`unsafe` なしで DRM に直接描画する手段が `wgpu` にないため、ADR-0042）＋ `libinput` による物理入力。
+- **基盤：** 最小構成のLinuxカーネル（Nix flake で tinyconfig ベースのカーネルと initramfs を生成し QEMU で起動検証、ADR-0046）＋ DRM/KMS 出力（`wgpu` のオフスクリーン描画を KMS ダムバッファへ転送してページフリップ。`unsafe` なしで DRM に直接描画する手段が `wgpu` にないため、ADR-0042）＋ evdev（純 Rust）による物理入力（ADR-0056。当初の libinput から移行し、表示・入力はデバイスの Capability として扱う）。
 - **達成ゴール：**
 - 従来のデスクトップ環境（X11 / Wayland WM）を排除し、マシン起動直後に自作の `wgpu` コンポジタと `OsCoreStore` を `init` プロセス（PID 1）として起動する。
 - システムコールを `seccomp-bpf` と `Landlock` で厳格に封鎖し、すべてのアプリをWasmサンドボックスとSemantic L7ゲートウェイ経由でのみ動作させることで、実機ブート可能な「AIネイティブOS」を成立させる。

@@ -1,8 +1,93 @@
-//! DRM/KMS による画面出力（ADR-0042）。
+//! 画面出力（ADR-0042 / ADR-0056）。
 //!
-//! wgpu には `unsafe` なしで DRM に直接描画する手段がないため、コンポジタが
-//! オフスクリーンに描画して読み戻した RGBA8 フレームを、KMS のダムバッファへ
-//! CPU でコピーしてスキャンアウトする。GBM / dma-buf によるゼロコピーは後続の課題。
+//! - `DisplayOutput`: 出力先の共通の形。`HostPlatform::grant_display` で表示デバイスの Capability になり、
+//!   `DeviceHal::present` で使われる。
+//! - `KmsDisplay`（Linux）: DRM/KMS。wgpu には `unsafe` なしで DRM に直接描画する手段がないため、
+//!   コンポジタがオフスクリーンに描画して読み戻した RGBA8 フレームを、KMS のダムバッファへ
+//!   CPU でコピーしてスキャンアウトする。GBM / dma-buf によるゼロコピーは後続の課題。
+//! - `MemoryDisplay`: フレームをメモリに残す出力（テスト・ヘッドレス用）。
+
+use std::io;
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// 表示されたフレーム（RGBA8 と大きさ）の記録。
+type FrameLog = Arc<Mutex<Vec<(Vec<u8>, (u32, u32))>>>;
+
+/// 画面の出力先。
+pub trait DisplayOutput {
+    /// 出力解像度（ピクセル）。
+    fn size(&self) -> (u32, u32);
+    /// リフレッシュレート（Hz。不明なら 0）。
+    fn refresh_hz(&self) -> u32;
+    /// 例: `HDMI-A-1 1920x1080@60 on /dev/dri/card0`。
+    fn summary(&self) -> String;
+    /// RGBA8 フレームを表示する。出力より大きい部分は切り詰める。
+    ///
+    /// # Errors
+    /// デバイスの失敗。
+    fn present(&mut self, rgba: &[u8], size: (u32, u32)) -> io::Result<()>;
+}
+
+/// フレームをメモリに残す出力（テスト・ヘッドレス用）。`MemoryDisplayView` から見る。
+#[derive(Debug)]
+pub struct MemoryDisplay {
+    size: (u32, u32),
+    frames: FrameLog,
+}
+
+/// `MemoryDisplay` に表示されたフレームを見る側。
+#[derive(Debug, Clone)]
+pub struct MemoryDisplayView {
+    frames: FrameLog,
+}
+
+impl MemoryDisplay {
+    /// `width` x `height` の出力と、表示されたフレームを見る側を作る。
+    #[must_use]
+    pub fn new(width: u32, height: u32) -> (Self, MemoryDisplayView) {
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        (
+            Self {
+                size: (width, height),
+                frames: frames.clone(),
+            },
+            MemoryDisplayView { frames },
+        )
+    }
+}
+
+impl MemoryDisplayView {
+    /// これまでに表示されたフレーム（RGBA8 と大きさ）。
+    #[must_use]
+    pub fn frames(&self) -> Vec<(Vec<u8>, (u32, u32))> {
+        self.frames
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl DisplayOutput for MemoryDisplay {
+    fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    fn refresh_hz(&self) -> u32 {
+        0
+    }
+
+    fn summary(&self) -> String {
+        format!("memory {}x{}", self.size.0, self.size.1)
+    }
+
+    fn present(&mut self, rgba: &[u8], size: (u32, u32)) -> io::Result<()> {
+        self.frames
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((rgba.to_vec(), size));
+        Ok(())
+    }
+}
 
 /// RGBA8（`[r, g, b, a]`）の画素列を、KMS の `XRGB8888`（リトルエンディアンで
 /// `[b, g, r, x]`）へ書き込む。
@@ -263,6 +348,24 @@ mod kms {
                 }
             }
             Ok(())
+        }
+    }
+
+    impl super::DisplayOutput for KmsDisplay {
+        fn size(&self) -> (u32, u32) {
+            KmsDisplay::size(self)
+        }
+
+        fn refresh_hz(&self) -> u32 {
+            self.mode.vrefresh()
+        }
+
+        fn summary(&self) -> String {
+            self.mode_summary()
+        }
+
+        fn present(&mut self, rgba: &[u8], size: (u32, u32)) -> io::Result<()> {
+            KmsDisplay::present(self, rgba, size)
         }
     }
 
