@@ -54,7 +54,10 @@ fn primary(
 
 fn replica() -> StoreHandle<WorkspaceDomain> {
     OsCoreStore::<WorkspaceDomain>::spawn_with_config(
-        Arc::new(CapabilityAuthority::new_ephemeral("cloud")),
+        Arc::new(CapabilityAuthority::new_ephemeral(
+            "cloud",
+            penumbra_hal::env::system(),
+        )),
         2,
         64,
         StoreConfig {
@@ -103,7 +106,10 @@ async fn connect(
 }
 
 async fn boot() -> Nodes {
-    let authority = Arc::new(CapabilityAuthority::new_ephemeral("edge"));
+    let authority = Arc::new(CapabilityAuthority::new_ephemeral(
+        "edge",
+        penumbra_hal::env::system(),
+    ));
     let signer = SoftwareSigner::generate().expect("signer");
     let edge_store = primary(&authority, &signer);
     connect(authority, signer, edge_store).await
@@ -157,7 +163,10 @@ fn agent_token(authority: &CapabilityAuthority, max: SideEffectLevel) -> Capabil
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires QUIC sockets and ring")]
 async fn replica_starts_from_a_snapshot_then_follows_the_log() {
-    let authority = Arc::new(CapabilityAuthority::new_ephemeral("edge"));
+    let authority = Arc::new(CapabilityAuthority::new_ephemeral(
+        "edge",
+        penumbra_hal::env::system(),
+    ));
     let signer = SoftwareSigner::generate().expect("signer");
     let edge_store = primary(&authority, &signer);
     // 接続前の履歴はスナップショットで届く
@@ -248,7 +257,7 @@ async fn cloud_agents_act_on_the_edge_only_within_their_token() {
 
     // 3. エッジが発行していないトークンは拒否される
     let forged = agent_token(
-        &CapabilityAuthority::new_ephemeral("attacker"),
+        &CapabilityAuthority::new_ephemeral("attacker", penumbra_hal::env::system()),
         SideEffectLevel::Irreversible,
     );
     let err = nodes
@@ -365,7 +374,10 @@ async fn edge_refuses_a_cloud_with_an_unpinned_certificate() {
     .expect("bind");
     let addr = listener.local_addr().expect("addr");
     let edge_store = primary(
-        &Arc::new(CapabilityAuthority::new_ephemeral("edge")),
+        &Arc::new(CapabilityAuthority::new_ephemeral(
+            "edge",
+            penumbra_hal::env::system(),
+        )),
         &SoftwareSigner::generate().expect("signer"),
     );
     let accept = tokio::spawn(async move { listener.accept(replica()).await.map(|_| ()) });
@@ -397,7 +409,10 @@ async fn cloud_refuses_an_edge_with_an_unpinned_certificate() {
     // 偽のエッジ：クラウドは正しくピン留めしているが、クライアント証明書が違う
     let impostor_config = SyncConfig::new(impostor, cloud_id.fingerprint());
     let impostor_store = primary(
-        &Arc::new(CapabilityAuthority::new_ephemeral("edge")),
+        &Arc::new(CapabilityAuthority::new_ephemeral(
+            "edge",
+            penumbra_hal::env::system(),
+        )),
         &SoftwareSigner::generate().expect("signer"),
     );
     let (edge, cloud) = tokio::join!(
@@ -508,7 +523,10 @@ async fn cloud_rejects_an_edge_serving_another_domain() {
     let addr = listener.local_addr().expect("addr");
     // エッジは VFS のプライマリ、クラウドはワークスペースのレプリカ
     let vfs_primary = OsCoreStore::<penumbra_vfs::VfsDomain>::spawn(
-        Arc::new(CapabilityAuthority::new_ephemeral("edge")),
+        Arc::new(CapabilityAuthority::new_ephemeral(
+            "edge",
+            penumbra_hal::env::system(),
+        )),
         1,
         64,
     )

@@ -55,7 +55,10 @@ struct Harness {
 
 impl Harness {
     fn boot() -> Self {
-        let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+        let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+            "kernel",
+            penumbra_hal::env::system(),
+        ));
         let signer = SoftwareSigner::generate().expect("software signer");
         let mut approval_devices = DeviceRegistry::new();
         approval_devices

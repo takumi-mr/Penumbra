@@ -1,6 +1,7 @@
 //! 純粋 Rust コアロジック（Capability 検証の境界条件・HLC・ランタイムモデル・並列ヘルパー）の
 //! 正常系／拒否系テスト。OS スレッドや JIT を使わないため Miri 実行対象に含める。
 
+use penumbra_capability::env::{Environment, ManualClock, SeededEntropy};
 use penumbra_capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityError, CapabilityManifest, Caveat,
     SideEffectLevel,
@@ -19,13 +20,19 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 const FAR_FUTURE_MS: u64 = u64::MAX / 2;
+/// 注入する現在時刻（ADR-0048）。
+const NOW: u64 = 1_700_000_000_000;
 
 fn actions(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|s| (*s).to_string()).collect()
 }
 
 fn authority() -> CapabilityAuthority {
-    CapabilityAuthority::new("edge-kernel", [0x11u8; 32])
+    CapabilityAuthority::new(
+        "edge-kernel",
+        [0x11u8; 32],
+        Environment::deterministic(1, 1_700_000_000_000).0,
+    )
 }
 
 fn base_request(subject: &str) -> CapabilityCheckRequest<'_> {
@@ -231,7 +238,11 @@ fn verify_rejects_subject_mismatch_and_malformed_signatures() {
     );
 
     // 別の秘密鍵を持つオーソリティでは検証できない
-    let other = CapabilityAuthority::new("edge-kernel", [0x22u8; 32]);
+    let other = CapabilityAuthority::new(
+        "edge-kernel",
+        [0x22u8; 32],
+        Environment::deterministic(1, 1_700_000_000_000).0,
+    );
     assert_eq!(
         other.verify(&token, &base_request("agent-a")),
         Err(CapabilityError::InvalidSignature)
@@ -322,19 +333,19 @@ fn hlc_merge_handles_equal_and_remote_ahead_physical_clocks() {
         logical: 7,
         node_id: 2,
     };
-    let merged = local.merge(remote_same);
+    let merged = local.merge(remote_same, NOW);
     assert_eq!(merged.physical_ms, FAR_FUTURE_MS);
     assert_eq!(merged.logical, 8);
     assert_eq!(merged.node_id, 1);
 
     // リモートだけが未来 -> リモートの物理時刻を採用し logical = remote + 1
-    let mut behind = HlcTimestamp::new(1);
+    let mut behind = HlcTimestamp::new(1, NOW);
     let remote_ahead = HlcTimestamp {
         physical_ms: FAR_FUTURE_MS,
         logical: 4,
         node_id: 2,
     };
-    let merged = behind.merge(remote_ahead);
+    let merged = behind.merge(remote_ahead, NOW);
     assert_eq!(merged.physical_ms, FAR_FUTURE_MS);
     assert_eq!(merged.logical, 5);
     assert!(merged > remote_ahead || merged.node_id != remote_ahead.node_id);
@@ -345,7 +356,7 @@ fn hlc_merge_handles_equal_and_remote_ahead_physical_clocks() {
         logical: 0,
         node_id: 1,
     };
-    let merged = ahead.merge(HlcTimestamp::new(2));
+    let merged = ahead.merge(HlcTimestamp::new(2, NOW), NOW);
     assert_eq!(merged.physical_ms, FAR_FUTURE_MS);
     assert_eq!(merged.logical, 1);
 
@@ -355,12 +366,15 @@ fn hlc_merge_handles_equal_and_remote_ahead_physical_clocks() {
         logical: 42,
         node_id: 1,
     };
-    let merged = stale.merge(HlcTimestamp {
-        physical_ms: 2,
-        logical: 7,
-        node_id: 2,
-    });
-    assert!(merged.physical_ms > 2);
+    let merged = stale.merge(
+        HlcTimestamp {
+            physical_ms: 2,
+            logical: 7,
+            node_id: 2,
+        },
+        NOW,
+    );
+    assert_eq!(merged.physical_ms, NOW);
     assert_eq!(merged.logical, 0);
 }
 
@@ -512,7 +526,7 @@ fn hlc_tick_saturates_logical_counter() {
         logical: u32::MAX,
         node_id: 9,
     };
-    let ticked = clock.tick();
+    let ticked = clock.tick(NOW);
     assert_eq!(ticked.physical_ms, FAR_FUTURE_MS);
     assert_eq!(ticked.logical, u32::MAX);
 }
@@ -549,6 +563,12 @@ fn revision_diff_and_transition_output_basics() {
 // ランタイムモデル（Snapshot / DispatchOutcome / Envelope）
 // ---------------------------------------------------------------------------
 
+/// 呼び出しごとに別のシードを持つ決定的な乱数源（同じテスト内で ID が衝突しないように）。
+fn fresh_entropy() -> SeededEntropy {
+    static NEXT_SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1_000);
+    SeededEntropy::new(NEXT_SEED.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
 fn shadow(status: BranchStatus, with_pending: bool) -> ShadowBranch<WorkspaceDomain> {
     let state = WorkspaceDomain::initial_state();
     let computed = WorkspaceDomain::compute(&state);
@@ -557,7 +577,7 @@ fn shadow(status: BranchStatus, with_pending: bool) -> ShadowBranch<WorkspaceDom
         target_endpoint: "https://e".to_string(),
     };
     let pending = with_pending.then(|| PendingEffect {
-        effect_id: EffectId::new(),
+        effect_id: EffectId::random(&fresh_entropy()),
         effect: WorkspaceDomain::transition(&state, &action)
             .pending_effect
             .expect("publish emits an effect"),
@@ -566,7 +586,7 @@ fn shadow(status: BranchStatus, with_pending: bool) -> ShadowBranch<WorkspaceDom
         summary: "publish".to_string(),
     });
     ShadowBranch {
-        branch_id: BranchId::new(),
+        branch_id: BranchId::random(&fresh_entropy()),
         agent_id: "agent".to_string(),
         base_revision: Revision(0),
         draft_state: state,
@@ -638,15 +658,23 @@ fn snapshot_primary_shadow_prefers_awaiting_approval() {
 }
 
 #[test]
-fn branch_and_effect_ids_are_unique_by_default() {
-    assert_ne!(BranchId::default(), BranchId::default());
-    assert_ne!(EffectId::default(), EffectId::default());
+fn ids_come_from_the_injected_entropy() {
+    // 同じ乱数源からは毎回違う ID、同じシードの乱数源は同じ列を返す（再現できる）
+    let entropy = SeededEntropy::new(7);
+    assert_ne!(BranchId::random(&entropy), BranchId::random(&entropy));
+    assert_ne!(EffectId::random(&entropy), EffectId::random(&entropy));
+    assert_eq!(
+        BranchId::random(&SeededEntropy::new(7)),
+        BranchId::random(&SeededEntropy::new(7))
+    );
+    // 生成した UUID は v4 として正しい
+    assert_eq!(BranchId::random(&entropy).0.get_version_num(), 4);
 }
 
 #[test]
 fn dispatch_outcome_clone_preserves_every_variant() {
-    let branch_id = BranchId::new();
-    let effect_id = EffectId::new();
+    let branch_id = BranchId::random(&SeededEntropy::new(103));
+    let effect_id = EffectId::random(&SeededEntropy::new(104));
     let variants: Vec<DispatchOutcome<WorkspaceDomain>> = vec![
         DispatchOutcome::ReadOnly {
             revision: Revision(1),
@@ -706,8 +734,8 @@ fn envelope_debug_never_exposes_reply_channels() {
         FAR_FUTURE_MS,
         0,
     );
-    let branch_id = BranchId::new();
-    let effect_id = EffectId::new();
+    let branch_id = BranchId::random(&SeededEntropy::new(105));
+    let effect_id = EffectId::random(&SeededEntropy::new(106));
     let (tx1, _rx1) = tokio::sync::oneshot::channel();
     let (tx2, _rx2) = tokio::sync::oneshot::channel();
     let (tx3, _rx3) = tokio::sync::oneshot::channel();
@@ -769,7 +797,7 @@ fn envelope_debug_never_exposes_reply_channels() {
 
 #[test]
 fn store_error_messages_are_descriptive() {
-    let bid = BranchId::new();
+    let bid = BranchId::random(&SeededEntropy::new(107));
     assert!(
         StoreError::from(CapabilityError::InvalidSignature)
             .to_string()
@@ -808,7 +836,10 @@ fn read_view_projects_from_requested_branch_or_main() {
     let bid = locked_branch.branch_id;
 
     let snap = snapshot_with(vec![locked_branch]);
-    let view = McpReadView::new(Arc::new(arc_swap::ArcSwap::from_pointee(snap)));
+    let view = McpReadView::new(
+        Arc::new(arc_swap::ArcSwap::from_pointee(snap)),
+        Arc::new(ManualClock::new(NOW)),
+    );
     let view2 = view.clone();
     assert!(format!("{view2:?}").contains("workspace"));
 
@@ -833,7 +864,7 @@ fn read_view_projects_from_requested_branch_or_main() {
             .is_some()
     );
     // 存在しないブランチ指定は Main にフォールバック
-    let fallback = view.all_mcp_tools(Some(BranchId::new()));
+    let fallback = view.all_mcp_tools(Some(BranchId::random(&SeededEntropy::new(108))));
     assert_eq!(guard_of(&fallback, "workspace.add_task"), Some(true));
 
     // active_mcp_tools はトークン権限でもフィルタする

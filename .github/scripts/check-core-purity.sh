@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verify the crate dependency layering (ADR-0030, ADR-0033, ADR-0035, ADR-0036, ADR-0040, ADR-0041, ADR-0042, ADR-0045)
-# and the platform boundary for OS binding crates (ADR-0047).
+# the platform boundary for OS binding crates (ADR-0047) and injected time/randomness (ADR-0048).
 #
 #   penumbra_capability <- penumbra_core <- penumbra_store <- {penumbra_demo, penumbra_vfs, penumbra_wasm, penumbra_mcp} <- penumbrad
 #   penumbra_core <- penumbra_scene <- penumbra_compositor <- penumbra_shell <- penumbrad
@@ -98,8 +98,24 @@ for crate in $members; do
   done
 done
 
+# ── Injected time and randomness (ADR-0048) ───────────────────────────────────
+# Outside the platform crates, the wall clock and OS randomness come only from the
+# injected Environment (penumbra_capability::env). Comments and tests are not checked.
+AMBIENT_ENV='SystemTime::now|Uuid::new_v4|getrandom::'
+for path in $(sed -n '/^members = \[/,/^\]/p' Cargo.toml | grep -o '"[^"]*"' | tr -d '"'); do
+  crate=$(basename "$path")
+  case " $PLATFORM_CRATES " in *" $crate "*) continue ;; esac
+  hits=$(grep -rnE "$AMBIENT_ENV" "$path/src" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
+  if [ -n "$hits" ]; then
+    echo "::error::$crate reads the OS clock or randomness directly; use the injected Environment (ADR-0048):"
+    echo "$hits"
+    status=1
+  fi
+done
+
 if [ "$status" -eq 0 ]; then
   echo "Crate layering OK: ${#RULES[@]} crates checked (pure core, runtime and UI layers)."
   echo "Platform boundary OK: $checked crates have no direct OS bindings (ADR-0047)."
+  echo "Injected environment OK: no direct OS clock or randomness outside $PLATFORM_CRATES (ADR-0048)."
 fi
 exit "$status"

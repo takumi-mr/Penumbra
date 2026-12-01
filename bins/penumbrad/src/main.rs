@@ -272,7 +272,10 @@ async fn run_mcp_stdio(
     user_id: String,
     signer: Option<Arc<dyn ApprovalSigner>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let authority = Arc::new(CapabilityAuthority::new_ephemeral("penumbra-kernel"));
+    let authority = Arc::new(CapabilityAuthority::new_ephemeral(
+        "penumbra-kernel",
+        penumbra_hal::env::system(),
+    ));
     let (store, loop_handle) = OsCoreStore::<WorkspaceDomain>::spawn_with_config(
         authority.clone(),
         1,
@@ -307,7 +310,9 @@ async fn run_mcp_stdio(
     if let Some(signer) = signer {
         console = console.with_signer(signer);
     }
-    let auth_token = ApprovalConsoleServer::<WorkspaceDomain>::generate_ephemeral_token();
+    let auth_token = ApprovalConsoleServer::<WorkspaceDomain>::generate_ephemeral_token(
+        authority.environment().entropy.as_ref(),
+    );
     let server =
         ApprovalConsoleServer::bind(&approval_addr, console, Some(auth_token.clone())).await?;
     let bound_addr = server.local_addr();
@@ -333,7 +338,10 @@ async fn run_interactive_console(
     user_id: String,
     signer: Option<Arc<dyn ApprovalSigner>>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let authority = Arc::new(CapabilityAuthority::new_ephemeral("penumbra-kernel"));
+    let authority = Arc::new(CapabilityAuthority::new_ephemeral(
+        "penumbra-kernel",
+        penumbra_hal::env::system(),
+    ));
     let (store, loop_handle) = OsCoreStore::<WorkspaceDomain>::spawn_with_config(
         authority,
         1,
@@ -361,7 +369,10 @@ async fn run_core_boot_demo(
     println!("=== Penumbra AI-Native OS Core Runtime Boot Sequence ===");
 
     // 1. Root of Trust & OsCoreStore 起動（承認者の署名デバイスを登録）
-    let authority = Arc::new(CapabilityAuthority::new_ephemeral("penumbra-kernel"));
+    let authority = Arc::new(CapabilityAuthority::new_ephemeral(
+        "penumbra-kernel",
+        penumbra_hal::env::system(),
+    ));
     let (store, loop_handle) = OsCoreStore::<WorkspaceDomain>::spawn_with_config(
         authority.clone(),
         1,

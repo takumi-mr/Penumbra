@@ -9,6 +9,7 @@
 //! - `display::KmsDisplay`: DRM/KMS ダムバッファへの全画面出力（Linux）。
 //! - `input::LibinputSource`: libinput による物理入力（Linux）。
 //! - `boot`: PID 1 の疑似ファイルシステムのマウントと電源オフ（Linux、ADR-0046）。
+//! - `env`: OS の壁時計と乱数源（`Environment` の本番実装、ADR-0048）。
 //!
 //! 予定（後続 PR）:
 //! - TPM 2.0 / Windows Hello / Apple Secure Enclave による本人確認付き署名器。
@@ -17,5 +18,6 @@
 
 pub mod boot;
 pub mod display;
+pub mod env;
 pub mod input;
 pub mod signer;

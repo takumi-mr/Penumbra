@@ -192,7 +192,8 @@ async fn tls_http1_gateway_enforces_capabilities_strips_token_and_tracks_budget(
     )
     .await;
 
-    let authority = CapabilityAuthority::new("penumbra-kernel", [0x11u8; 32]);
+    let authority =
+        CapabilityAuthority::new("penumbra-kernel", [0x11u8; 32], penumbra_hal::env::system());
     let mut policy = L7PolicyEngine::new();
     let mut constraints = BTreeMap::new();
     constraints.insert(
@@ -325,7 +326,8 @@ async fn tls_grpc_http2_gateway_inspects_protobuf_payload_before_forwarding() {
         .register_proto_str(TEST_PROTO)
         .expect("register test proto");
 
-    let authority = CapabilityAuthority::new("penumbra-kernel", [0x22u8; 32]);
+    let authority =
+        CapabilityAuthority::new("penumbra-kernel", [0x22u8; 32], penumbra_hal::env::system());
     let mut policy = L7PolicyEngine::new();
     let mut constraints = BTreeMap::new();
     constraints.insert(

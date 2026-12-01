@@ -24,7 +24,10 @@ struct Harness {
 impl Harness {
     /// `devices` の (ユーザー, 署名器) を登録したストアを起動する。
     fn boot(devices: &[(&str, &SoftwareSigner)]) -> Self {
-        let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+        let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+            "kernel",
+            penumbra_hal::env::system(),
+        ));
         let mut approval_devices = DeviceRegistry::new();
         for (user, signer) in devices {
             approval_devices

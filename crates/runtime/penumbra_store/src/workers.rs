@@ -1,5 +1,6 @@
 use arc_swap::ArcSwap;
-use penumbra_capability::{CapabilityToken, current_time_ms};
+use penumbra_capability::CapabilityToken;
+use penumbra_capability::env::Clock;
 use penumbra_core::core_types::{McpToolSpec, StateDomain, ViewNodeIr};
 use penumbra_core::runtime_model::{BranchId, Snapshot};
 #[cfg(not(miri))]
@@ -68,6 +69,8 @@ where
 /// コンポジタ（120Hz描画）および MCP ルーター（並列読取）から同時に安全にアクセス可能。
 pub struct McpReadView<D: StateDomain> {
     published: Arc<ArcSwap<Snapshot<D>>>,
+    /// トークンの期限判定に使う時計（ADR-0048）。
+    clock: Arc<dyn Clock>,
 }
 
 impl<D: StateDomain> std::fmt::Debug for McpReadView<D> {
@@ -82,13 +85,14 @@ impl<D: StateDomain> Clone for McpReadView<D> {
     fn clone(&self) -> Self {
         Self {
             published: self.published.clone(),
+            clock: self.clock.clone(),
         }
     }
 }
 
 impl<D: StateDomain> McpReadView<D> {
-    pub fn new(published: Arc<ArcSwap<Snapshot<D>>>) -> Self {
-        Self { published }
+    pub fn new(published: Arc<ArcSwap<Snapshot<D>>>, clock: Arc<dyn Clock>) -> Self {
+        Self { published, clock }
     }
 
     /// ナノ秒オーダーのロックフリー読取で最新の不変スナップショットを取得する。
@@ -105,7 +109,7 @@ impl<D: StateDomain> McpReadView<D> {
         branch_id: Option<BranchId>,
     ) -> Vec<McpToolSpec> {
         let snap = self.snapshot();
-        let now_ms = current_time_ms();
+        let now_ms = self.clock.now_ms();
 
         let (state, computed) = match branch_id.and_then(|id| snap.shadow_branches.get(&id)) {
             Some(branch) => (&branch.draft_state, &branch.draft_computed),

@@ -17,6 +17,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+penumbra_hal = { path = "../../hal/penumbra_hal", default-features = false }
 penumbra_demo = { path = "../../domains/penumbra_demo" }
 
 [lints]

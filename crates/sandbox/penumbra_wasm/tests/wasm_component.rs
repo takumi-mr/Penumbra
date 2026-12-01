@@ -219,7 +219,10 @@ struct Harness {
 
 impl Harness {
     fn boot() -> Self {
-        let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+        let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+            "kernel",
+            penumbra_hal::env::system(),
+        ));
         let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 16);
         Self {
             sandbox: WasmSandboxEngine::new().expect("engine"),
@@ -381,7 +384,7 @@ async fn component_errors_map_to_host_codes() {
         .run_with(
             &GuestBuilder::new().dispatch_err(SET_NOTE, NOTE_ARGS, HOST_RC_INTERNAL_ERROR),
             h.token.clone(),
-            Some(BranchId::new()),
+            Some(BranchId::random(&penumbra_hal::env::OsEntropy)),
             1_000_000,
         )
         .await

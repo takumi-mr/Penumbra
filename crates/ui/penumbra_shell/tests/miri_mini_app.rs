@@ -13,7 +13,7 @@ fn miri_mini_app_pointer_routing_and_secure_chrome_exclusivity() {
     let main_computed = WorkspaceDomain::compute(&main_state);
     let snap = Snapshot {
         revision: Revision(0),
-        hlc: HlcTimestamp::new(1),
+        hlc: HlcTimestamp::new(1, 1_700_000_000_000),
         main_state: main_state.clone(),
         main_computed: main_computed.clone(),
         shadow_branches: imbl::OrdMap::new(),

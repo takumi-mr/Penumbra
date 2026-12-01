@@ -1,4 +1,4 @@
-use penumbra_capability::{SideEffectLevel, current_time_ms};
+use penumbra_capability::SideEffectLevel;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
@@ -25,17 +25,17 @@ pub struct HlcTimestamp {
 }
 
 impl HlcTimestamp {
-    pub fn new(node_id: u32) -> Self {
+    /// `now_ms`（注入された時計の現在時刻、ADR-0048）を物理時刻として初期化する。
+    pub fn new(node_id: u32, now_ms: u64) -> Self {
         Self {
-            physical_ms: current_time_ms(),
+            physical_ms: now_ms,
             logical: 0,
             node_id,
         }
     }
 
-    /// ローカルイベント発生時にクロックを単調前進させる。
-    pub fn tick(&mut self) -> Self {
-        let now = current_time_ms();
+    /// ローカルイベント発生時にクロックを単調前進させる。`now` は注入された時計の現在時刻。
+    pub fn tick(&mut self, now: u64) -> Self {
         if now > self.physical_ms {
             self.physical_ms = now;
             self.logical = 0;
@@ -45,9 +45,8 @@ impl HlcTimestamp {
         *self
     }
 
-    /// リモートノードから受信した HLC とマージして因果順序を保つ。
-    pub fn merge(&mut self, remote: HlcTimestamp) -> Self {
-        let now = current_time_ms();
+    /// リモートノードから受信した HLC とマージして因果順序を保つ。`now` は注入された時計の現在時刻。
+    pub fn merge(&mut self, remote: HlcTimestamp, now: u64) -> Self {
         let max_phys = now.max(self.physical_ms).max(remote.physical_ms);
         if max_phys == self.physical_ms && max_phys == remote.physical_ms {
             self.logical = self.logical.max(remote.logical).saturating_add(1);

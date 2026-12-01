@@ -6,13 +6,15 @@ use penumbra_core::risk::{RiskDecision, RiskEvalContext, RiskEvaluator, RiskFact
 
 #[test]
 fn miri_hlc_monotonicity_and_revision_ordering() {
+    // 注入された現在時刻（ADR-0048）
+    const NOW: u64 = 2_000;
     let mut local = HlcTimestamp {
         physical_ms: 1_000,
         logical: 0,
         node_id: 1,
     };
-    let t1 = local.tick();
-    let t2 = local.tick();
+    let t1 = local.tick(NOW);
+    let t2 = local.tick(NOW);
     assert!(t2 > t1);
 
     let remote = HlcTimestamp {
@@ -20,7 +22,7 @@ fn miri_hlc_monotonicity_and_revision_ordering() {
         logical: 7,
         node_id: 2,
     };
-    let merged = local.merge(remote);
+    let merged = local.merge(remote, NOW);
     assert!(merged > remote);
     assert!(merged > t2);
 

@@ -11,7 +11,10 @@ use penumbra_store::{StoreHandle, TenantRegistry};
 use std::sync::Arc;
 
 fn make_registry() -> TenantRegistry<WorkspaceDomain> {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     TenantRegistry::new(auth, 64)
 }
 
@@ -81,7 +84,10 @@ async fn get_or_create_is_idempotent() {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime")]
 async fn tenants_are_fully_isolated() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let reg = TenantRegistry::<WorkspaceDomain>::new(auth.clone(), 64);
 
     let alice = reg.get_or_create("alice").await;
@@ -244,7 +250,10 @@ async fn get_or_create_with_policy_is_idempotent() {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime")]
 async fn custom_escalate_threshold_applies_only_to_its_tenant() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let reg = TenantRegistry::<WorkspaceDomain>::new(auth.clone(), 64);
     let token = agent_token(&auth, "ai-agent");
 
@@ -296,7 +305,10 @@ async fn custom_escalate_threshold_applies_only_to_its_tenant() {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime")]
 async fn custom_hard_deny_threshold_rejects_only_in_its_tenant() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
     let reg = TenantRegistry::<WorkspaceDomain>::new(auth.clone(), 64);
     let token = agent_token(&auth, "ai-agent");
 

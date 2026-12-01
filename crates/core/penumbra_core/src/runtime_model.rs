@@ -1,5 +1,6 @@
 use crate::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
 use crate::risk::{RiskAssessment, RiskFactor};
+use penumbra_capability::env::{Entropy, random_uuid};
 use penumbra_capability::{CapabilityError, CapabilityToken, SideEffectLevel};
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
@@ -11,14 +12,9 @@ use uuid::Uuid;
 pub struct BranchId(pub Uuid);
 
 impl BranchId {
-    pub fn new() -> Self {
-        Self(Uuid::new_v4())
-    }
-}
-
-impl Default for BranchId {
-    fn default() -> Self {
-        Self::new()
+    /// 注入された乱数源から新しい ID を作る（ADR-0048）。
+    pub fn random(entropy: &dyn Entropy) -> Self {
+        Self(random_uuid(entropy))
     }
 }
 
@@ -27,14 +23,9 @@ impl Default for BranchId {
 pub struct EffectId(pub Uuid);
 
 impl EffectId {
-    pub fn new() -> Self {
-        Self(Uuid::new_v4())
-    }
-}
-
-impl Default for EffectId {
-    fn default() -> Self {
-        Self::new()
+    /// 注入された乱数源から新しい ID を作る（ADR-0048）。
+    pub fn random(entropy: &dyn Entropy) -> Self {
+        Self(random_uuid(entropy))
     }
 }
 

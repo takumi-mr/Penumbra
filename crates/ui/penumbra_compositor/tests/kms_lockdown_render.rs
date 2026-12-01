@@ -96,7 +96,10 @@ mod linux {
             let mut compositor = GpuCompositor::new_headless()
                 .await
                 .expect("compositor init under lockdown");
-            let authority = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
+            let authority = Arc::new(CapabilityAuthority::new_ephemeral(
+                "kernel",
+                penumbra_hal::env::system(),
+            ));
             let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(authority, 1, 64);
             let frame = compositor
                 .render_from_read_view(&store.read_view(), 320, 200, true)

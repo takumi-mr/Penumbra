@@ -10,7 +10,7 @@ use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as AutoServerBuilder;
-use penumbra_capability::{CapabilityAuthority, CapabilityError, CapabilityToken, current_time_ms};
+use penumbra_capability::{CapabilityAuthority, CapabilityError, CapabilityToken};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -231,7 +231,7 @@ impl SemanticL7Gateway {
             body_bytes_len: body_bytes.len(),
             arguments: &arguments,
             used_budget,
-            now_ms: current_time_ms(),
+            now_ms: self.config.authority.environment().now_ms(),
         };
 
         let authorized = match self.config.policy.authorize(&self.config.authority, &check) {

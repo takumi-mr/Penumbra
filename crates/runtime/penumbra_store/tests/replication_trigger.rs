@@ -146,7 +146,10 @@ impl EffectExecutor for LedgerDomain {
 #[tokio::test]
 #[cfg_attr(miri, ignore = "requires tokio runtime and P-256 arithmetic")]
 async fn merged_branch_includes_the_state_changing_trigger_action() {
-    let auth = Arc::new(CapabilityAuthority::new_ephemeral("edge"));
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "edge",
+        penumbra_hal::env::system(),
+    ));
     let signer = SoftwareSigner::generate().expect("signer");
     let mut approval_devices = DeviceRegistry::new();
     approval_devices
@@ -162,7 +165,10 @@ async fn merged_branch_includes_the_state_changing_trigger_action() {
         },
     );
     let (replica, _) = OsCoreStore::<LedgerDomain>::spawn_with_config(
-        Arc::new(CapabilityAuthority::new_ephemeral("cloud")),
+        Arc::new(CapabilityAuthority::new_ephemeral(
+            "cloud",
+            penumbra_hal::env::system(),
+        )),
         2,
         64,
         StoreConfig {

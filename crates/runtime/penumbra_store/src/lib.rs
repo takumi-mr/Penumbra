@@ -13,8 +13,9 @@ use arc_swap::ArcSwap;
 use penumbra_capability::attestation::{
     ApprovalAttestation, ApprovalChallenge, ApprovalSigner, DeviceRegistry,
 };
+use penumbra_capability::env::{Clock, Environment, random_uuid};
 use penumbra_capability::{
-    CapabilityAuthority, CapabilityCheckRequest, CapabilityToken, SideEffectLevel, current_time_ms,
+    CapabilityAuthority, CapabilityCheckRequest, CapabilityToken, SideEffectLevel,
 };
 use penumbra_core::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
 use penumbra_core::replication::{
@@ -159,6 +160,8 @@ impl<D: StateDomain> std::fmt::Debug for Envelope<D> {
 /// 外部サブシステム（UI / MCP ルーター / Wasm ホスト関数）から
 /// `OsCoreStore` へ操作を送信し、ロックフリー読取ビューを取得するためのハンドル。
 pub struct StoreHandle<D: StateDomain> {
+    /// MCP 読取ビューがトークンの期限判定に使う時計（Authority の `Environment` と同じもの）。
+    clock: Arc<dyn Clock>,
     tx: mpsc::Sender<Envelope<D>>,
     published: Arc<ArcSwap<Snapshot<D>>>,
     events_tx: broadcast::Sender<StoreEvent>,
@@ -176,6 +179,7 @@ impl<D: StateDomain> std::fmt::Debug for StoreHandle<D> {
 impl<D: StateDomain> Clone for StoreHandle<D> {
     fn clone(&self) -> Self {
         Self {
+            clock: self.clock.clone(),
             tx: self.tx.clone(),
             published: self.published.clone(),
             events_tx: self.events_tx.clone(),
@@ -186,7 +190,7 @@ impl<D: StateDomain> Clone for StoreHandle<D> {
 
 impl<D: StateDomain> StoreHandle<D> {
     pub fn read_view(&self) -> McpReadView<D> {
-        McpReadView::new(self.published.clone())
+        McpReadView::new(self.published.clone(), self.clock.clone())
     }
 
     pub fn snapshot(&self) -> Arc<Snapshot<D>> {
@@ -451,6 +455,8 @@ pub struct StoreConfig {
 /// - AI の操作は Capability 検証のうえ `ShadowBranch` へ隔離し、人間操作時に自動リベース
 pub struct OsCoreStore<D: StateDomain> {
     authority: Arc<CapabilityAuthority>,
+    /// 注入された時計と乱数源（HLC・トークン検証・ID・nonce、ADR-0048）。
+    env: Environment,
     revision: Revision,
     hlc: HlcTimestamp,
     main_state: D::State,
@@ -538,7 +544,9 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         let main_state = D::initial_state();
         let main_computed = D::compute(&main_state);
         let revision = Revision(0);
-        let hlc = HlcTimestamp::new(node_id);
+        // 時計と乱数源は信頼の起点である Authority と共有する（ADR-0048）
+        let env = authority.environment().clone();
+        let hlc = HlcTimestamp::new(node_id, env.now_ms());
 
         let initial_snapshot = Arc::new(Snapshot {
             revision,
@@ -550,6 +558,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         let published = Arc::new(ArcSwap::from(initial_snapshot));
 
         let handle = StoreHandle {
+            clock: env.clock.clone(),
             tx: tx.clone(),
             published: published.clone(),
             events_tx: events_tx.clone(),
@@ -558,6 +567,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
 
         let store = Self {
             authority,
+            env,
             revision,
             hlc,
             main_state,
@@ -705,7 +715,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         self.main_state = out.new_state;
         self.main_computed = D::compute(&self.main_state);
         self.revision = self.revision.next();
-        self.hlc.tick();
+        self.hlc.tick(self.env.now_ms());
         self.emit_replication(
             prev_revision,
             MainChange::Action {
@@ -751,7 +761,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             side_effect: meta.side_effect,
             cost: meta.cost,
             used_budget,
-            now_ms: current_time_ms(),
+            now_ms: self.env.now_ms(),
         };
         let grant = self.authority.verify(token, &req)?;
 
@@ -783,7 +793,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             existing
         } else {
             Box::new(ShadowBranch {
-                branch_id: BranchId::new(),
+                branch_id: BranchId::random(self.env.entropy.as_ref()),
                 agent_id: agent_id.clone(),
                 base_revision: self.revision,
                 draft_state: self.main_state.clone(),
@@ -900,7 +910,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                 }
             }
             SideEffectLevel::Irreversible => {
-                let effect_id = EffectId::new();
+                let effect_id = EffectId::random(self.env.entropy.as_ref());
                 let effect = out.pending_effect.ok_or_else(|| {
                     StoreError::GuardFailed(format!(
                         "irreversible action '{}' did not emit a pending effect",
@@ -1020,7 +1030,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         self.main_state = next_state;
         self.main_computed = D::compute(&self.main_state);
         self.revision = revision;
-        self.hlc.merge(hlc);
+        self.hlc.merge(hlc, self.env.now_ms());
         self.publish_snapshot();
         let _ = self.events_tx.send(StoreEvent::StateCommitted {
             revision: self.revision,
@@ -1044,7 +1054,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         self.main_state = snapshot.state;
         self.main_computed = D::compute(&self.main_state);
         self.revision = snapshot.revision;
-        self.hlc.merge(snapshot.hlc);
+        self.hlc.merge(snapshot.hlc, self.env.now_ms());
         self.publish_snapshot();
         info!(revision = self.revision.0, "replica reset from snapshot");
         Ok(())
@@ -1067,7 +1077,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         let nonce = *self
             .approval_nonces
             .entry(branch_id)
-            .or_insert_with(Uuid::new_v4);
+            .or_insert_with(|| random_uuid(self.env.entropy.as_ref()));
         build_challenge(approver_user_id, &branch, nonce).map(Some)
     }
 
@@ -1168,7 +1178,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         self.main_state = branch.draft_state;
         self.main_computed = branch.draft_computed;
         self.revision = self.revision.next();
-        self.hlc.tick();
+        self.hlc.tick(self.env.now_ms());
         self.emit_replication(
             prev_revision,
             MainChange::BranchMerged {
@@ -1238,7 +1248,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                 self.main_state = D::apply_effect_result(&self.main_state, effect_result.clone());
                 self.main_computed = D::compute(&self.main_state);
                 self.revision = self.revision.next();
-                self.hlc.tick();
+                self.hlc.tick(self.env.now_ms());
                 self.emit_replication(
                     prev_revision,
                     MainChange::EffectApplied {
@@ -1345,7 +1355,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
     }
 
     fn spawn_effect_worker(&mut self, effect: D::Effect) -> EffectId {
-        let effect_id = EffectId::new();
+        let effect_id = EffectId::random(self.env.entropy.as_ref());
         self.spawn_effect_worker_with_id(effect_id, effect)
     }
 
