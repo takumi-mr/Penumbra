@@ -356,6 +356,12 @@ pub enum StoreError {
     ConflictError(String),
     #[error("approval requires Human origin")]
     HumanApprovalRequired,
+    #[error(
+        "committing the irreversible effect of branch {0:?} requires a signature from the approver's registered device"
+    )]
+    AttestationRequired(BranchId),
+    #[error("approval attestation rejected: {0}")]
+    AttestationRejected(String),
     #[error("action denied by dynamic risk policy (score={score}): {reason}")]
     RiskPolicyDenied { score: u8, reason: String },
     #[error("store event loop has shut down")]

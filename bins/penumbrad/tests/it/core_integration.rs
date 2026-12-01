@@ -1,3 +1,4 @@
+use penumbra_capability::attestation::{ApprovalSigner, DeviceRegistry};
 use penumbra_capability::{CapabilityAuthority, CapabilityManifest, Caveat, SideEffectLevel};
 use penumbra_compositor::frame_snapshot::{FrameSignature, SnapshotTolerance};
 use penumbra_compositor::gpu_compositor::{CompositorError, GpuCompositor};
@@ -9,12 +10,13 @@ use penumbra_core::core_types::{
 use penumbra_core::risk::{RiskFactor, RiskPolicy};
 use penumbra_core::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
 use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
+use penumbra_hal::signer::SoftwareSigner;
 use penumbra_mcp::{JsonRpcRequest, McpRouter};
 use penumbra_scene::layout_engine::RetainedLayoutEngine;
 use penumbra_scene::scene_ir::{QUAD_FLAG_HATCH_PATTERN, QUAD_INSTANCE_BYTE_SIZE, SceneIrBuilder};
 use penumbra_shell::{MiniAppCommand, MiniAppRuntime};
 use penumbra_store::EffectExecutor;
-use penumbra_store::OsCoreStore;
+use penumbra_store::{OsCoreStore, StoreConfig};
 use penumbra_wasm::sandbox::{
     GuestRunConfig, HOST_RC_AWAITING_APPROVAL, HOST_RC_CAPABILITY_DENIED, HOST_RC_OK,
     WasmSandboxEngine, WasmSandboxError,
@@ -26,6 +28,27 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::time::{Duration, timeout};
 use tokio_util::sync::CancellationToken;
+
+/// 開発用のソフトウェア署名器（ADR-0041）。
+fn dev_signer() -> Arc<dyn ApprovalSigner> {
+    Arc::new(SoftwareSigner::generate().expect("software signer"))
+}
+
+/// 承認者 `approver` の開発用署名デバイスを登録した `StoreConfig` と、その署名器。
+fn attested_config(approver: &str) -> (StoreConfig, Arc<dyn ApprovalSigner>) {
+    let signer = dev_signer();
+    let mut approval_devices = DeviceRegistry::new();
+    approval_devices
+        .register_signer(approver, signer.as_ref())
+        .expect("register signer");
+    (
+        StoreConfig {
+            approval_devices,
+            ..StoreConfig::default()
+        },
+        signer,
+    )
+}
 
 fn full_workspace_manifest(subject: &str) -> CapabilityManifest {
     CapabilityManifest {
@@ -169,7 +192,9 @@ async fn shadow_branch_isolation_auto_rebase_and_conflict_detection() {
 #[cfg_attr(miri, ignore = "requires tokio timer/runtime unsupported under Miri")]
 async fn approve_commits_atomically_and_runs_async_effect_while_reject_rolls_back() {
     let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
-    let (store, handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let (config, signer) = attested_config("human-1");
+    let (store, handle) =
+        OsCoreStore::<WorkspaceDomain>::spawn_with_config(auth.clone(), 1, 128, config);
     let mut events = store.subscribe_events();
     let token = auth.approve_manifest(&full_workspace_manifest("ai-2"));
 
@@ -227,7 +252,7 @@ async fn approve_commits_atomically_and_runs_async_effect_while_reject_rolls_bac
         .unwrap();
 
     let approve_out = store
-        .approve_branch("human-1", b_approve, None)
+        .approve_branch_with_signer("human-1", b_approve, None, signer.as_ref())
         .await
         .unwrap();
     let dispatched_id = match approve_out {
@@ -734,11 +759,13 @@ async fn cli_approval_console_end_to_end_mcp_to_tcp_approval_and_effect() {
     }
 
     let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
-    let (store, store_handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let (config, signer) = attested_config("takumi");
+    let (store, store_handle) =
+        OsCoreStore::<WorkspaceDomain>::spawn_with_config(auth.clone(), 1, 128, config);
     let router = McpRouter::new(store.clone());
 
     // 1. 非ループバックアドレスへのバインドはセキュリティ境界として必ず拒否される
-    let console = ApprovalConsole::new(store.clone(), "takumi");
+    let console = ApprovalConsole::new(store.clone(), "takumi").with_signer(signer.clone());
     let non_loopback =
         ApprovalConsoleServer::bind("0.0.0.0:0", console.clone(), Some("secret".to_string())).await;
     assert_eq!(
@@ -888,7 +915,9 @@ async fn cli_approval_console_end_to_end_mcp_to_tcp_approval_and_effect() {
 #[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn layout_engine_integrates_with_live_store_dual_projection_and_approval_click() {
     let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
-    let (store, store_handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let (config, signer) = attested_config("takumi");
+    let (store, store_handle) =
+        OsCoreStore::<WorkspaceDomain>::spawn_with_config(auth.clone(), 1, 128, config);
     let mut events = store.subscribe_events();
     let token = auth.approve_manifest(&full_workspace_manifest("ai-layout"));
 
@@ -940,7 +969,7 @@ async fn layout_engine_integrates_with_live_store_dual_projection_and_approval_c
     assert_eq!(hit.node_id, "kernel:btn_approve");
 
     store
-        .approve_branch("takumi", branch_id, None)
+        .approve_branch_with_signer("takumi", branch_id, None, signer.as_ref())
         .await
         .unwrap();
 
@@ -973,7 +1002,9 @@ async fn layout_engine_integrates_with_live_store_dual_projection_and_approval_c
 #[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn scene_ir_pipeline_end_to_end_from_store_to_gpu_instance_bytes() {
     let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
-    let (store, store_handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let (config, signer) = attested_config("takumi");
+    let (store, store_handle) =
+        OsCoreStore::<WorkspaceDomain>::spawn_with_config(auth.clone(), 1, 128, config);
     let mut events = store.subscribe_events();
     let token = auth.approve_manifest(&full_workspace_manifest("ai-scene"));
 
@@ -1030,7 +1061,7 @@ async fn scene_ir_pipeline_end_to_end_from_store_to_gpu_instance_bytes() {
     );
 
     store
-        .approve_branch("takumi", branch_id, None)
+        .approve_branch_with_signer("takumi", branch_id, None, signer.as_ref())
         .await
         .unwrap();
 
@@ -1081,7 +1112,9 @@ async fn wgpu_headless_compositor_renders_3_layers_and_secure_chrome_border() {
     };
 
     let auth = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
-    let (store, store_handle) = OsCoreStore::<WorkspaceDomain>::spawn(auth.clone(), 1, 128);
+    let (config, signer) = attested_config("takumi");
+    let (store, store_handle) =
+        OsCoreStore::<WorkspaceDomain>::spawn_with_config(auth.clone(), 1, 128, config);
     let mut events = store.subscribe_events();
     let read_view = store.read_view();
 
@@ -1164,7 +1197,7 @@ async fn wgpu_headless_compositor_renders_3_layers_and_secure_chrome_border() {
     assert_eq!(hit.node_id, "kernel:btn_approve");
 
     store
-        .approve_branch("takumi", branch_id, None)
+        .approve_branch_with_signer("takumi", branch_id, None, signer.as_ref())
         .await
         .unwrap();
 
@@ -1490,7 +1523,9 @@ impl EffectExecutor for DeployDomain {
 #[cfg_attr(miri, ignore = "requires tokio runtime unsupported under Miri")]
 async fn ui_component_macro_end_to_end_with_store_mcp_rebase_and_scene_ir() {
     let authority = Arc::new(CapabilityAuthority::new_ephemeral("kernel"));
-    let (store, store_handle) = OsCoreStore::<DeployDomain>::spawn(authority.clone(), 1, 64);
+    let (config, signer) = attested_config("takumi");
+    let (store, store_handle) =
+        OsCoreStore::<DeployDomain>::spawn_with_config(authority.clone(), 1, 64, config);
     let mut events = store.subscribe_events();
     let router = McpRouter::new(store.clone());
     let mut active_branch = None;
@@ -1645,7 +1680,7 @@ async fn ui_component_macro_end_to_end_with_store_mcp_rebase_and_scene_ir() {
     assert!(store.read_view().snapshot().has_pending_approval());
 
     store
-        .approve_branch("takumi", branch_id, None)
+        .approve_branch_with_signer("takumi", branch_id, None, signer.as_ref())
         .await
         .unwrap();
 
@@ -1685,7 +1720,7 @@ async fn compositor_mini_app_full_lifecycle_click_hatching_and_secure_chrome_app
         Err(err) => panic!("unexpected compositor init failure: {err}"),
     };
 
-    let (mut runtime, store_handle) = MiniAppRuntime::spawn_demo();
+    let (mut runtime, store_handle) = MiniAppRuntime::spawn_demo(Some(dev_signer()));
     let read_view = runtime.read_view();
     let mut events = runtime.store().subscribe_events();
 
@@ -1913,7 +1948,7 @@ async fn wgpu_headless_compositor_frame_snapshot_regression_test() {
         Err(err) => panic!("unexpected compositor init failure: {err}"),
     };
 
-    let (mut runtime, store_handle) = MiniAppRuntime::spawn_demo();
+    let (mut runtime, store_handle) = MiniAppRuntime::spawn_demo(Some(dev_signer()));
     let read_view = runtime.read_view();
 
     // 1. Frame 0: 初期 Main UI 描画とスナップショット検証

@@ -731,6 +731,7 @@ fn envelope_debug_never_exposes_reply_channels() {
                 approver_user_id: "human".to_string(),
                 branch_id,
                 expected_base_revision: Some(Revision(1)),
+                attestation: None,
                 reply: tx2,
             },
             "ApproveBranch",

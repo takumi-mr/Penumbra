@@ -3,11 +3,15 @@
 //! 単一ライタの `OsCoreStore` イベントループ、`ShadowBranch` の自動リベース、承認済み `Effect` の
 //! 非同期実行（`EffectExecutor`）、`ArcSwap` によるロックフリーなスナップショット公開を提供する。
 //! `workers` は Rayon による並列 `Computed` 評価ヘルパーと MCP 向け読取ビュー。
+//! `Irreversible` な Effect のコミットには、承認者本人の署名デバイスによる署名を要求する（ADR-0041）。
 
 pub mod workers;
 
 use crate::workers::McpReadView;
 use arc_swap::ArcSwap;
+use penumbra_capability::attestation::{
+    ApprovalAttestation, ApprovalChallenge, ApprovalSigner, DeviceRegistry,
+};
 use penumbra_capability::{
     CapabilityAuthority, CapabilityCheckRequest, CapabilityToken, SideEffectLevel, current_time_ms,
 };
@@ -52,7 +56,15 @@ pub enum Envelope<D: StateDomain> {
         branch_id: BranchId,
         /// 承認時点のリビジョン検証を行う場合は指定可能。
         expected_base_revision: Option<Revision>,
+        /// `Irreversible` な Effect を含むブランチでは必須（ADR-0041）。
+        attestation: Option<ApprovalAttestation>,
         reply: oneshot::Sender<Result<DispatchOutcome<D>, StoreError>>,
+    },
+    /// 承認者が署名すべき `ApprovalChallenge` を要求する。署名不要なブランチでは `None`。
+    ApprovalChallenge {
+        approver_user_id: String,
+        branch_id: BranchId,
+        reply: oneshot::Sender<Result<Option<ApprovalChallenge>, StoreError>>,
     },
     RejectBranch {
         user_id: String,
@@ -83,12 +95,23 @@ impl<D: StateDomain> std::fmt::Debug for Envelope<D> {
                 approver_user_id,
                 branch_id,
                 expected_base_revision,
+                attestation,
                 ..
             } => f
                 .debug_struct("ApproveBranch")
                 .field("approver_user_id", approver_user_id)
                 .field("branch_id", branch_id)
                 .field("expected_base_revision", expected_base_revision)
+                .field("attestation", attestation)
+                .finish_non_exhaustive(),
+            Self::ApprovalChallenge {
+                approver_user_id,
+                branch_id,
+                ..
+            } => f
+                .debug_struct("ApprovalChallenge")
+                .field("approver_user_id", approver_user_id)
+                .field("branch_id", branch_id)
                 .finish_non_exhaustive(),
             Self::RejectBranch {
                 user_id, branch_id, ..
@@ -202,11 +225,26 @@ impl<D: StateDomain> StoreHandle<D> {
     }
 
     /// Secure Chrome 経由で人間が `ShadowBranch` を承認し、Main へ原子的にコミット＋Effect発火を行う。
+    ///
+    /// 署名を伴わないため、`Irreversible` な Effect を含むブランチは
+    /// `StoreError::AttestationRequired` で拒否される（`approve_branch_with_signer` を使う）。
     pub async fn approve_branch(
         &self,
         approver_user_id: impl Into<String>,
         branch_id: BranchId,
         expected_base_revision: Option<Revision>,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        self.approve_branch_attested(approver_user_id, branch_id, expected_base_revision, None)
+            .await
+    }
+
+    /// 署名付きで `ShadowBranch` を承認する（ADR-0041）。
+    pub async fn approve_branch_attested(
+        &self,
+        approver_user_id: impl Into<String>,
+        branch_id: BranchId,
+        expected_base_revision: Option<Revision>,
+        attestation: Option<ApprovalAttestation>,
     ) -> Result<DispatchOutcome<D>, StoreError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
@@ -214,11 +252,63 @@ impl<D: StateDomain> StoreHandle<D> {
                 approver_user_id: approver_user_id.into(),
                 branch_id,
                 expected_base_revision,
+                attestation,
                 reply: reply_tx,
             })
             .await
             .map_err(|_| StoreError::StoreClosed)?;
         reply_rx.await.map_err(|_| StoreError::StoreClosed)?
+    }
+
+    /// 承認者が署名すべき challenge を取得する。署名不要（`Irreversible` な Effect を
+    /// 含まない）ブランチでは `None`。同じブランチには同じ nonce が返る。
+    pub async fn approval_challenge(
+        &self,
+        approver_user_id: impl Into<String>,
+        branch_id: BranchId,
+    ) -> Result<Option<ApprovalChallenge>, StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(Envelope::ApprovalChallenge {
+                approver_user_id: approver_user_id.into(),
+                branch_id,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| StoreError::StoreClosed)?;
+        reply_rx.await.map_err(|_| StoreError::StoreClosed)?
+    }
+
+    /// challenge の取得 → `signer` による署名 → 承認を一度に行う。
+    /// 署名不要なブランチでは署名せずに承認する。
+    ///
+    /// ハードウェア署名器の `sign` は本人確認が終わるまでブロックしうる。
+    pub async fn approve_branch_with_signer(
+        &self,
+        approver_user_id: impl Into<String>,
+        branch_id: BranchId,
+        expected_base_revision: Option<Revision>,
+        signer: &dyn ApprovalSigner,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        let approver_user_id = approver_user_id.into();
+        let attestation = match self
+            .approval_challenge(approver_user_id.clone(), branch_id)
+            .await?
+        {
+            Some(challenge) => Some(
+                signer
+                    .sign(&challenge)
+                    .map_err(|e| StoreError::AttestationRejected(e.to_string()))?,
+            ),
+            None => None,
+        };
+        self.approve_branch_attested(
+            approver_user_id,
+            branch_id,
+            expected_base_revision,
+            attestation,
+        )
+        .await
     }
 
     /// 人間が `ShadowBranch` を却下し、ゼロコストでロールバックする。
@@ -261,6 +351,16 @@ impl<D: StateDomain> StoreHandle<D> {
     }
 }
 
+/// `OsCoreStore` の起動設定。
+#[derive(Debug, Clone, Default)]
+pub struct StoreConfig {
+    /// 動的リスクエスカレーション＆承認ポリシー（ADR-0009）。
+    pub risk_policy: RiskPolicy,
+    /// `Irreversible` な Effect の承認に使える署名デバイス（ADR-0041）。
+    /// 空なら `Irreversible` な Effect は一切コミットできない。
+    pub approval_devices: DeviceRegistry,
+}
+
 /// 第3層 OSコアランタイムの中核：単一イベントループによる決定論的状態管理ストア。
 /// - 状態変更（Write）を単一ループで直列化しロック競合を排除
 /// - 読み取り（Read）は `ArcSwap` で全スレッドへロックフリー公開
@@ -276,6 +376,10 @@ pub struct OsCoreStore<D: StateDomain> {
     token_budget_used: HashMap<Uuid, u32>,
     /// 動的リスクエスカレーション＆承認ポリシー。
     risk_policy: RiskPolicy,
+    /// 承認署名デバイスの登録簿（起動時に固定）。
+    approval_devices: DeviceRegistry,
+    /// 承認待ちブランチごとに発行した challenge の nonce。
+    approval_nonces: HashMap<BranchId, Uuid>,
     /// 実行中の非同期 Effect タスクに対するキャンセルトークン。
     running_effects: HashMap<EffectId, CancellationToken>,
     /// 統一 MPSC チャネル受信側。
@@ -309,12 +413,35 @@ impl<D: EffectExecutor> OsCoreStore<D> {
     }
 
     /// 指定した `RiskPolicy` を適用して新しい `OsCoreStore` を起動する。
+    /// 署名デバイスは登録しないため、`Irreversible` な Effect はコミットできない。
     pub fn spawn_with_policy(
         authority: Arc<CapabilityAuthority>,
         node_id: u32,
         queue_capacity: usize,
         risk_policy: RiskPolicy,
     ) -> (StoreHandle<D>, JoinHandle<()>) {
+        Self::spawn_with_config(
+            authority,
+            node_id,
+            queue_capacity,
+            StoreConfig {
+                risk_policy,
+                ..StoreConfig::default()
+            },
+        )
+    }
+
+    /// `StoreConfig` を適用して新しい `OsCoreStore` を起動する。
+    pub fn spawn_with_config(
+        authority: Arc<CapabilityAuthority>,
+        node_id: u32,
+        queue_capacity: usize,
+        config: StoreConfig,
+    ) -> (StoreHandle<D>, JoinHandle<()>) {
+        let StoreConfig {
+            risk_policy,
+            approval_devices,
+        } = config;
         let (tx, rx) = mpsc::channel(queue_capacity.max(64));
         let (events_tx, _) = broadcast::channel(256);
 
@@ -347,6 +474,8 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             shadow_branches: imbl::OrdMap::new(),
             token_budget_used: HashMap::new(),
             risk_policy,
+            approval_devices,
+            approval_nonces: HashMap::new(),
             running_effects: HashMap::new(),
             rx,
             self_tx: tx,
@@ -377,10 +506,23 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                     approver_user_id,
                     branch_id,
                     expected_base_revision,
+                    attestation,
                     reply,
                 } => {
-                    let result =
-                        self.handle_approve(&approver_user_id, branch_id, expected_base_revision);
+                    let result = self.handle_approve(
+                        &approver_user_id,
+                        branch_id,
+                        expected_base_revision,
+                        attestation.as_ref(),
+                    );
+                    let _ = reply.send(result);
+                }
+                Envelope::ApprovalChallenge {
+                    approver_user_id,
+                    branch_id,
+                    reply,
+                } => {
+                    let result = self.handle_approval_challenge(&approver_user_id, branch_id);
                     let _ = reply.send(result);
                 }
                 Envelope::RejectBranch {
@@ -691,11 +833,71 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         }
     }
 
+    fn handle_approval_challenge(
+        &mut self,
+        approver_user_id: &str,
+        branch_id: BranchId,
+    ) -> Result<Option<ApprovalChallenge>, StoreError> {
+        let branch = self
+            .shadow_branches
+            .get(&branch_id)
+            .cloned()
+            .ok_or(StoreError::BranchNotFound(branch_id))?;
+        if branch.pending_effect.is_none() {
+            return Ok(None);
+        }
+        let nonce = *self
+            .approval_nonces
+            .entry(branch_id)
+            .or_insert_with(Uuid::new_v4);
+        build_challenge(approver_user_id, &branch, nonce).map(Some)
+    }
+
+    /// `Irreversible` な Effect を含むブランチの承認署名を検証する（ADR-0041）。
+    fn verify_attestation(
+        &self,
+        approver_user_id: &str,
+        branch: &ShadowBranch<D>,
+        attestation: Option<&ApprovalAttestation>,
+    ) -> Result<(), StoreError> {
+        let attestation = attestation.ok_or(StoreError::AttestationRequired(branch.branch_id))?;
+        let nonce = self
+            .approval_nonces
+            .get(&branch.branch_id)
+            .copied()
+            .ok_or_else(|| {
+                StoreError::AttestationRejected(
+                    "no approval challenge has been issued for this branch".into(),
+                )
+            })?;
+        let challenge = build_challenge(approver_user_id, branch, nonce)?;
+        let device = self
+            .approval_devices
+            .verify(&challenge, attestation)
+            .map_err(|e| StoreError::AttestationRejected(e.to_string()))?;
+        if device.kind.is_hardware_backed() {
+            info!(
+                device = %device.device_id,
+                kind = ?device.kind,
+                approver = %approver_user_id,
+                "approval attestation verified"
+            );
+        } else {
+            warn!(
+                device = %device.device_id,
+                approver = %approver_user_id,
+                "approval attested by a software key without user verification (development only)"
+            );
+        }
+        Ok(())
+    }
+
     fn handle_approve(
         &mut self,
         approver_user_id: &str,
         branch_id: BranchId,
         expected_base_revision: Option<Revision>,
+        attestation: Option<&ApprovalAttestation>,
     ) -> Result<DispatchOutcome<D>, StoreError> {
         let branch = self
             .shadow_branches
@@ -710,6 +912,11 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                     branch.base_revision, expected
                 )));
             }
+        }
+
+        // 不可逆 Effect は承認者本人の署名デバイスによる署名が必須（ADR-0041）
+        if branch.pending_effect.is_some() {
+            self.verify_attestation(approver_user_id, &branch, attestation)?;
         }
 
         // 承認直前の最終 guard 検証（TOCTOU 対策）
@@ -739,6 +946,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         self.revision = self.revision.next();
         self.hlc.tick();
         self.shadow_branches.remove(&branch_id);
+        self.approval_nonces.remove(&branch_id);
 
         let dispatched_effect = branch
             .pending_effect
@@ -773,6 +981,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         branch_id: BranchId,
     ) -> Result<DispatchOutcome<D>, StoreError> {
         let removed = self.shadow_branches.remove(&branch_id);
+        self.approval_nonces.remove(&branch_id);
         if removed.is_none() {
             return Err(StoreError::BranchNotFound(branch_id));
         }
@@ -866,6 +1075,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                     "ShadowBranch conflicted during auto-rebase; discarding branch"
                 );
                 self.shadow_branches.remove(&bid);
+                self.approval_nonces.remove(&bid);
                 let _ = self.events_tx.send(StoreEvent::BranchConflicted {
                     branch_id: bid,
                     agent_id: branch.agent_id,
@@ -1065,4 +1275,30 @@ impl<D: EffectExecutor> TenantRegistry<D> {
         }
         tracing::info!("TenantRegistry: all tenants shut down");
     }
+}
+
+/// 承認者が署名する内容を、現在のブランチ状態から組み立てる（ADR-0041）。
+/// リベースで `base_revision` や差分が変われば内容も変わり、古い署名は無効になる。
+fn build_challenge<D: StateDomain>(
+    approver_user_id: &str,
+    branch: &ShadowBranch<D>,
+    nonce: Uuid,
+) -> Result<ApprovalChallenge, StoreError> {
+    let encode_err = |e: serde_json::Error| {
+        StoreError::AttestationRejected(format!("cannot encode approval payload: {e}"))
+    };
+    let pending = branch.pending_effect.as_ref().ok_or_else(|| {
+        StoreError::AttestationRejected("branch has no pending irreversible effect".into())
+    })?;
+    let effect = serde_json::to_vec(&pending.effect).map_err(encode_err)?;
+    let diff = serde_json::to_vec(&branch.diff).map_err(encode_err)?;
+    Ok(ApprovalChallenge {
+        branch_id: branch.branch_id.0,
+        effect_id: pending.effect_id.0,
+        base_revision: branch.base_revision.0,
+        approver_user_id: approver_user_id.to_string(),
+        nonce,
+        summary: pending.summary.clone(),
+        payload_digest: ApprovalChallenge::payload_digest(&[&effect, &diff]),
+    })
 }

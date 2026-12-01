@@ -2,7 +2,10 @@
 //!
 //! HMAC-SHA256 チェーン署名による `CapabilityToken`（Macaroon）、単調縮小委譲、
 //! 副作用レベル `SideEffectLevel`、事前宣言型 `CapabilityManifest` を提供する。
+//! 不可逆操作の承認に対するハードウェア署名の検証は `attestation`（ADR-0041）。
 //! 非同期ランタイム・I/O・描画系に依存しない（ADR-0030）。
+
+pub mod attestation;
 
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};

@@ -47,3 +47,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0038](0038-single-miri-tier.md) | Run Miri as one tier on every crate except `penumbrad` | Accepted |
 | [0039](0039-tenant-registry-for-per-user-store-isolation.md) | Per-user store isolation via `TenantRegistry` | Accepted |
 | [0040](0040-host-syscall-lockdown-with-landlock-and-seccomp.md) | Host syscall lockdown with Landlock and a seccomp denylist | Accepted |
+| [0041](0041-hardware-attested-approval-of-irreversible-commits.md) | Require a device signature to commit irreversible effects, with a HAL crate for signers | Accepted |
