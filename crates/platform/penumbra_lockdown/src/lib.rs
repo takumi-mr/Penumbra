@@ -85,6 +85,47 @@ impl LockdownPolicy {
             ..Self::default()
         }
     }
+
+    /// DRM/KMS 全画面モード（ADR-0042）のポリシー（ADR-0043）。
+    ///
+    /// 表示デバイスと入力デバイス（DRM カード・libinput・udev 監視）は封鎖の**前に**開いておき、
+    /// GPU ドライバ（Vulkan ローダーと ICD）は封鎖の**後に**読み込む前提で、次だけを許可する。
+    /// 存在しないパスは無視されるため、配布ごとの差異はそのまま吸収される。
+    ///
+    /// - 読み書き: `/dev/dri`（GPU のレンダーノード）、`/dev/input`（入力デバイスのホットプラグ）
+    /// - 読み取り: 共有ライブラリ（ドライバの `dlopen`）、Vulkan の ICD / レイヤー定義、
+    ///   Mesa の drirc、libinput の quirks、`/sys`（GPU・入力デバイスの情報）、`/run/udev`（udev DB）
+    ///
+    /// `/etc` は動的リンカのキャッシュと Vulkan / Mesa の設定だけを許可し、それ以外
+    /// （`/etc/shadow` など）とホームディレクトリは読めない。
+    #[must_use]
+    pub fn display_session(mode: LockdownMode) -> Self {
+        let paths = |list: &[&str]| list.iter().map(PathBuf::from).collect();
+        Self {
+            mode,
+            read_only_paths: paths(&[
+                "/usr/lib",
+                "/usr/lib64",
+                "/usr/lib32",
+                "/lib",
+                "/lib64",
+                "/usr/local/lib",
+                "/etc/ld.so.cache",
+                "/usr/share/vulkan",
+                "/usr/local/share/vulkan",
+                "/etc/vulkan",
+                "/usr/share/drirc.d",
+                "/etc/drirc",
+                "/usr/share/glvnd",
+                "/etc/glvnd",
+                "/usr/share/libinput",
+                "/etc/libinput",
+                "/sys",
+                "/run/udev",
+            ]),
+            read_write_paths: paths(&["/dev/dri", "/dev/input"]),
+        }
+    }
 }
 
 /// Landlock の適用結果。

@@ -104,9 +104,11 @@
 > **Goal**: X11 / Wayland WM を排除し、最小 Linux カーネル上で自作 `wgpu` コンポジタ＋`OsCoreStore` を `init`（PID 1）として直接起動し、実機 / QEMU ブート可能な AI ネイティブ OS を成立させる。
 
 - [x] `feat/drm-kms-backend`: DRM/KMS 全画面出力（オフスクリーン描画 → ダムバッファへの CPU コピー → ページフリップ）と `libinput` 物理入力の `Origin::Human` 接続（`penumbrad --kms`、[ADR-0042](docs/adr/0042-drm-kms-output-and-libinput-physical-input.md)）
-  - 残り: `--kms` モードのシステムコール封鎖、GBM / dma-buf ゼロコピー、seat 管理（logind / seatd・VT 切替）、純 Rust の evdev 入力バックエンドへの段階的移行
+  - 残り: GBM / dma-buf ゼロコピー、seat 管理（logind / seatd・VT 切替）、純 Rust の evdev 入力バックエンドへの段階的移行
+- [x] `feat/kms-lockdown`: `--kms` モードのシステムコール封鎖（デバイスを開いてから `display_session` ポリシーで封鎖し、GPU ドライバは封鎖後に読み込む、[ADR-0043](docs/adr/0043-syscall-lockdown-for-the-kms-session.md)）
+- [ ] `chore/kms-hardware-check`: 実機（GPU 付き Linux・仮想コンソール・root）での確認。① `PENUMBRA_TEST_KMS_CARD=/dev/dri/cardN cargo test -p penumbra_hal --test kms_display`（赤→緑→青→コンソール復帰）② `penumbrad --kms --dev-attestation` でカーソル移動・クリック・A/P/Y/N/Q ③ 封鎖下でハードウェア GPU ドライバ（radeonsi / anv など）が読み込めるか。足りないパスがあれば `LockdownPolicy::display_session` に追加
 - [x] `feat/syscall-lockdown`: `seccomp-bpf` と `Landlock` によるホストシステムコール封鎖（`penumbra_lockdown`。Landlock でファイルシステム全面禁止＋ seccomp 拒否リスト、Linux のヘッドレスモードで既定有効、[ADR-0040](docs/adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)）
-  - 残り: seccomp 許可リスト化（`feat/buildroot-image` の PID 1 環境で採取）、Landlock ABI v4 ネットワーク制限、`--mini-app` の封鎖（`feat/drm-kms-backend`）
+  - 残り: seccomp 許可リスト化（`feat/buildroot-image` の PID 1 環境で採取）、Landlock ABI v4 ネットワーク制限（`--mini-app` は開発用のウィンドウモードとして対象外のまま、`--kms` は ADR-0043 で封鎖済み）
 - [ ] `feat/legacy-a11y-bridge`: レガシー GUI アプリ向けアクセシビリティツリー（AT-SPI）→ MCP 自動ブリッジ
 - [ ] `feat/buildroot-image`: Buildroot / NixOS ベースの最小 Linux カーネル＋PID 1 initramfs イメージ生成と QEMU 起動検証
 - [ ] `feat/local-slm-offload`: 単一 Capability 内の反復探索・構文チェックをローカル軽量 SLM へオフロードするルーター機構

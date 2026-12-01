@@ -120,6 +120,8 @@ sudo ./target/debug/penumbrad --kms --kms-card /dev/dri/card1      # 出力先�
 | `--lockdown=strict` | Landlock（ABI v3 以上）と seccomp を両方適用できなければ起動しない |
 | `--no-lockdown` / `--lockdown=off` | 封鎖しない（デバッグ用） |
 
+`--kms`（DRM/KMS 全画面モード）も封鎖されます。表示・入力デバイスを開いてから封鎖し、`/dev/dri`・`/dev/input` の読み書きと GPU ドライバ・Vulkan 設定の読み取りだけを許可します（[ADR-0043](docs/adr/0043-syscall-lockdown-for-the-kms-session.md)）。GPU ドライバが読み込めない場合は `--no-lockdown` で切り分けてください。
+
 macOS / Windows では封鎖されません（`strict` は起動を拒否します）。`--mini-app`（ウィンドウモード）は封鎖の対象外です。
 
 ### 検証コマンド（PR 作成・マージ前）

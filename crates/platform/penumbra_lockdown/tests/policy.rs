@@ -36,6 +36,51 @@ fn default_policy_allows_no_paths() {
 }
 
 #[test]
+fn display_session_allows_only_devices_and_driver_files() {
+    use std::path::Path;
+    let policy = LockdownPolicy::display_session(LockdownMode::Strict);
+    assert_eq!(policy.mode, LockdownMode::Strict);
+    let rw: Vec<&Path> = policy
+        .read_write_paths
+        .iter()
+        .map(std::path::PathBuf::as_path)
+        .collect();
+    assert_eq!(rw, [Path::new("/dev/dri"), Path::new("/dev/input")]);
+
+    let ro = &policy.read_only_paths;
+    for needed in [
+        "/usr/lib",
+        "/usr/share/vulkan",
+        "/etc/ld.so.cache",
+        "/sys",
+        "/run/udev",
+    ] {
+        assert!(
+            ro.iter().any(|p| p == Path::new(needed)),
+            "{needed} must be readable"
+        );
+    }
+    // /etc 全体・/proc・/dev 全体・/home・/root・/tmp は許可しない
+    for denied in [
+        "/", "/etc", "/proc", "/dev", "/home", "/root", "/tmp", "/var",
+    ] {
+        assert!(
+            !ro.iter()
+                .chain(&policy.read_write_paths)
+                .any(|p| p == Path::new(denied)),
+            "{denied} must not be allowed"
+        );
+    }
+    // 書き込みも実行も許可するのはデバイスノードの下だけ
+    assert!(
+        policy
+            .read_write_paths
+            .iter()
+            .all(|p| p.starts_with("/dev/"))
+    );
+}
+
+#[test]
 fn off_mode_reports_disabled() {
     let report = apply(&LockdownPolicy::deny_all_filesystem(LockdownMode::Off)).expect("off");
     assert_eq!(
