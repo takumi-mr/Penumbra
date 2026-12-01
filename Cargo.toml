@@ -7,6 +7,7 @@ members = [
     "crates/domains/penumbra_vfs",
     "crates/domains/penumbra_demo",
     "crates/net/penumbra_net",
+    "crates/net/penumbra_sync",
     "crates/console/penumbra_console",
     "crates/ui/penumbra_scene",
     "crates/ui/penumbra_compositor",
@@ -65,6 +66,8 @@ getrandom = "0.2"
 drm = "0.15"
 input = "0.10"
 evdev = "0.13"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
+prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 
 [workspace.lints.rust]

@@ -46,6 +46,7 @@ Penumbra/
 │   ├── sandbox/penumbra_wasm/         # Wasmtime Fuel制限・Capabilityホスト封じ込め・Component Model（wit/）
 │   ├── mcp/penumbra_mcp/              # JSON-RPC 2.0 MCPルーター・動的ツールフィルタリング
 │   ├── net/penumbra_net/              # Semantic L7 Gateway（TLS 終端・メソッド/引数単位の Capability 検証・.proto → MCP）
+│   ├── net/penumbra_sync/             # エッジ・クラウド間同期（QUIC 3 ストリーム・Protobuf・証明書ピン留め相互 TLS）
 │   ├── console/penumbra_console/      # ループバック限定の対話型承認コンソール
 │   ├── ui/penumbra_scene/             # Taffy レイアウト・ヒットテスト・Scene IR（GPU 非依存）
 │   ├── ui/penumbra_compositor/        # wgpu 3 レイヤーコンポジタ・WGSL・フレームスナップショット
@@ -161,5 +162,5 @@ task miri     # Miri による未定義動作(UB)検査のみ実行
 - **Milestone 1**: ヘッドレス MCP コア＆Wasm サンドボックス（コア基盤完了・拡張タスク進行中）
 - **Milestone 2**: `#[ui_component]` + `Taffy` レイアウト + `wgpu` 3 レイヤーコンポジタ
 - **Milestone 3**: 最小 Linux カーネル上の PID 1 専用 OS シェル化
-- **Milestone 4**: `quinn` (QUIC) + `tonic` (gRPC) 分散同期＆クラウドオフロード
+- **Milestone 4**: `quinn` (QUIC) + Protobuf によるエッジ主導の分散同期（実装済み：[ADR-0044](docs/adr/0044-edge-primary-main-replication-log.md) / [ADR-0045](docs/adr/0045-quic-state-sync-service.md)）＆クラウドオフロード
 - **Milestone 5**: Capability マイクロカーネル化（POSIX 完全廃止）

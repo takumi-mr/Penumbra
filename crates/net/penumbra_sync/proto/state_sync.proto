@@ -1,0 +1,88 @@
+// Penumbra StateSyncService (ADR-0045).
+//
+// This file is the schema of record. The Rust types in src/proto.rs are written
+// with prost derives so no protoc is needed at build time; keep both in sync.
+//
+// Transport: one QUIC connection, three bidirectional streams opened by the edge.
+// Each stream starts with one tag byte (0, 1, 2) and then carries gRPC-style
+// length-prefixed frames: [compressed-flag u8 = 0][length u32 big-endian][message].
+// The service definition below documents the shape; it is not served over HTTP/2
+// or HTTP/3 because tonic has no QUIC transport (see ADR-0045).
+
+syntax = "proto3";
+
+package penumbra.sync.v1;
+
+service StateSyncService {
+  // Stream 0: the edge sends Hello, then the Main replication log (ADR-0044).
+  rpc Replicate(stream ReplicationFrame) returns (stream ReplicationFrame);
+  // Stream 1: cloud agents send requests; the edge answers and reports branch changes.
+  rpc Agent(stream AgentFrame) returns (stream AgentFrame);
+  // Stream 2: the edge sends snapshots; the cloud asks for a resync.
+  rpc Bulk(stream BulkFrame) returns (stream BulkFrame);
+}
+
+message Hello {
+  uint32 protocol_version = 1;
+  string domain = 2;   // StateDomain::domain_name()
+  uint32 node_id = 3;  // HLC node id of the edge
+}
+
+message ReplicationFrame {
+  oneof kind {
+    Hello hello = 1;
+    bytes delta_json = 2;  // ReplicationDelta<D> as JSON
+  }
+}
+
+message AgentRequest {
+  uint64 request_id = 1;
+  string agent_id = 2;
+  bytes token_json = 3;   // CapabilityToken issued by the edge
+  string branch_id = 4;   // empty = new ShadowBranch
+  bytes action_json = 5;  // D::Action as JSON
+}
+
+message AgentResponse {
+  uint64 request_id = 1;
+  oneof result {
+    bytes outcome_json = 2;  // DispatchOutcome<D> as JSON
+    string error = 3;
+  }
+}
+
+message BranchUpdate {
+  string branch_id = 1;
+  string kind = 2;  // shadow_updated | approval_required | conflicted | approved | rejected
+  string agent_id = 3;
+  uint64 revision = 4;
+  string detail = 5;
+  bytes diff_json = 6;  // StateDiff as JSON
+}
+
+message AgentFrame {
+  oneof kind {
+    AgentRequest request = 1;
+    AgentResponse response = 2;
+    BranchUpdate branch_update = 3;
+  }
+}
+
+message SnapshotChunk {
+  uint64 transfer_id = 1;
+  uint32 seq = 2;
+  bytes data = 3;
+  bool last = 4;
+  bytes sha256 = 5;  // of the whole ReplicaSnapshot JSON, on the last chunk only
+}
+
+message ResyncRequest {
+  string reason = 1;
+}
+
+message BulkFrame {
+  oneof kind {
+    SnapshotChunk snapshot_chunk = 1;
+    ResyncRequest resync = 2;
+  }
+}

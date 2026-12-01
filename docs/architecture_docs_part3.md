@@ -72,7 +72,7 @@ Vulkan / Metal / DirectX 12 / ヘッドレス環境の違いを吸収し、AIス
 
 ### 10.2 エッジ・クラウド間の低遅延差分同期と計算オフロード
 
-ローカル端末（エッジ）とクラウド上のAIネイティブOSノードは、QUICの多重化ストリーム上のgRPC双方向ストリーミング（`StateSyncService`）で結合される。
+ローカル端末（エッジ）とクラウド上のAIネイティブOSノードは、QUICの多重化ストリーム上の双方向ストリーミング（`StateSyncService`）で結合される。メッセージは Protobuf を gRPC と同じ長さ接頭辞で区切り、QUIC の双方向ストリームに直接載せる（`tonic` は QUIC 上で動作しないため。ADR-0045）。ノード間は証明書ピン留めの相互 TLS 1.3 で認証し、Main を変更できるのはエッジのみとする（エッジ主導の複製、ADR-0044）。
 
 - **決定論的 `ActionDelta` 同期：** 巨大な状態全体ではなく、Hybrid Logical Clock（HLC）付きの純粋 `Action` ログ（数十バイト）と永続データ構造の Merkle ハッシュ差分のみを送受信する。
 - **ホールドオフ・ブロッキングの排除：** 人間のUI操作・承認コマンド（Stream 0）、AIの `ShadowBranch` 差分（Stream 1）、バルクデータ（Stream 2）を別ストリームに分離し、モバイル回線切替時も QUIC Connection Migration で無瞬断維持する。

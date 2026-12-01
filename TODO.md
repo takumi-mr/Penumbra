@@ -119,9 +119,10 @@
 
 > **Goal**: ローカル端末（エッジ）とクラウド上の Penumbra ノードを QUIC 多重化ストリーム＋gRPC で結合し、HLC ベースの `ActionDelta` 差分同期とハードウェア署名付きクラウドオフロードを実現する。
 
-- [ ] `feat/quic-action-sync`: `net_sync.rs` — `quinn` (QUIC) + `tonic` (gRPC) による `StateSyncService` 双方向ストリーミング（Stream 0: 人間操作・承認 / Stream 1: `ShadowBranch` 差分 / Stream 2: バルクデータ）
+- [x] `feat/quic-action-sync`: `net_sync.rs` — `quinn` (QUIC) + `tonic` (gRPC) による `StateSyncService` 双方向ストリーミング（Stream 0: 人間操作・承認 / Stream 1: `ShadowBranch` 差分 / Stream 2: バルクデータ）
   - [x] `feat/store-replication`: エッジ主導の Main 複製ログ（HLC 付き `ReplicationDelta`・読み取り専用レプリカ・スナップショット再同期・ダイジェスト照合、[ADR-0044](docs/adr/0044-edge-primary-main-replication-log.md)）
-  - [ ] `penumbra_sync`: quinn による 3 ストリーム（Protobuf）、証明書ピン留めの相互 TLS、クラウド AI の Action 転送
+  - [x] `penumbra_sync`: quinn による 3 ストリーム（Protobuf、gRPC 形式のフレーム）、証明書ピン留めの相互 TLS 1.3、クラウド AI の Action 転送、スナップショット・再同期、接続移行（[ADR-0045](docs/adr/0045-quic-state-sync-service.md)。`tonic` は QUIC 非対応のため不採用）
+  - [ ] 残り: `penumbrad` への組み込み（`--sync-listen` / `--sync-connect`）、自動再接続、VFS（状態がデシリアライズ不可・blob 未転送）の複製
 - [ ] `feat/merkle-hlc-sync`: 永続データ構造の Merkle ハッシュ差分検証と HLC ベースの分散競合解決
 - [x] `feat/semantic-l7-gateway`: Semantic L7 Gateway（TLS 終端、gRPC/HTTP メソッド単位・引数上限単位の Capability 検証、`.proto` → MCP ツールスキーマ自動生成、[ADR-0031](docs/adr/0031-semantic-l7-gateway.md)）
 - [ ] `feat/cloud-offload-scheduler`: バッテリー残量・RTT・計算コストに基づく `Computed` / Wasm / LLM 推論の縮小委譲トークン付きクラウドオフロード

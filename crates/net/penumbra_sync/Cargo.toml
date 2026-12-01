@@ -1,0 +1,32 @@
+[package]
+name = "penumbra_sync"
+description = "Edge-cloud StateSyncService over QUIC: replication log, cloud agent forwarding and bulk snapshots on three streams with pinned mutual TLS."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_core = { path = "../../core/penumbra_core" }
+penumbra_store = { path = "../../runtime/penumbra_store" }
+bytes.workspace = true
+prost.workspace = true
+quinn.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+penumbra_demo = { path = "../../domains/penumbra_demo" }
+penumbra_hal = { path = "../../hal/penumbra_hal" }
+penumbra_vfs = { path = "../../domains/penumbra_vfs" }
+
+[lints]
+workspace = true
