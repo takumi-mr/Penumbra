@@ -22,9 +22,6 @@ tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
-rustix = { workspace = true, features = ["fs", "mount", "system"] }
-
 [features]
 # `shell`: ウィンドウモード（--mini-app）と DRM/KMS モード（--kms）。GPU・winit・libinput に依存する。
 # 無効にするとヘッドレスのみになり、C ライブラリなしの静的バイナリ（PID 1 イメージ）を作れる（ADR-0046）。

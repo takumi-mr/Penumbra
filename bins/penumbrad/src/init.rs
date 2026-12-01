@@ -5,8 +5,11 @@
 //!    スレッド数の確認に `/proc` が要る）、
 //! 2. 処理が終わっても失敗しても**終了せず**電源を切る（PID 1 が終了するとカーネルパニックになる）。
 //!
-//! 電源オフは seccomp の拒否リストで禁止されているため、PID 1 のときだけ
-//! `LockdownPolicy::with_power_off` で電源オフに限って許可する。
+//! カーネル操作そのものはプラットフォーム境界の内側（`penumbra_hal::boot`、ADR-0047）にあり、
+//! ここでは「いつ・どの順に行うか」だけを決める。電源オフは seccomp の拒否リストで禁止されているため、
+//! PID 1 のときだけ `LockdownPolicy::with_power_off` で電源オフに限って許可する。
+
+use penumbra_hal::boot;
 
 /// このプロセスが PID 1 か。
 #[must_use]
@@ -14,56 +17,22 @@ pub(crate) fn is_pid1() -> bool {
     cfg!(target_os = "linux") && std::process::id() == 1
 }
 
-/// 疑似ファイルシステムをマウントする。既にマウント済みなら何もしない。
+/// 疑似ファイルシステムをマウントする。
 ///
 /// # Errors
 /// マウントに失敗した場合。
-#[cfg(target_os = "linux")]
-pub(crate) fn prepare() -> Result<(), String> {
-    use rustix::mount::{MountFlags, mount};
-    let hardened = MountFlags::NOSUID | MountFlags::NODEV | MountFlags::NOEXEC;
-    let mounts = [
-        ("proc", "/proc", "proc", hardened),
-        ("sysfs", "/sys", "sysfs", hardened),
-        (
-            "devtmpfs",
-            "/dev",
-            "devtmpfs",
-            MountFlags::NOSUID | MountFlags::NOEXEC,
-        ),
-    ];
-    for (source, target, fs, flags) in mounts {
-        match mount(source, target, fs, flags, None::<&std::ffi::CStr>) {
-            Ok(()) | Err(rustix::io::Errno::BUSY) => {}
-            Err(e) => return Err(format!("cannot mount {fs} on {target}: {e}")),
-        }
-    }
-    Ok(())
+pub(crate) fn prepare() -> Result<(), boot::BootError> {
+    boot::mount_pseudo_filesystems()
 }
 
-#[cfg(not(target_os = "linux"))]
-#[allow(clippy::unnecessary_wraps)]
-pub(crate) fn prepare() -> Result<(), String> {
-    Ok(())
-}
-
-/// ディスクを同期して電源を切る。戻らない。
-#[cfg(target_os = "linux")]
+/// 電源を切る。戻らない（失敗しても PID 1 は終了できないので待ち続ける）。
 pub(crate) fn power_off() -> ! {
-    use rustix::system::{RebootCommand, reboot};
-    rustix::fs::sync();
-    if let Err(e) = reboot(RebootCommand::PowerOff) {
-        eprintln!("penumbrad (PID 1): power off failed: {e}");
+    if let Err(e) = boot::power_off() {
+        eprintln!("penumbrad (PID 1): {e}");
     }
-    // PID 1 は終了できない
     loop {
         std::thread::park();
     }
-}
-
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn power_off() -> ! {
-    unreachable!("penumbrad only runs as PID 1 on Linux")
 }
 
 /// 起動を続けられない失敗。通常のプロセスなら終了コード 2 で終わり、

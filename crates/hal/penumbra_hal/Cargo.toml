@@ -14,13 +14,13 @@ getrandom.workspace = true
 drm = { workspace = true, optional = true }
 input = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
-rustix = { workspace = true, features = ["event"], optional = true }
+rustix = { workspace = true, features = ["fs", "mount", "system"] }
 
 [features]
 # `kms`: DRM/KMS 出力と libinput 物理入力（Linux）。libinput / libudev の C ライブラリが必要。
 # 無効にすると署名デバイスだけになる（ヘッドレスの静的ビルド用、ADR-0046）。
 default = ["kms"]
-kms = ["dep:drm", "dep:input", "dep:libc", "dep:rustix"]
+kms = ["dep:drm", "dep:input", "dep:libc", "rustix/event"]
 
 [dev-dependencies]
 uuid.workspace = true

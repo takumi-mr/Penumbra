@@ -134,11 +134,25 @@
 
 ---
 
+## プラットフォーム境界（Milestone 3〜4 の間に進める、[ADR-0047](docs/adr/0047-os-system-abi-boundary.md)）
+
+> **Goal**: 上位層が OS を直接使う箇所をなくし、Milestone 5 のカーネル差し替えをバックエンドの交換だけで済むようにする。
+
+- [x] `refactor/platform-boundary`: OS バインディングクレートへの直接依存をプラットフォームのクレート（`penumbra_hal`・`penumbra_lockdown`）に限定する CI ルール、`penumbrad` の PID 1 カーネル操作を `penumbra_hal::boot` へ移動
+- [ ] `feat/sys-abi-crate`: `penumbra_sys_abi`（`no_std` + `alloc`、安全なトレイト：`MemoryHal`・`IpcHal`・`TaskHal`・`DeviceHal`、`CapHandle`）の作成と `penumbra_hal` による Linux 実装
+- [ ] `refactor/transport-boundary`: 承認コンソール・L7 ゲートウェイ・同期のソケットをトランスポートのトレイトの裏へ移す
+- [ ] `refactor/vfs-storage-capability`: VFS のディスク書き出し（`std::fs`）をストレージ Capability の裏へ移す
+- [ ] `refactor/core-clock-entropy`: 純粋コアの壁時計（`SystemTime`）と OS 乱数（`Uuid::new_v4`）を注入可能にする
+
+---
+
 ## Milestone 5：カーネルのマイクロカーネル化（POSIX 完全廃止・純化）
 
 > **Goal**: 上位レイヤーの POSIX 依存ゼロを維持したまま、下回りの Linux カーネルを純粋な Capability マイクロカーネル（seL4 / Zircon / Rust 製独自マイクロカーネル）へ置換する。
 
-- [ ] `feat/hal-crate-split`: カーネル境界（DMA リングバッファ・Capability IPC・NIC DMA）を独立 HAL クレートへ分離
+- [ ] `feat/hal-crate-split`: `penumbra_sys_abi` のマイクロカーネル実装 `penumbra_hal_microkernel`（DMA リングバッファ・Capability IPC・NIC DMA・IOMMU、[ADR-0047](docs/adr/0047-os-system-abi-boundary.md)）
+- [ ] `feat/std-pal-port`: `penumbra_sys_abi` 上の Rust `std` ターゲット（PAL）、mio の代替、Wasmtime のカスタムプラットフォーム（必要な `unsafe` の扱いは別 ADR）
+- [ ] `research/gpu-driver-on-microkernel`: マイクロカーネル上で wgpu を動かす Vulkan ドライバの調達方法（Mesa の移植・ドライバ用 VM・独自ドライバなど）
 - [ ] `feat/zero-copy-ipc`: 共有メモリリングバッファ上のゼロコピーバイナリ IPC（FlatBuffers / Cap'n Proto）実装
 - [ ] `feat/userspace-net-stack`: ユーザー空間 TCP/IP & QUIC スタック（`smoltcp` + `quinn`）の NIC DMA 直結
 - [ ] `feat/microkernel-port`: UEFI ブート＋Capability マイクロカーネル上での `OsCoreStore` & `wgpu` コンポジタ起動検証

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Verify the crate dependency layering (ADR-0030, ADR-0033, ADR-0035, ADR-0036, ADR-0040, ADR-0041, ADR-0042, ADR-0045).
+# Verify the crate dependency layering (ADR-0030, ADR-0033, ADR-0035, ADR-0036, ADR-0040, ADR-0041, ADR-0042, ADR-0045)
+# and the platform boundary for OS binding crates (ADR-0047).
 #
 #   penumbra_capability <- penumbra_core <- penumbra_store <- {penumbra_demo, penumbra_vfs, penumbra_wasm, penumbra_mcp} <- penumbrad
 #   penumbra_core <- penumbra_scene <- penumbra_compositor <- penumbra_shell <- penumbrad
@@ -77,7 +78,28 @@ for rule in "${RULES[@]}"; do
   done
 done
 
+# ── Platform boundary (ADR-0047) ──────────────────────────────────────────────
+# Only the platform crates may depend directly on OS binding crates. Everything
+# else reaches the operating system through them (and, later, penumbra_sys_abi),
+# so that replacing the kernel in Milestone 5 swaps backends instead of callers.
+OS_BINDINGS="libc rustix nix winapi windows-sys windows"
+PLATFORM_CRATES="penumbra_hal penumbra_lockdown"
+members=$(sed -n '/^members = \[/,/^\]/p' Cargo.toml | grep -o '"[^"]*"' | tr -d '"' | xargs -n1 basename)
+checked=0
+for crate in $members; do
+  case " $PLATFORM_CRATES " in *" $crate "*) continue ;; esac
+  checked=$((checked + 1))
+  direct=$(cargo tree -p "$crate" -e normal --depth 1 --target all --prefix none --format '{p}' | awk 'NR > 1 {print $1}' | sort -u)
+  for bad in $OS_BINDINGS; do
+    if grep -qx "$bad" <<<"$direct"; then
+      echo "::error::$crate depends directly on the OS binding crate '$bad'; only $PLATFORM_CRATES may (ADR-0047)."
+      status=1
+    fi
+  done
+done
+
 if [ "$status" -eq 0 ]; then
   echo "Crate layering OK: ${#RULES[@]} crates checked (pure core, runtime and UI layers)."
+  echo "Platform boundary OK: $checked crates have no direct OS bindings (ADR-0047)."
 fi
 exit "$status"
