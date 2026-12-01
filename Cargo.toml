@@ -75,6 +75,8 @@ quinn = { version = "0.11", default-features = false, features = ["runtime-tokio
 prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
 capnp = { version = "0.27.3", default-features = false, features = ["std", "alloc"] }
 capnpc = "0.27.0"
+tree-sitter = "0.27.2"
+tree-sitter-rust = "0.24.2"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 
 [workspace.lints.rust]

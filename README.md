@@ -42,7 +42,7 @@ Penumbra/
 │   │   ├── penumbra_core/             # StateDomain trait・HLC・ShadowBranch・Snapshot・RiskPolicy
 │   │   └── penumbra_sys_abi/          # 安全な OS システム ABI（no_std・Capability ハンドル、ADR-0055）。ホスト実装は penumbra_hal::sys_abi
 │   ├── runtime/penumbra_store/        # 単一イベントループ OsCoreStore・EffectExecutor・自動リベース・Rayon/ArcSwap workers
-│   ├── domains/penumbra_vfs/          # VFS CoW オーバーレイ（VfsDomain・3方向マージ）
+│   ├── domains/penumbra_vfs/          # VFS CoW オーバーレイ（VfsDomain・3方向マージ：Rust は Tree-sitter の AST 意味単位、ほかは行単位）
 │   ├── domains/penumbra_demo/         # リファレンスドメイン (WorkspaceDomain)・純粋コアのテストの土台
 │   ├── sandbox/penumbra_wasm/         # Wasmtime Fuel制限・Capabilityホスト封じ込め・Component Model（wit/）
 │   ├── mcp/penumbra_mcp/              # JSON-RPC 2.0 MCPルーター・動的ツールフィルタリング
@@ -71,6 +71,7 @@ Penumbra/
 ### 前提ツール
 
 - Rust（stable、および Miri 実行用の `nightly` + `miri` + `rust-src` コンポーネント）
+- C コンパイラ（VFS の AST マージに使う Tree-sitter のため。Windows は Visual Studio Build Tools の MSVC、Linux は gcc / clang、[ADR-0058](docs/adr/0058-ast-semantic-merge-with-tree-sitter.md)）
 - [go-task](https://taskfile.dev/)（任意：`cargo` コマンド直接実行も可）
 
 ```bash

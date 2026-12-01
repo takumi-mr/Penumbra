@@ -1,8 +1,9 @@
 //! VFS の3方向マージ（純粋関数・Miri 検査対象）。
 //!
 //! `ShadowBranch` 自動リベース時に、人間の先行編集（ours）と AI の編集（theirs）を
-//! 共通祖先（ancestor）から統合する。現在は行単位マージ（`diffy`）のみを提供し、
-//! AST 意味単位マージ（Tree-sitter）は `SemanticMerger` 実装として後続で追加する（ADR-0028）。
+//! 共通祖先（ancestor）から統合する。対応する言語のファイル（Rust の `.rs`）は Tree-sitter による
+//! AST 意味単位マージ（`ast_merge`、ADR-0058）、それ以外は行単位マージ（`diffy`、ADR-0028）を使う。
+//! どちらも純粋で決定的なので、プライマリとレプリカで同じ結果になる（文法のバージョンは Cargo.lock で固定）。
 
 /// マージ競合（自動統合できない重複編集）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,9 +49,14 @@ impl SemanticMerger for LineMerger {
     }
 }
 
-/// パスに対応するマージ戦略を返す（現在はすべて行単位）。
-pub fn merger_for(_path: &str) -> &'static dyn SemanticMerger {
-    &LineMerger
+/// パスに対応するマージ戦略を返す。
+pub fn merger_for(path: &str) -> &'static dyn SemanticMerger {
+    use crate::ast_merge::{AstLanguage, AstMerger};
+    static RUST: AstMerger = AstMerger::new(AstLanguage::Rust);
+    match AstLanguage::for_path(path) {
+        Some(AstLanguage::Rust) => &RUST,
+        None => &LineMerger,
+    }
 }
 
 /// パスに応じた戦略で3方向マージを行う。

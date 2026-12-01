@@ -18,7 +18,7 @@ ai-native-os/
 │   │   └── penumbra_sys_abi/       # 安全な OS システム ABI（no_std + alloc。MemoryHal・IpcHal・TaskHal・DeviceHal・CapHandle、ADR-0047 / ADR-0055）
 │   │
 │   ├── runtime/penumbra_store/     # 単一イベントループ(OsCoreStore), Envelope, EffectExecutor, 自動リベース, Tokio Effect委譲, Rayon並列評価・MCPロックフリー読取(workers)
-│   ├── domains/penumbra_vfs/       # VFS CoW オーバーレイ（VfsDomain）
+│   ├── domains/penumbra_vfs/       # VFS CoW オーバーレイ（VfsDomain）、3方向マージ（Tree-sitter の AST 意味単位・行単位、ADR-0058）
 │   ├── domains/penumbra_demo/      # リファレンスドメイン（WorkspaceDomain）
 │   ├── net/penumbra_net/           # Semantic L7 Gateway（TLS終端, gRPC/HTTPメソッド・引数単位のCapability検証, .proto→MCP）。M4 で quinn(QUIC) + tonic(gRPC) の双方向ActionDelta同期（net_sync）を追加予定
 │   ├── net/penumbra_sync/          # エッジ・クラウド間 StateSyncService（quinn の 3 ストリーム、Protobuf、証明書ピン留めの相互 TLS、ADR-0045）
