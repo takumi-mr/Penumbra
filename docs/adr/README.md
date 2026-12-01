@@ -69,3 +69,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0060](0060-hybrid-sandbox-hardware-microvm-with-wasm-fallback.md) | Hybrid sandboxing: hardware-virtualized microVMs first, pure Wasm as the portable tier | Proposed |
 | [0061](0061-delegated-approval-to-supervisor-agents.md) | Delegating branch approval to supervisor agents, within bounds the human sets | Proposed |
 | [0062](0062-merkle-diff-verification-and-hlc-conflict-resolution.md) | Merkle diff verification of persistent state and HLC-based conflict resolution | Accepted |
+| [0063](0063-state-centric-spatial-compositor-main-screen.md) | A state-centric spatial compositor as the main screen, with chat reduced to a pointer-bound intent bar | Proposed |
