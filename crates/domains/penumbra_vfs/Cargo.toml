@@ -15,12 +15,16 @@ tokio.workspace = true
 tokio-util.workspace = true
 imbl.workspace = true
 diffy.workspace = true
+tree-sitter.workspace = true
+tree-sitter-rust.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 hex.workspace = true
 
 [dev-dependencies]
+tree-sitter.workspace = true
+tree-sitter-rust.workspace = true
 penumbra_hal = { path = "../../hal/penumbra_hal" }
 uuid.workspace = true
 

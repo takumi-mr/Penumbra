@@ -11,6 +11,7 @@
 //! ストレージの Capability（`VfsContext` の `TreeStorage`）を通じてだけ行う（ADR-0049）。
 //! VFS 自身はホストのファイルシステムを直接使わない。
 
+pub mod ast_merge;
 pub mod merge;
 
 use penumbra_capability::SideEffectLevel;
@@ -29,6 +30,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
+pub use ast_merge::{AstLanguage, AstMerger, merge_ast};
 pub use merge::{LineMerger, MergeConflict, SemanticMerger, merger_for, three_way_merge};
 pub use penumbra_capability::storage::{
     LoadedTree, MAX_FILE_BYTES, MAX_LOAD_FILES, MAX_PATH_BYTES, MAX_PATH_DEPTH, normalize_path,
