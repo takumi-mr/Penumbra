@@ -70,6 +70,11 @@ tasks:
     cmds:
       - nix build .#checks.x86_64-linux.boot -L
 
+  ipc-codegen:
+    desc: Regenerate penumbra_ipc's Cap'n Proto bindings from schema/ipc.capnp (capnp from the flake's nixpkgs; ADR-0054)
+    cmds:
+      - nix shell --inputs-from . nixpkgs#capnproto -c cargo run -q -p penumbra_ipc_codegen
+
   adr-check:
     desc: Verify that Accepted ADRs are not modified relative to origin/main (set ADR_AMEND=true to allow typo fixes)
     cmds:

@@ -9,6 +9,8 @@ members = [
     "crates/net/penumbra_net",
     "crates/net/penumbra_sync",
     "crates/net/penumbra_transport",
+    "crates/ipc/penumbra_ipc",
+    "crates/ipc/penumbra_ipc_codegen",
     "crates/console/penumbra_console",
     "crates/ui/penumbra_scene",
     "crates/ui/penumbra_compositor",
@@ -70,6 +72,8 @@ input = "0.10"
 evdev = "0.13"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
 prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
+capnp = { version = "0.27.3", default-features = false, features = ["std", "alloc"] }
+capnpc = "0.27.0"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 
 [workspace.lints.rust]

@@ -1,0 +1,41 @@
+name: IPC Codegen
+
+# penumbra_ipc の Cap'n Proto バインディング（src/ipc_capnp.rs）はリポジトリに置いた生成物。
+# フレークの nixpkgs の capnp と Cargo.lock の capnpc で再生成し、差分がないことを確かめる（ADR-0054）。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipc-codegen-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  codegen:
+    name: Cap'n Proto Codegen
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # v31.11.5（2026-11-11）。サードパーティのアクションはコミット SHA で固定する
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Regenerate the bindings
+        run: nix shell --inputs-from . nixpkgs#capnproto -c cargo run -q --locked -p penumbra_ipc_codegen
+      - name: The checked-in bindings must match the schema
+        run: |
+          if ! git diff --exit-code -- crates/ipc/penumbra_ipc/src/ipc_capnp.rs; then
+            echo "::error::src/ipc_capnp.rs is out of date: run 'task ipc-codegen' and commit the result"
+            exit 1
+          fi

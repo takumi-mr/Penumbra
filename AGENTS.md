@@ -140,11 +140,13 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 | `task mcp` | MCP stdio サーバー起動 | `cargo run -p penumbrad -- --mcp-stdio` |
 | `task os-image` | PID 1 イメージ（最小カーネル＋initramfs）を Nix でビルド（[ADR-0046](docs/adr/0046-pid1-image-with-nix.md)。Nix が必要） | `nix build .#image` |
 | `task os-boot` | PID 1 イメージを QEMU で起動して検証（CI の `OS Image` と同じ） | `nix build .#checks.x86_64-linux.boot -L` |
+| `task ipc-codegen` | `penumbra_ipc` の Cap'n Proto バインディングを `schema/ipc.capnp` から再生成（フレークの nixpkgs の `capnp` を使う。Nix が必要。[ADR-0054](docs/adr/0054-zero-copy-ipc-with-capnp-on-a-shared-ring.md)） | `nix shell --inputs-from . nixpkgs#capnproto -c cargo run -p penumbra_ipc_codegen` |
 | `task adr-check` | `Accepted` ADR の改変チェック（`origin/main` 比較） | `bash .github/scripts/check-adr-immutability.sh origin/main` |
 
 ### CI / Release Please ワークフロー
 - **CI (`.github/workflows/ci.yml`)**: `main` への push および PR 作成時に `Format Check` / `Clippy Lint` / `Test & Build` / `Miri UB Check` の4ジョブを並列実行する。GitHub のブランチ保護でこれらを必須ステータスチェックに設定する。
 - **ADR Guard (`.github/workflows/adr-guard.yml`)**: すべての PR（docs のみの変更を含む）で `ADR Immutability` ジョブを実行し、`Accepted` ADR の改変を拒否する（§7）。これも必須ステータスチェックに設定する。`pull_request_target` で **main 側のワークフローとスクリプトを実行** するため、PR 内でのガード変更はマージ後に初めて有効になる（ADR-0020）。このワークフローに PR 側のコードをビルド・実行するステップを追加してはならない。
+- **IPC Codegen (`.github/workflows/ipc-codegen.yml`)**: `penumbra_ipc` の生成物 `src/ipc_capnp.rs` を再生成し、スキーマと食い違えば失敗する（ADR-0054）。スキーマを変えたら `task ipc-codegen` の結果をコミットする。
 - **Release Please (`.github/workflows/release-please.yml`)**: `main` へのマージ時に `release-please-config.json` と `.release-please-manifest.json` に従い、Conventional Commits からバージョン判定・`CHANGELOG.md` 更新・Release PR 作成を自動実行する。
 
 ---

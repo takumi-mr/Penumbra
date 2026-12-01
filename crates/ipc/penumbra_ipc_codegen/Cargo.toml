@@ -1,0 +1,14 @@
+[package]
+name = "penumbra_ipc_codegen"
+description = "Developer tool: regenerates penumbra_ipc's Cap'n Proto bindings from its schema (needs the capnp compiler)."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+capnpc.workspace = true
+
+[lints]
+workspace = true

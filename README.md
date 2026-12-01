@@ -48,6 +48,7 @@ Penumbra/
 │   ├── net/penumbra_net/              # Semantic L7 Gateway（TLS 終端・メソッド/引数単位の Capability 検証・.proto → MCP）
 │   ├── net/penumbra_sync/             # エッジ・クラウド間同期（QUIC 3 ストリーム・Protobuf・証明書ピン留め相互 TLS）
 │   ├── net/penumbra_transport/        # トランスポートの Capability（ストリーム・QUIC 用 UDP のトレイト、プロセス内実装、ADR-0050）
+│   ├── ipc/penumbra_ipc/              # 共有メモリのリング上のゼロコピー IPC（Cap'n Proto、ADR-0054）。ipc/penumbra_ipc_codegen は生成ツール
 │   ├── console/penumbra_console/      # ループバック限定の対話型承認コンソール
 │   ├── ui/penumbra_scene/             # Taffy レイアウト・ヒットテスト・Scene IR（GPU 非依存）
 │   ├── ui/penumbra_compositor/        # wgpu 3 レイヤーコンポジタ・WGSL・フレームスナップショット
@@ -178,6 +179,8 @@ task miri     # Miri による未定義動作(UB)検査のみ実行
 2. `Clippy Lint`（`cargo clippy --workspace --all-targets -- -D warnings`、`unsafe_code = "forbid"`）
 3. `Test & Build`（`cargo test --workspace` + `cargo build --workspace`）
 4. `Miri UB Check`（`MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --workspace --exclude penumbrad`）
+
+ほかに `.github/workflows/os-image.yml` が PID 1 イメージを QEMU で起動し（`PID 1 Boot (QEMU)`）、`.github/workflows/ipc-codegen.yml` が `penumbra_ipc` の Cap'n Proto の生成コードがスキーマと一致することを確かめます（`Cap'n Proto Codegen`、ADR-0054）。
 
 ### GitHub リポジトリ推奨設定
 - **Settings → Branches → Branch protection rules (`main`)**:
