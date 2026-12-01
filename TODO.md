@@ -108,7 +108,8 @@
   - 残り: GBM / dma-buf ゼロコピー、seat 管理（logind / seatd・VT 切替）
   - [x] 純 Rust の evdev 入力バックエンドへの移行（libinput を外し、ホットプラグは `/dev/input` の再走査、[ADR-0056](docs/adr/0056-device-capabilities-and-evdev-input.md)）
 - [x] `feat/kms-lockdown`: `--kms` モードのシステムコール封鎖（デバイスを開いてから `display_session` ポリシーで封鎖し、GPU ドライバは封鎖後に読み込む、[ADR-0043](docs/adr/0043-syscall-lockdown-for-the-kms-session.md)）
-- [ ] `chore/kms-hardware-check`: 実機（GPU 付き Linux・仮想コンソール・root）での確認。① `PENUMBRA_TEST_KMS_CARD=/dev/dri/cardN cargo test -p penumbra_hal --test kms_display`（赤→緑→青→コンソール復帰）② `penumbrad --kms --dev-attestation` でカーソル移動・クリック・A/P/Y/N/Q ③ 封鎖下でハードウェア GPU ドライバ（radeonsi / anv など）が読み込めるか。足りないパスがあれば `LockdownPolicy::display_session` に追加
+- [x] `chore/kms-hardware-check`: 実機（Intel UHD Graphics 620 / `i915` / Mesa ANV・Linux 6.1・仮想コンソール・root）で確認済み。① `kms_display` ページフリップとコンソール復帰 ② `penumbrad --kms --dev-attestation` でのカーソル移動・クリック・`A`/`P`/`Y`/`N`/`Q` と `Secure Chrome` 遮断 ③ `LockdownPolicy::display_session` 封鎖下での ANV ドライバ読み込み（追加パス不要）
+  - 残り: AMD（RADV）等の別ベンダ GPU 実機での同様の確認
 - [x] `feat/syscall-lockdown`: `seccomp-bpf` と `Landlock` によるホストシステムコール封鎖（`penumbra_lockdown`。Landlock でファイルシステム全面禁止＋ seccomp 拒否リスト、Linux のヘッドレスモードで既定有効、[ADR-0040](docs/adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)）
   - 残り: seccomp 許可リスト化（`feat/buildroot-image` の PID 1 環境で採取）、Landlock ABI v4 ネットワーク制限（`--mini-app` は開発用のウィンドウモードとして対象外のまま、`--kms` は ADR-0043 で封鎖済み）
 - [ ] `feat/legacy-a11y-bridge`: レガシー GUI アプリ向けアクセシビリティツリー（AT-SPI）→ MCP 自動ブリッジ
