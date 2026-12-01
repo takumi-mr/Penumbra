@@ -129,7 +129,8 @@
   - [x] `feat/sync-reconnect`: keep-alive・アイドルタイムアウトによる切断検出と自動再接続（[ADR-0052](docs/adr/0052-sync-keep-alive-and-reconnection.md)）
   - [x] `feat/penumbrad-sync`: `penumbrad` への組み込み（`--sync-listen` / `--sync-connect` / `--sync-fingerprint`、0600 で保存するノードの身元、`--vfs-root` だけを許可する封鎖、[ADR-0053](docs/adr/0053-penumbrad-sync-modes-and-node-identity.md)）
   - [ ] 残り: クラウド AI がクラウドのセッション経由でエッジを操作する入口（MCP）、エッジのディスク変更の監視と再マウント
-- [ ] `feat/merkle-hlc-sync`: 永続データ構造の Merkle ハッシュ差分検証と HLC ベースの分散競合解決
+- [x] `feat/merkle-hlc-sync`: 永続データ構造の Merkle ハッシュ差分検証と HLC ベースの分散競合解決（`StateDomain::merkle_leaves`・`MerkleIndex` 差分と包含証明、VFS の blob を含むルート、スナップショットの Merkle 検証、1024 件の複製バックログによる増分追いつき、純粋な `resolve_concurrent` による LWW と `Irreversible` の人間承認エスカレーション、[ADR-0062](docs/adr/0062-merkle-diff-verification-and-hlc-conflict-resolution.md)）
+  - 残り: `penumbra_sync` への組み込み（再接続時のバックログ追いつきと葉差分プロトコル）、クラウドのキュー Action を減衰トークン付き `Origin::Agent` で包む入口（MCP）、`merkle_index` の増分キャッシュ
 - [x] `feat/semantic-l7-gateway`: Semantic L7 Gateway（TLS 終端、gRPC/HTTP メソッド単位・引数上限単位の Capability 検証、`.proto` → MCP ツールスキーマ自動生成、[ADR-0031](docs/adr/0031-semantic-l7-gateway.md)）
 - [ ] `feat/cloud-offload-scheduler`: バッテリー残量・RTT・計算コストに基づく `Computed` / Wasm / LLM 推論の縮小委譲トークン付きクラウドオフロード
 - [x] `feat/hardware-attestation`: 承認署名（ECDSA P-256）を必須とする不可逆操作コミット検証。`penumbra_hal` クレートを新設し、開発用ソフトウェア署名器（`--dev-attestation`）を実装（[ADR-0041](docs/adr/0041-hardware-attested-approval-of-irreversible-commits.md)）

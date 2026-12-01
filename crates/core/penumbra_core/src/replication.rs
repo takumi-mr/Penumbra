@@ -147,6 +147,11 @@ pub struct ReplicaSnapshot<D: StateDomain> {
     pub hlc: HlcTimestamp,
     pub state: D::State,
     pub state_digest: [u8; 32],
+    /// 状態の Merkle ルート（`feat/merkle-hlc-sync`、ADR-0062）。
+    /// `D::merkle_leaves` の既定実装を含む全ドメインが必ず計算できるため常に付けるが、
+    /// 古い形式との相互運用のために欠落を許す。
+    #[serde(default)]
+    pub merkle_root: Option<[u8; 32]>,
 }
 
 impl<D: StateDomain> Clone for ReplicaSnapshot<D> {
@@ -156,6 +161,7 @@ impl<D: StateDomain> Clone for ReplicaSnapshot<D> {
             hlc: self.hlc,
             state: self.state.clone(),
             state_digest: self.state_digest,
+            merkle_root: self.merkle_root,
         }
     }
 }

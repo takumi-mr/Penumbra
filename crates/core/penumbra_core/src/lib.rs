@@ -7,15 +7,22 @@
 // マクロ生成コード（`os_ui_macros`）が `::penumbra_core::SideEffectLevel` で参照できるよう再エクスポートする（ADR-0032）。
 pub use penumbra_capability::SideEffectLevel;
 
+pub mod conflict;
 pub mod core_types;
+pub mod merkle;
 pub mod replication;
 pub mod risk;
 pub mod runtime_model;
 
+pub use conflict::{
+    ConflictReport, ConflictSide, LocalStamp, MergeReport, RemoteAdmission, StampedAction,
+    hlc_order_key, origin_label, resolve_concurrent,
+};
 pub use core_types::{
     ActionMeta, DiffEntry, DiffKind, HlcTimestamp, McpToolSpec, Revision, StateDiff, StateDomain,
     TransitionOutput, ViewNodeIr,
 };
+pub use merkle::{MerkleDiff, MerkleIndex, MerkleLeaf, MerkleProof, MerkleSibling};
 pub use replication::{MainChange, ReplicaApply, ReplicaSnapshot, ReplicationDelta, StoreRole};
 pub use risk::{
     RiskAssessment, RiskDecision, RiskEvalContext, RiskEvaluator, RiskFactor, RiskPolicy,
