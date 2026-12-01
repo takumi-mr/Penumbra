@@ -1,13 +1,19 @@
-//! Penumbra の最小 HAL 層（設計書 part1 §3 第1層、ADR-0041）。
+//! Penumbra の最小 HAL 層（設計書 part1 §3 第1層、ADR-0041 / ADR-0042）。
 //!
-//! ハードウェアに近い処理をこのクレートに閉じ込め、上位層（ストア・MCP・UI）は
-//! `penumbra_capability` の抽象（`ApprovalSigner` など）だけに依存する。
+//! ハードウェアに近い処理をこのクレートに閉じ込め、上位層は HAL が定義する
+//! バックエンド非依存の型（`InputEvent` など）や `penumbra_capability` の抽象
+//! （`ApprovalSigner`）だけに依存する。
 //!
 //! 現在の提供物:
 //! - `signer::SoftwareSigner`: メモリ上の P-256 鍵による承認署名器（開発・テスト専用）。
+//! - `display::KmsDisplay`: DRM/KMS ダムバッファへの全画面出力（Linux）。
+//! - `input::LibinputSource`: libinput による物理入力（Linux）。
 //!
 //! 予定（後続 PR）:
 //! - TPM 2.0 / Windows Hello / Apple Secure Enclave による本人確認付き署名器。
+//! - 純 Rust の evdev 入力バックエンド（libinput からの段階的な移行）。
 //! - Milestone 5 のカーネル境界（DMA リングバッファ・Capability IPC・NIC DMA）。
 
+pub mod display;
+pub mod input;
 pub mod signer;

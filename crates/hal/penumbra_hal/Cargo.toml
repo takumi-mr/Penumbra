@@ -1,6 +1,6 @@
 [package]
 name = "penumbra_hal"
-description = "Hardware abstraction layer: approval signing devices (software key today; TPM / Secure Enclave backends to follow)."
+description = "Hardware abstraction layer: approval signing devices, DRM/KMS display output and physical input (libinput)."
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -10,8 +10,17 @@ license.workspace = true
 penumbra_capability = { path = "../../core/penumbra_capability" }
 getrandom.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+drm.workspace = true
+input.workspace = true
+libc.workspace = true
+rustix = { workspace = true, features = ["event"] }
+
 [dev-dependencies]
 uuid.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+evdev.workspace = true
 
 [lints]
 workspace = true

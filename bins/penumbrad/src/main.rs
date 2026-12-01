@@ -42,9 +42,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 封鎖後は /proc・/sys（cgroup の CPU 上限など）を読めないため、ワーカー数は先に決める
     let worker_threads = std::thread::available_parallelism().map_or(1, usize::from);
     let is_mini_app = args.iter().any(|a| a == "--mini-app");
+    let is_kms = args.iter().any(|a| a == "--kms");
     if is_mini_app {
-        // ウィンドウモードは GPU ドライバ・X11 / Wayland を使うため封鎖対象外（DRM/KMS 化で扱う）
+        // ウィンドウモードは GPU ドライバ・X11 / Wayland を使うため封鎖対象外
         warn!("syscall lockdown is not applied in --mini-app (windowed) mode");
+    } else if is_kms {
+        // KMS モードはデバイスとドライバのパスを許可する専用ポリシーが必要（後続 PR）
+        warn!("syscall lockdown is not yet applied in --kms mode");
     } else {
         // tokio ランタイム（ワーカースレッド）を作る前に適用する必要がある
         if let Err(e) = lockdown_mode(&args).and_then(apply_lockdown) {
@@ -69,6 +73,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if is_mini_app {
         run_mini_app_window(&rt, signer)?;
         return Ok(());
+    }
+    if is_kms {
+        return run_kms(&rt, signer, &args);
     }
 
     rt.block_on(async move {
@@ -112,6 +119,32 @@ fn lockdown_mode(args: &[String]) -> Result<LockdownMode, LockdownError> {
 /// `--dev-attestation` 指定時だけ、承認署名用のソフトウェア鍵を生成する（ADR-0041）。
 /// 本人確認を伴わない開発専用の鍵であり、ハードウェア署名器（TPM / Secure Enclave）が
 /// `penumbra_hal` に入るまでの代替。指定がなければ `Irreversible` な Effect は承認できない。
+/// DRM/KMS 全画面モード（ADR-0042）。`--kms-card <path>` で出力先、`--seat <name>` で
+/// libinput の udev seat を指定できる。
+#[cfg(target_os = "linux")]
+fn run_kms(
+    rt: &tokio::runtime::Runtime,
+    signer: Option<Arc<dyn ApprovalSigner>>,
+    args: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let options = penumbra_shell::kms::KmsOptions {
+        card: arg_value(args, "--kms-card").map(std::path::PathBuf::from),
+        seat: arg_value(args, "--seat").unwrap_or_else(|| "seat0".to_string()),
+    };
+    // Debug 表記ではなく原因の説明を表示する
+    penumbra_shell::kms::run_mini_app_kms(rt, signer, &options)
+        .map_err(|e| format!("--kms: {e}").into())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run_kms(
+    _rt: &tokio::runtime::Runtime,
+    _signer: Option<Arc<dyn ApprovalSigner>>,
+    _args: &[String],
+) -> Result<(), Box<dyn std::error::Error>> {
+    Err("--kms (DRM/KMS output with libinput) is only available on Linux".into())
+}
+
 fn dev_signer(args: &[String]) -> Result<Option<Arc<dyn ApprovalSigner>>, String> {
     if !args.iter().any(|a| a == "--dev-attestation") {
         info!(

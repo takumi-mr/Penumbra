@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Verify the crate dependency layering (ADR-0030, ADR-0033, ADR-0035, ADR-0036, ADR-0040, ADR-0041).
+# Verify the crate dependency layering (ADR-0030, ADR-0033, ADR-0035, ADR-0036, ADR-0040, ADR-0041, ADR-0042).
 #
 #   penumbra_capability <- penumbra_core <- penumbra_store <- {penumbra_demo, penumbra_vfs, penumbra_wasm, penumbra_mcp} <- penumbrad
 #   penumbra_core <- penumbra_scene <- penumbra_compositor <- penumbra_shell <- penumbrad
 #   penumbra_capability <- penumbra_net <- penumbrad
 #   penumbra_store <- penumbra_console <- penumbrad
 #   penumbra_lockdown <- penumbrad  (host syscall lockdown, no penumbra_* dependencies; ADR-0040)
-#   penumbra_capability <- penumbra_hal <- penumbrad  (hardware: approval signers; ADR-0041)
+#   penumbra_capability <- penumbra_hal <- {penumbra_shell, penumbrad}  (hardware: signers, KMS, input; ADR-0041, ADR-0042)
 #
 # - Pure core crates must not (transitively) depend on async runtimes,
 #   parallel runtimes or rendering stacks.
@@ -35,6 +35,10 @@ LOCKDOWN_FORBIDDEN="${LOCKDOWN_FORBIDDEN/penumbra_lockdown /}"
 HAL_FORBIDDEN="$PURE_FORBIDDEN hyper rustls penumbra_core $UPPER_LAYERS"
 HAL_FORBIDDEN="${HAL_FORBIDDEN/penumbra_hal /}"
 
+# The shell drives the display and physical input through the HAL (ADR-0042);
+# the compositor stays device-independent.
+SHELL_FORBIDDEN="${UI_FORBIDDEN/penumbra_hal /}"
+
 # crate|space-separated forbidden packages
 RULES=(
   "penumbra_capability|$PURE_FORBIDDEN $UPPER_LAYERS penumbra_core"
@@ -46,7 +50,7 @@ RULES=(
   "penumbra_mcp|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_vfs penumbra_wasm"
   "penumbra_scene|$SCENE_FORBIDDEN"
   "penumbra_compositor|$UI_FORBIDDEN winit penumbra_demo penumbra_shell"
-  "penumbra_shell|$UI_FORBIDDEN"
+  "penumbra_shell|$SHELL_FORBIDDEN"
   "penumbra_net|$NET_FORBIDDEN"
   "penumbra_console|$CONSOLE_FORBIDDEN"
   "penumbra_lockdown|$LOCKDOWN_FORBIDDEN"
@@ -60,7 +64,7 @@ for rule in "${RULES[@]}"; do
   deps=$(cargo tree -p "$crate" -e normal --prefix none --format '{p}' | awk '{print $1}' | sort -u)
   for bad in $forbidden; do
     if grep -qx "$bad" <<<"$deps"; then
-      echo "::error::$crate must not depend on '$bad' (ADR-0030 / ADR-0033 / ADR-0035 / ADR-0036 / ADR-0040 / ADR-0041). Path:"
+      echo "::error::$crate must not depend on '$bad' (ADR-0030 / ADR-0033 / ADR-0035 / ADR-0036 / ADR-0040 / ADR-0041 / ADR-0042). Path:"
       cargo tree -p "$crate" -e normal -i "$bad" || true
       status=1
     fi

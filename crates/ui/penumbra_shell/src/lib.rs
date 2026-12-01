@@ -1,3 +1,14 @@
+//! Penumbra の OS シェル：ミニアプリと、その 2 つの実行形態。
+//!
+//! - `run_mini_app_window`: `winit` ウィンドウ（X11 / Wayland / Windows / macOS 上の開発用）。
+//! - `kms::run_mini_app_kms`: DRM/KMS 全画面出力と libinput の物理入力（Linux、ADR-0042）。
+
+pub mod cursor;
+pub mod input;
+#[cfg(target_os = "linux")]
+pub mod kms;
+
+use crate::input::{KeyOutcome, ShellKey, key_command};
 use penumbra_capability::attestation::{ApprovalSigner, DeviceRegistry};
 use penumbra_capability::{
     CapabilityAuthority, CapabilityManifest, CapabilityToken, SideEffectLevel,
@@ -578,29 +589,17 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
                     },
                 ..
             } => {
-                if code == KeyCode::KeyQ {
-                    event_loop.exit();
+                let Some(key) = shell_key_from_winit(code) else {
                     return;
-                }
+                };
                 if let Some(runtime) = self.runtime.as_mut() {
-                    let cmd = match code {
-                        KeyCode::KeyA => Some(MiniAppCommand::TriggerAiDraft),
-                        KeyCode::KeyP => Some(MiniAppCommand::TriggerAiPublish),
-                        KeyCode::KeyY | KeyCode::Enter => {
-                            let snap = runtime.read_view().snapshot();
-                            snap.shadow_branches
-                                .values()
-                                .find(|b| b.status == BranchStatus::AwaitingApproval)
-                                .map(|b| MiniAppCommand::ApproveBranch(b.branch_id))
+                    let cmd = match key_command(key, &runtime.read_view().snapshot()) {
+                        KeyOutcome::Quit => {
+                            event_loop.exit();
+                            return;
                         }
-                        KeyCode::KeyN | KeyCode::Escape => {
-                            let snap = runtime.read_view().snapshot();
-                            snap.shadow_branches
-                                .values()
-                                .find(|b| b.status == BranchStatus::AwaitingApproval)
-                                .map(|b| MiniAppCommand::RejectBranch(b.branch_id))
-                        }
-                        _ => None,
+                        KeyOutcome::Command(cmd) => Some(cmd),
+                        KeyOutcome::Nothing => None,
                     };
                     if let Some(cmd) = cmd {
                         match self.rt.block_on(runtime.execute_command(cmd)) {
@@ -698,6 +697,18 @@ impl MiniAppWindowHost<'_> {
             self.force_redraw = true;
             window.request_redraw();
         }
+    }
+}
+
+/// `winit` のキーを KMS モードと共通の `ShellKey` に変換する。
+fn shell_key_from_winit(code: KeyCode) -> Option<ShellKey> {
+    match code {
+        KeyCode::KeyQ => Some(ShellKey::Quit),
+        KeyCode::KeyA => Some(ShellKey::AiDraft),
+        KeyCode::KeyP => Some(ShellKey::AiPublish),
+        KeyCode::KeyY | KeyCode::Enter | KeyCode::NumpadEnter => Some(ShellKey::Approve),
+        KeyCode::KeyN | KeyCode::Escape => Some(ShellKey::Reject),
+        _ => None,
     }
 }
 

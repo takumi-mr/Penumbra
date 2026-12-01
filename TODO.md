@@ -103,7 +103,8 @@
 
 > **Goal**: X11 / Wayland WM を排除し、最小 Linux カーネル上で自作 `wgpu` コンポジタ＋`OsCoreStore` を `init`（PID 1）として直接起動し、実機 / QEMU ブート可能な AI ネイティブ OS を成立させる。
 
-- [ ] `feat/drm-kms-backend`: `wgpu` の DRM/KMS 直接出力および `libinput` 物理入力イベントの `Origin::Human` 接続
+- [x] `feat/drm-kms-backend`: DRM/KMS 全画面出力（オフスクリーン描画 → ダムバッファへの CPU コピー → ページフリップ）と `libinput` 物理入力の `Origin::Human` 接続（`penumbrad --kms`、[ADR-0042](docs/adr/0042-drm-kms-output-and-libinput-physical-input.md)）
+  - 残り: `--kms` モードのシステムコール封鎖、GBM / dma-buf ゼロコピー、seat 管理（logind / seatd・VT 切替）、純 Rust の evdev 入力バックエンドへの段階的移行
 - [x] `feat/syscall-lockdown`: `seccomp-bpf` と `Landlock` によるホストシステムコール封鎖（`penumbra_lockdown`。Landlock でファイルシステム全面禁止＋ seccomp 拒否リスト、Linux のヘッドレスモードで既定有効、[ADR-0040](docs/adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)）
   - 残り: seccomp 許可リスト化（`feat/buildroot-image` の PID 1 環境で採取）、Landlock ABI v4 ネットワーク制限、`--mini-app` の封鎖（`feat/drm-kms-backend`）
 - [ ] `feat/legacy-a11y-bridge`: レガシー GUI アプリ向けアクセシビリティツリー（AT-SPI）→ MCP 自動ブリッジ
