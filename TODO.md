@@ -141,7 +141,7 @@
 - [x] `refactor/platform-boundary`: OS バインディングクレートへの直接依存をプラットフォームのクレート（`penumbra_hal`・`penumbra_lockdown`）に限定する CI ルール、`penumbrad` の PID 1 カーネル操作を `penumbra_hal::boot` へ移動
 - [ ] `feat/sys-abi-crate`: `penumbra_sys_abi`（`no_std` + `alloc`、安全なトレイト：`MemoryHal`・`IpcHal`・`TaskHal`・`DeviceHal`、`CapHandle`）の作成と `penumbra_hal` による Linux 実装
 - [ ] `refactor/transport-boundary`: 承認コンソール・L7 ゲートウェイ・同期のソケットをトランスポートのトレイトの裏へ移す
-- [ ] `refactor/vfs-storage-capability`: VFS のディスク書き出し（`std::fs`）をストレージ Capability の裏へ移す
+- [x] `refactor/vfs-storage-capability`: VFS のディスク書き出し（`std::fs`）をストレージ Capability の裏へ移す（[ADR-0049](docs/adr/0049-storage-capability-and-effect-context.md)）
 - [x] `refactor/core-clock-entropy`: 純粋コアの壁時計（`SystemTime`）と OS 乱数（`Uuid::new_v4`）を注入された `Environment`（`Clock`・`Entropy`）へ置き換え、OS 実装は `penumbra_hal::env`。プラットフォーム外での直接利用を CI で禁止（[ADR-0048](docs/adr/0048-injected-clock-and-entropy.md)）
 
 ---

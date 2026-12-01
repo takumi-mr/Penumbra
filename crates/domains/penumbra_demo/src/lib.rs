@@ -660,7 +660,10 @@ impl StateDomain for WorkspaceDomain {
 }
 
 impl EffectExecutor for WorkspaceDomain {
+    type Context = ();
+
     fn execute_effect(
+        _ctx: std::sync::Arc<()>,
         effect: Self::Effect,
         cancel: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<Self::EffectResult, String>> + Send>> {

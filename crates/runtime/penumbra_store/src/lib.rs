@@ -40,10 +40,19 @@ use uuid::Uuid;
 ///
 /// 純粋な `StateDomain`（`penumbra_core`）から非同期実行だけを分離したもの（ADR-0030）。
 /// `OsCoreStore` を起動するドメインは両方を実装する。
+///
+/// Effect の実行に必要な外部資源（ストレージなどの Capability）は、グローバルや
+/// アンビエントな OS 資源からではなく、起動時に渡す実行コンテキスト（`Context`）から取る
+/// （ADR-0049）。何も要らないドメインは `type Context = ();` とする。
 pub trait EffectExecutor: StateDomain {
+    /// Effect の実行コンテキスト。`OsCoreStore::spawn_with_context` で渡し、
+    /// 渡さない起動関数では `Default` の値（資源を何も持たない状態）を使う。
+    type Context: Default + Send + Sync + 'static;
+
     /// 承認済みの `Effect` を非同期ワーカープール上で実行する。
     /// `cancel` がキャンセルされたら速やかに中断して `Err` を返すこと。
     fn execute_effect(
+        ctx: Arc<Self::Context>,
         effect: Self::Effect,
         cancel: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<Self::EffectResult, String>> + Send>>;
@@ -453,8 +462,10 @@ pub struct StoreConfig {
 /// - 状態変更（Write）を単一ループで直列化しロック競合を排除
 /// - 読み取り（Read）は `ArcSwap` で全スレッドへロックフリー公開
 /// - AI の操作は Capability 検証のうえ `ShadowBranch` へ隔離し、人間操作時に自動リベース
-pub struct OsCoreStore<D: StateDomain> {
+pub struct OsCoreStore<D: EffectExecutor> {
     authority: Arc<CapabilityAuthority>,
+    /// Effect の実行コンテキスト（許可された外部資源、ADR-0049）。
+    effect_context: Arc<D::Context>,
     /// 注入された時計と乱数源（HLC・トークン検証・ID・nonce、ADR-0048）。
     env: Environment,
     revision: Revision,
@@ -486,7 +497,7 @@ pub struct OsCoreStore<D: StateDomain> {
     events_tx: broadcast::Sender<StoreEvent>,
 }
 
-impl<D: StateDomain> std::fmt::Debug for OsCoreStore<D> {
+impl<D: EffectExecutor> std::fmt::Debug for OsCoreStore<D> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OsCoreStore")
             .field("domain", &D::domain_name())
@@ -526,11 +537,29 @@ impl<D: EffectExecutor> OsCoreStore<D> {
     }
 
     /// `StoreConfig` を適用して新しい `OsCoreStore` を起動する。
+    /// Effect の実行コンテキストは `D::Context::default()`（外部資源なし）。
     pub fn spawn_with_config(
         authority: Arc<CapabilityAuthority>,
         node_id: u32,
         queue_capacity: usize,
         config: StoreConfig,
+    ) -> (StoreHandle<D>, JoinHandle<()>) {
+        Self::spawn_with_context(
+            authority,
+            node_id,
+            queue_capacity,
+            config,
+            D::Context::default(),
+        )
+    }
+
+    /// `StoreConfig` と Effect の実行コンテキスト（許可する外部資源）を渡して起動する（ADR-0049）。
+    pub fn spawn_with_context(
+        authority: Arc<CapabilityAuthority>,
+        node_id: u32,
+        queue_capacity: usize,
+        config: StoreConfig,
+        context: D::Context,
     ) -> (StoreHandle<D>, JoinHandle<()>) {
         let StoreConfig {
             risk_policy,
@@ -567,6 +596,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
 
         let store = Self {
             authority,
+            effect_context: Arc::new(context),
             env,
             revision,
             hlc,
@@ -1363,9 +1393,10 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         let cancel = CancellationToken::new();
         self.running_effects.insert(effect_id, cancel.clone());
         let tx = self.self_tx.clone();
+        let ctx = self.effect_context.clone();
 
         tokio::spawn(async move {
-            let fut = D::execute_effect(effect, cancel);
+            let fut = D::execute_effect(ctx, effect, cancel);
             let result = fut.await;
             let _ = tx
                 .send(Envelope::InternalEffectCompleted { effect_id, result })
