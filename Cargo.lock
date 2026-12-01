@@ -2340,6 +2340,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "penumbra_sandbox"
+version = "0.1.0"
+dependencies = [
+ "penumbra_capability",
+ "penumbra_core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "penumbra_scene"
 version = "0.1.0"
 dependencies = [
@@ -2464,6 +2475,7 @@ dependencies = [
  "penumbra_core",
  "penumbra_demo",
  "penumbra_hal",
+ "penumbra_sandbox",
  "penumbra_store",
  "serde",
  "serde_json",
