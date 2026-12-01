@@ -27,6 +27,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use thiserror::Error;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
@@ -69,6 +70,10 @@ pub struct SyncConfig {
     pub peer: Fingerprint,
     /// 1 メッセージの上限。
     pub max_message_bytes: usize,
+    /// 通信がないときに送る QUIC の PING の間隔（ADR-0052）。アイドルタイムアウトより短くする。
+    pub keep_alive: Duration,
+    /// この時間なにも届かなければ接続を切れたとみなす（相手の停止・回線断の検出）。
+    pub idle_timeout: Duration,
 }
 
 impl SyncConfig {
@@ -78,9 +83,27 @@ impl SyncConfig {
             identity,
             peer,
             max_message_bytes: framing::DEFAULT_MAX_MESSAGE_BYTES,
+            keep_alive: DEFAULT_KEEP_ALIVE,
+            idle_timeout: DEFAULT_IDLE_TIMEOUT,
         }
     }
+
+    /// QUIC のトランスポート設定（keep-alive とアイドルタイムアウト）。
+    fn transport(&self) -> Result<Arc<quinn::TransportConfig>, SyncError> {
+        let idle = quinn::IdleTimeout::try_from(self.idle_timeout)
+            .map_err(|e| SyncError::Connection(format!("invalid idle timeout: {e}")))?;
+        let mut transport = quinn::TransportConfig::default();
+        transport
+            .keep_alive_interval(Some(self.keep_alive))
+            .max_idle_timeout(Some(idle));
+        Ok(Arc::new(transport))
+    }
 }
+
+/// 既定の keep-alive の間隔。
+pub const DEFAULT_KEEP_ALIVE: Duration = Duration::from_secs(5);
+/// 既定のアイドルタイムアウト。keep-alive を 3 回取りこぼすと切れたとみなす。
+pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 
 // ─── フレームの送受信 ─────────────────────────────────────────────────────────
 
@@ -165,7 +188,9 @@ impl EdgeSync {
         store: StoreHandle<D>,
     ) -> Result<Self, SyncError> {
         let mut endpoint = abstract_endpoint(network.as_ref(), bind, None)?;
-        endpoint.set_default_client_config(tls::client_config(&config.identity, config.peer)?);
+        let mut client = tls::client_config(&config.identity, config.peer)?;
+        client.transport_config(config.transport()?);
+        endpoint.set_default_client_config(client);
         let connection = endpoint
             .connect(cloud, tls::SERVER_NAME)
             .map_err(conn_err)?
@@ -599,11 +624,9 @@ impl CloudListener {
         addr: SocketAddr,
         config: &SyncConfig,
     ) -> Result<Self, SyncError> {
-        let endpoint = abstract_endpoint(
-            network,
-            addr,
-            Some(tls::server_config(&config.identity, config.peer)?),
-        )?;
+        let mut server = tls::server_config(&config.identity, config.peer)?;
+        server.transport_config(config.transport()?);
+        let endpoint = abstract_endpoint(network, addr, Some(server))?;
         Ok(Self {
             endpoint,
             max_message_bytes: config.max_message_bytes,
@@ -994,6 +1017,16 @@ impl<D: StateDomain> CloudSession<D> {
             .await
             .map(|_| ())
             .map_err(|_| SyncError::Closed)
+    }
+
+    /// 接続が閉じられるまで待ち、その理由を返す。
+    pub async fn closed(&self) -> SyncError {
+        conn_err(self.connection.closed().await)
+    }
+
+    /// 接続を閉じる（共有されたセッションを外から切るとき）。各タスクはストリームの終了で止まる。
+    pub fn disconnect(&self, reason: &str) {
+        self.connection.close(0u32.into(), reason.as_bytes());
     }
 
     /// エッジの現在のアドレス（接続移行で変わる）。

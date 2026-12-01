@@ -58,3 +58,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0049](0049-storage-capability-and-effect-context.md) | Reach host storage only through a granted capability, passed as an effect execution context | Accepted |
 | [0050](0050-transport-capability-crates.md) | Reach the network only through a granted transport, with the host sockets in a platform crate | Accepted |
 | [0051](0051-replicate-bulk-state-with-snapshots.md) | Carry the state that serde leaves out alongside replication snapshots (VFS blobs) | Accepted |
+| [0052](0052-sync-keep-alive-and-reconnection.md) | Detect dead sync links with QUIC keep-alive and reconnect them automatically | Accepted |
