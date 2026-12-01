@@ -73,7 +73,18 @@ message SnapshotChunk {
   uint32 seq = 2;
   bytes data = 3;
   bool last = 4;
-  bytes sha256 = 5;  // of the whole ReplicaSnapshot JSON, on the last chunk only
+  bytes sha256 = 5;  // of the whole SnapshotPayload encoding, on the last chunk only
+}
+
+// The reassembled chunks of one transfer (ADR-0051).
+message SnapshotPayload {
+  bytes snapshot_json = 1;          // ReplicaSnapshot without the fields serde skips
+  repeated BulkEntry entries = 2;   // ReplicaBulk::bulk_entries, e.g. VFS blobs by content hash
+}
+
+message BulkEntry {
+  string key = 1;
+  bytes data = 2;
 }
 
 message ResyncRequest {

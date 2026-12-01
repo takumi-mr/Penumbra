@@ -57,3 +57,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0048](0048-injected-clock-and-entropy.md) | Inject the clock and entropy instead of reading the OS from the pure core | Accepted |
 | [0049](0049-storage-capability-and-effect-context.md) | Reach host storage only through a granted capability, passed as an effect execution context | Accepted |
 | [0050](0050-transport-capability-crates.md) | Reach the network only through a granted transport, with the host sockets in a platform crate | Accepted |
+| [0051](0051-replicate-bulk-state-with-snapshots.md) | Carry the state that serde leaves out alongside replication snapshots (VFS blobs) | Accepted |

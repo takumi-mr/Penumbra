@@ -10,14 +10,14 @@
 
 use crate::framing::{self, FrameError, HEADER_LEN};
 use crate::proto::{
-    AgentFrame, AgentRequest, AgentResponse, BranchUpdate, BulkFrame, Hello, PROTOCOL_VERSION,
-    ReplicationFrame, ResyncRequest, SnapshotChunk, StreamKind, agent_frame, agent_response,
-    bulk_frame, replication_frame,
+    self, AgentFrame, AgentRequest, AgentResponse, BranchUpdate, BulkFrame, Hello,
+    PROTOCOL_VERSION, ReplicationFrame, ResyncRequest, SnapshotChunk, SnapshotPayload, StreamKind,
+    agent_frame, agent_response, bulk_frame, replication_frame,
 };
 use crate::tls::{self, Fingerprint, NodeIdentity, TlsError};
 use penumbra_capability::CapabilityToken;
 use penumbra_core::core_types::StateDomain;
-use penumbra_core::replication::{ReplicaSnapshot, ReplicationDelta};
+use penumbra_core::replication::{BulkEntry, ReplicaBulk, ReplicaSnapshot, ReplicationDelta};
 use penumbra_core::runtime_model::{BranchId, StoreError, StoreEvent};
 use penumbra_store::StoreHandle;
 use penumbra_transport::quic::DatagramNetwork;
@@ -157,7 +157,7 @@ impl EdgeSync {
     ///
     /// # Errors
     /// ソケット・TLS 設定・接続・ストリームの確立に失敗した場合（ピン留めの不一致を含む）。
-    pub async fn connect<D: StateDomain>(
+    pub async fn connect<D: ReplicaBulk>(
         network: Arc<dyn DatagramNetwork>,
         bind: SocketAddr,
         cloud: SocketAddr,
@@ -245,13 +245,51 @@ impl EdgeSync {
 }
 
 /// スナップショットを分割して Stream 2 へ送る。
-async fn send_snapshot<D: StateDomain>(
+/// 状態の JSON に `ReplicaBulk` のデータを添えた `SnapshotPayload` を作る（ADR-0051）。
+fn encode_snapshot<D: ReplicaBulk>(snapshot: &ReplicaSnapshot<D>) -> Result<Vec<u8>, SyncError> {
+    let payload = SnapshotPayload {
+        snapshot_json: json(snapshot)?,
+        entries: D::bulk_entries(&snapshot.state)
+            .into_iter()
+            .map(|e| proto::BulkEntry {
+                key: e.key,
+                data: e.data,
+            })
+            .collect(),
+    };
+    Ok(prost::Message::encode_to_vec(&payload))
+}
+
+/// `SnapshotPayload` を `ReplicaSnapshot` に戻し、添えられたデータを `ReplicaBulk::restore_bulk` で検証して戻す。
+fn decode_snapshot<D>(bytes: &[u8]) -> Result<ReplicaSnapshot<D>, SyncError>
+where
+    D: ReplicaBulk,
+    D::State: DeserializeOwned,
+{
+    let payload: SnapshotPayload = prost::Message::decode(bytes)
+        .map_err(|e| SyncError::Protocol(format!("malformed snapshot payload: {e}")))?;
+    let mut snapshot: ReplicaSnapshot<D> = serde_json::from_slice(&payload.snapshot_json)
+        .map_err(|e| SyncError::Protocol(format!("malformed snapshot: {e}")))?;
+    let entries = payload
+        .entries
+        .into_iter()
+        .map(|e| BulkEntry {
+            key: e.key,
+            data: e.data,
+        })
+        .collect();
+    snapshot.state = D::restore_bulk(snapshot.state, entries)
+        .map_err(|e| SyncError::Protocol(format!("snapshot bulk data rejected: {e}")))?;
+    Ok(snapshot)
+}
+
+async fn send_snapshot<D: ReplicaBulk>(
     store: &StoreHandle<D>,
     bulk: &mut quinn::SendStream,
     transfer_id: u64,
 ) -> Result<(), SyncError> {
     let snapshot = store.replication_snapshot();
-    let bytes = json(&snapshot)?;
+    let bytes = encode_snapshot(&snapshot)?;
     let digest = Sha256::digest(&bytes).to_vec();
     let chunks: Vec<&[u8]> = bytes.chunks(SNAPSHOT_CHUNK_BYTES).collect();
     let last_index = chunks.len().saturating_sub(1);
@@ -278,7 +316,7 @@ async fn send_snapshot<D: StateDomain>(
 }
 
 /// Stream 0 へ複製ログを、必要に応じて Stream 2 へスナップショットを送る。
-async fn edge_replication<D: StateDomain>(
+async fn edge_replication<D: ReplicaBulk>(
     store: StoreHandle<D>,
     mut replication: quinn::SendStream,
     mut bulk: quinn::SendStream,
@@ -586,7 +624,7 @@ impl CloudListener {
     /// ピン留めの不一致、ストリームや `Hello` の不正（プロトコルの版・ドメイン名の不一致）など。
     pub async fn accept<D>(&self, replica: StoreHandle<D>) -> Result<CloudSession<D>, SyncError>
     where
-        D: StateDomain,
+        D: ReplicaBulk,
         D::State: DeserializeOwned,
         D::EffectResult: DeserializeOwned,
     {
@@ -718,7 +756,7 @@ async fn cloud_snapshot_reader<D>(
     inbound: mpsc::Sender<Inbound<D>>,
     max: usize,
 ) where
-    D: StateDomain,
+    D: ReplicaBulk,
     D::State: DeserializeOwned,
 {
     let mut transfer: Option<(u64, Vec<u8>)> = None;
@@ -757,7 +795,7 @@ async fn cloud_snapshot_reader<D>(
             warn!("snapshot checksum mismatch; dropping it");
             continue;
         }
-        match serde_json::from_slice::<ReplicaSnapshot<D>>(&bytes) {
+        match decode_snapshot::<D>(&bytes) {
             Ok(snapshot) => {
                 if inbound
                     .send(Inbound::Snapshot(Box::new(snapshot)))
@@ -767,7 +805,7 @@ async fn cloud_snapshot_reader<D>(
                     return;
                 }
             }
-            Err(e) => warn!(error = %e, "malformed snapshot"),
+            Err(e) => warn!(error = %e, "snapshot rejected"),
         }
     }
 }

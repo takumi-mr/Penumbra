@@ -169,6 +169,55 @@ impl<D: StateDomain> fmt::Debug for ReplicaSnapshot<D> {
     }
 }
 
+/// スナップショットに添えて送る、状態のシリアライズ形式に含まれないデータの 1 件（ADR-0051）。
+#[derive(Clone, PartialEq, Eq)]
+pub struct BulkEntry {
+    /// ドメインが決めるキー（VFS では内容ハッシュ）。
+    pub key: String,
+    pub data: Vec<u8>,
+}
+
+impl fmt::Debug for BulkEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BulkEntry")
+            .field("key", &self.key)
+            .field("bytes", &self.data.len())
+            .finish()
+    }
+}
+
+/// スナップショットで複製するときに、状態のシリアライズ形式から外したデータ（大きな内容など）を
+/// 別に運ぶためのドメインの契約（ADR-0051）。
+///
+/// 状態のシリアライズ形式は MCP の読み取りビューやダイジェストにも使うため、大きな内容を含めない
+/// ドメインがある（VFS の blob）。そのデータはスナップショットに `BulkEntry` として添え、
+/// レプリカ側で `restore_bulk` が検証しながら状態へ戻す。複製ログは Action と Effect の結果を
+/// 再適用するので、この契約はスナップショットにだけ関わる。
+///
+/// 既定の実装は「添えるデータなし」で、シリアライズ形式が状態のすべてを含むドメインはそのまま使える。
+pub trait ReplicaBulk: StateDomain {
+    /// スナップショットに添えるデータ。
+    fn bulk_entries(_state: &Self::State) -> Vec<BulkEntry> {
+        Vec::new()
+    }
+
+    /// デシリアライズしたスナップショットの状態に `entries` を戻し、完全な状態を返す。
+    /// 改ざんや欠落を検出したら `Err` を返す（レプリカはそのスナップショットを適用しない）。
+    ///
+    /// # Errors
+    /// `entries` が不正、または状態が参照するデータが欠けている場合。
+    fn restore_bulk(state: Self::State, entries: Vec<BulkEntry>) -> Result<Self::State, String> {
+        if entries.is_empty() {
+            Ok(state)
+        } else {
+            Err(format!(
+                "domain '{}' does not accept bulk entries",
+                Self::domain_name()
+            ))
+        }
+    }
+}
+
 /// レプリカへの複製ログ適用の結果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplicaApply {

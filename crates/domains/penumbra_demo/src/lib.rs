@@ -200,6 +200,9 @@ os_ui_macros::define_dual_actions! {
     }
 }
 
+/// 状態のシリアライズ形式がすべてを含むので、スナップショットに添えるデータはない（ADR-0051）。
+impl penumbra_core::replication::ReplicaBulk for WorkspaceDomain {}
+
 impl StateDomain for WorkspaceDomain {
     type State = WorkspaceState;
     type Computed = WorkspaceComputed;
