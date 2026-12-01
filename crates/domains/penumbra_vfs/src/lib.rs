@@ -7,13 +7,14 @@
 //! - ホストディスクへの読み込み（`Mount`）・書き出し（`CommitToDisk`）は `Irreversible` な `Effect` であり、
 //!   AI からの要求は承認ゲートを通過しない限り実行されない。
 //!
-//! 状態遷移はすべて純粋関数で、I/O は `disk.rs`（Effect 実行時のみ）に閉じ込める。
+//! 状態遷移はすべて純粋関数。ディスク I/O は Effect の実行時に、起動時に渡された
+//! ストレージの Capability（`VfsContext` の `TreeStorage`）を通じてだけ行う（ADR-0049）。
+//! VFS 自身はホストのファイルシステムを直接使わない。
 
-pub mod disk;
 pub mod merge;
-pub mod path;
 
 use penumbra_capability::SideEffectLevel;
+use penumbra_capability::storage::TreeStorage;
 use penumbra_core::core_types::{
     ActionMeta, DiffEntry, DiffKind, McpToolSpec, StateDiff, StateDomain, TransitionOutput,
     ViewNodeIr,
@@ -27,9 +28,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-pub use disk::{MAX_FILE_BYTES, MAX_LOAD_FILES};
 pub use merge::{LineMerger, MergeConflict, SemanticMerger, merger_for, three_way_merge};
-pub use path::normalize_path;
+pub use penumbra_capability::storage::{
+    LoadedTree, MAX_FILE_BYTES, MAX_LOAD_FILES, MAX_PATH_BYTES, MAX_PATH_DEPTH, normalize_path,
+};
 
 /// ファイル内容の SHA-256（16進）。
 pub fn content_hash(content: &str) -> String {
@@ -766,15 +768,51 @@ impl StateDomain for VfsDomain {
     }
 }
 
+/// VFS の Effect 実行コンテキスト（ADR-0049）。
+///
+/// ディスクへの読み書きは、ここで許可されたストレージを通じてだけ行う。
+/// 既定値はストレージを持たず、`Mount` / `CommitToDisk` の Effect は失敗する。
+#[derive(Debug, Default, Clone)]
+pub struct VfsContext {
+    storage: Option<Arc<dyn TreeStorage>>,
+}
+
+impl VfsContext {
+    /// `storage` を通じたディスク I/O を許可するコンテキスト。
+    #[must_use]
+    pub fn with_storage(storage: Arc<dyn TreeStorage>) -> Self {
+        Self {
+            storage: Some(storage),
+        }
+    }
+
+    /// 許可されたストレージ（なければ `None`）。
+    #[must_use]
+    pub fn storage(&self) -> Option<&Arc<dyn TreeStorage>> {
+        self.storage.as_ref()
+    }
+}
+
+/// ストレージ Capability が渡されていないときのエラーメッセージ。
+pub const NO_STORAGE_GRANTED: &str = "no storage capability granted to the VFS";
+
 impl EffectExecutor for VfsDomain {
+    type Context = VfsContext;
+
     fn execute_effect(
+        ctx: Arc<VfsContext>,
         effect: Self::Effect,
         cancel: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<Self::EffectResult, String>> + Send>> {
         Box::pin(async move {
+            let storage = ctx
+                .storage
+                .clone()
+                .ok_or_else(|| NO_STORAGE_GRANTED.to_string())?;
+            let cancelled = move || cancel.is_cancelled();
             tokio::task::spawn_blocking(move || match effect {
                 VfsEffect::LoadFromDisk { root } => {
-                    let tree = disk::load_tree(&root, &cancel)?;
+                    let tree = storage.load_tree(&root, &cancelled)?;
                     Ok(VfsEffectResult::Loaded {
                         root,
                         files: tree.files,
@@ -786,7 +824,7 @@ impl EffectExecutor for VfsDomain {
                     writes,
                     deletes,
                 } => {
-                    disk::flush_tree(&root, &writes, &deletes, &cancel)?;
+                    storage.flush_tree(&root, &writes, &deletes, &cancelled)?;
                     Ok(VfsEffectResult::Flushed {
                         written: writes
                             .iter()

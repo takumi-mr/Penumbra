@@ -113,9 +113,25 @@ for path in $(sed -n '/^members = \[/,/^\]/p' Cargo.toml | grep -o '"[^"]*"' | t
   fi
 done
 
+# ── Storage through a granted capability (ADR-0049) ───────────────────────────
+# ホストのファイルシステムは、許可されたストレージ（penumbra_capability::storage::TreeStorage）を
+# 通じてだけ使う。プラットフォームのクレート以外の src/ では std::fs を拒否する（コメント行は除く）。
+AMBIENT_FS='std::fs|std::[{][^}]*[^_[:alnum:]]fs[^_[:alnum:]]'
+for path in $(sed -n '/^members = \[/,/^\]/p' Cargo.toml | grep -o '"[^"]*"' | tr -d '"'); do
+  crate=$(basename "$path")
+  case " $PLATFORM_CRATES " in *" $crate "*) continue ;; esac
+  hits=$(grep -rnE "$AMBIENT_FS" "$path/src" 2>/dev/null | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true)
+  if [ -n "$hits" ]; then
+    echo "::error::$crate uses the host filesystem directly; take a TreeStorage capability instead (ADR-0049):"
+    echo "$hits"
+    status=1
+  fi
+done
+
 if [ "$status" -eq 0 ]; then
   echo "Crate layering OK: ${#RULES[@]} crates checked (pure core, runtime and UI layers)."
   echo "Platform boundary OK: $checked crates have no direct OS bindings (ADR-0047)."
   echo "Injected environment OK: no direct OS clock or randomness outside $PLATFORM_CRATES (ADR-0048)."
+  echo "Storage boundary OK: no direct host filesystem access outside $PLATFORM_CRATES (ADR-0049)."
 fi
 exit "$status"

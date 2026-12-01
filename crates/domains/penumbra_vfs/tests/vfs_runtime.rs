@@ -5,12 +5,14 @@
 
 use penumbra_capability::CapabilityToken;
 use penumbra_capability::attestation::{ApprovalSigner, DeviceRegistry};
+use penumbra_capability::storage::TreeStorage;
 use penumbra_capability::{CapabilityAuthority, CapabilityManifest, SideEffectLevel};
 use penumbra_core::BranchId;
 use penumbra_core::runtime_model::{DispatchOutcome, StoreError, StoreEvent};
 use penumbra_hal::signer::SoftwareSigner;
+use penumbra_hal::storage::HostDirectoryStorage;
 use penumbra_store::{OsCoreStore, StoreConfig, StoreHandle};
-use penumbra_vfs::{VfsAction, VfsDomain, content_hash};
+use penumbra_vfs::{NO_STORAGE_GRANTED, VfsAction, VfsContext, VfsDomain, content_hash};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::broadcast;
@@ -54,7 +56,13 @@ struct Harness {
 }
 
 impl Harness {
+    /// OS の一時ディレクトリ配下へのストレージ Capability を渡して起動する。
     fn boot() -> Self {
+        let storage = HostDirectoryStorage::new(std::env::temp_dir()).expect("grant temp dir");
+        Self::boot_with(VfsContext::with_storage(Arc::new(storage)))
+    }
+
+    fn boot_with(context: VfsContext) -> Self {
         let auth = Arc::new(CapabilityAuthority::new_ephemeral(
             "kernel",
             penumbra_hal::env::system(),
@@ -64,7 +72,7 @@ impl Harness {
         approval_devices
             .register_signer("human", &signer)
             .expect("register signer");
-        let (store, handle) = OsCoreStore::<VfsDomain>::spawn_with_config(
+        let (store, handle) = OsCoreStore::<VfsDomain>::spawn_with_context(
             auth.clone(),
             1,
             64,
@@ -72,6 +80,7 @@ impl Harness {
                 approval_devices,
                 ..StoreConfig::default()
             },
+            context,
         );
         let token = auth.approve_manifest(&CapabilityManifest {
             task_name: "VFS test".to_string(),
@@ -423,5 +432,79 @@ async fn path_traversal_and_symlink_escape_are_rejected() {
     assert!(!outside.path().join("pwned.txt").exists());
     // 失敗した書き出しは未反映として残る
     assert_eq!(h.store.snapshot().main_computed.pending_disk_changes, 1);
+    h.shutdown().await;
+}
+
+/// 人間の `Mount` を流し、その読み込み Effect の失敗メッセージを返す。
+async fn failed_mount_error(h: &mut Harness, root: String) -> String {
+    let DispatchOutcome::CommittedToMain {
+        dispatched_effect: Some(load_id),
+        ..
+    } = h
+        .human(VfsAction::Mount { root })
+        .await
+        .expect("mount is accepted")
+    else {
+        panic!("mount must dispatch");
+    };
+    match h
+        .wait_event(|e| {
+            matches!(e,
+                StoreEvent::EffectFailed { effect_id, .. }
+                | StoreEvent::EffectCompleted { effect_id, .. } if *effect_id == load_id)
+        })
+        .await
+    {
+        StoreEvent::EffectFailed { error, .. } => error,
+        other => panic!("mount must fail, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg_attr(
+    miri,
+    ignore = "requires tokio runtime and filesystem unsupported under Miri"
+)]
+async fn disk_effects_fail_without_a_storage_capability() {
+    // ストレージを渡さずに起動した VFS はディスクに触れない（ADR-0049）
+    let mut h = Harness::boot_with(VfsContext::default());
+    let dir = TempDir::new();
+    std::fs::write(dir.path().join("a.txt"), BASE).unwrap();
+
+    let error = failed_mount_error(&mut h, dir.root()).await;
+    assert!(error.contains(NO_STORAGE_GRANTED), "{error}");
+    assert_eq!(h.store.snapshot().main_computed.file_count, 0);
+
+    // マウントが成立しないので、書き出しはそもそも guard で拒否される
+    h.human(write("new.txt", "x", None)).await.unwrap();
+    assert!(matches!(
+        h.human(VfsAction::CommitToDisk {}).await,
+        Err(StoreError::GuardFailed(_))
+    ));
+    assert!(!dir.path().join("new.txt").exists());
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg_attr(
+    miri,
+    ignore = "requires tokio runtime and filesystem unsupported under Miri"
+)]
+async fn mount_outside_the_granted_directory_is_rejected() {
+    let granted = TempDir::new();
+    let other = TempDir::new();
+    std::fs::write(
+        other.path().join("secret.txt"),
+        "s
+",
+    )
+    .unwrap();
+    let storage: Arc<dyn TreeStorage> =
+        Arc::new(HostDirectoryStorage::new(granted.path()).expect("grant dir"));
+    let mut h = Harness::boot_with(VfsContext::with_storage(storage));
+
+    let error = failed_mount_error(&mut h, other.root()).await;
+    assert!(error.contains("outside the granted"), "{error}");
+    assert_eq!(h.store.snapshot().main_computed.file_count, 0);
     h.shutdown().await;
 }

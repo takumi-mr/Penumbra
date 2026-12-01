@@ -55,3 +55,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0046](0046-pid1-image-with-nix.md) | Headless PID 1 image built with Nix and verified in QEMU | Accepted |
 | [0047](0047-os-system-abi-boundary.md) | A safe OS system ABI (`penumbra_sys_abi`) as the only path from upper layers to the kernel | Accepted |
 | [0048](0048-injected-clock-and-entropy.md) | Inject the clock and entropy instead of reading the OS from the pure core | Accepted |
+| [0049](0049-storage-capability-and-effect-context.md) | Reach host storage only through a granted capability, passed as an effect execution context | Accepted |

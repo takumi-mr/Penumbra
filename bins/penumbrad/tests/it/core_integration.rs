@@ -1532,7 +1532,10 @@ impl StateDomain for DeployDomain {
 }
 
 impl EffectExecutor for DeployDomain {
+    type Context = ();
+
     fn execute_effect(
+        _ctx: std::sync::Arc<()>,
         effect: Self::Effect,
         cancel: CancellationToken,
     ) -> std::pin::Pin<

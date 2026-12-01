@@ -7,6 +7,7 @@
 
 pub mod attestation;
 pub mod env;
+pub mod storage;
 
 use crate::env::Environment;
 

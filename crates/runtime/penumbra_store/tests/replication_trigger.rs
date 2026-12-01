@@ -135,7 +135,10 @@ impl StateDomain for LedgerDomain {
 }
 
 impl EffectExecutor for LedgerDomain {
+    type Context = ();
+
     fn execute_effect(
+        _ctx: std::sync::Arc<()>,
         effect: String,
         _cancel: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> {
