@@ -16,6 +16,14 @@ tokio.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
+penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_demo = { path = "../../domains/penumbra_demo" }
+penumbra_lockdown = { path = "../../platform/penumbra_lockdown" }
+
+# 封鎖は取り消せないため子プロセスで検証する。libtest のワーカースレッドを避けるため harness を無効化（ADR-0043）
+[[test]]
+name = "kms_lockdown_render"
+harness = false
 
 [lints]
 workspace = true

@@ -50,22 +50,60 @@ pub enum KmsError {
     Store(#[from] StoreError),
 }
 
-/// KMS 出力と物理入力でミニアプリを全画面実行する。Q キーで終了する。
+/// 封鎖の前に開いておく KMS モードのデバイス（ADR-0043）。
+///
+/// DRM カードと libinput（udev のホットプラグ監視ソケットを含む）はスレッドを作らずに開けるので、
+/// `penumbrad` はこれを開いてからシステムコール封鎖をかけ、GPU ドライバの読み込みは封鎖後に行う。
+pub struct KmsDevices {
+    screen: KmsDisplay,
+    input: LibinputSource,
+}
+
+impl std::fmt::Debug for KmsDevices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KmsDevices")
+            .field("screen", &self.screen)
+            .field("input", &self.input)
+            .finish()
+    }
+}
+
+impl KmsDevices {
+    /// 出力先の DRM デバイスと物理入力を開く。スレッドは作らない。
+    ///
+    /// # Errors
+    /// ディスプレイまたは入力デバイスを開けない場合。
+    pub fn open(options: &KmsOptions) -> Result<Self, KmsError> {
+        let screen = match &options.card {
+            Some(card) => KmsDisplay::open(card),
+            None => KmsDisplay::open_first(),
+        }
+        .map_err(KmsError::Display)?;
+        let input = LibinputSource::open_seat(&options.seat).map_err(KmsError::Input)?;
+        Ok(Self { screen, input })
+    }
+
+    /// 例: `HDMI-A-1 1920x1080@60 on /dev/dri/card0`。
+    #[must_use]
+    pub fn mode_summary(&self) -> String {
+        self.screen.mode_summary()
+    }
+}
+
+/// 開いておいたデバイスでミニアプリを全画面実行する。Q キーで終了する。
 /// メインスレッド（Tokio `Runtime` 外）から呼び出すこと。
 ///
 /// # Errors
-/// ディスプレイ・入力デバイス・GPU の初期化や描画に失敗した場合。
+/// GPU の初期化や描画、ディスプレイ・入力デバイスの操作に失敗した場合。
 pub fn run_mini_app_kms(
     rt: &tokio::runtime::Runtime,
     signer: Option<Arc<dyn ApprovalSigner>>,
-    options: &KmsOptions,
+    devices: KmsDevices,
 ) -> Result<(), KmsError> {
-    let mut screen = match &options.card {
-        Some(card) => KmsDisplay::open(card),
-        None => KmsDisplay::open_first(),
-    }
-    .map_err(KmsError::Display)?;
-    let mut input = LibinputSource::open_seat(&options.seat).map_err(KmsError::Input)?;
+    let KmsDevices {
+        mut screen,
+        mut input,
+    } = devices;
     let compositor = rt.block_on(GpuCompositor::new_headless())?;
     info!(
         display = %screen.mode_summary(),
@@ -77,9 +115,8 @@ pub fn run_mini_app_kms(
         let _guard = rt.enter();
         MiniAppRuntime::spawn_demo(signer)
     };
-    let result = event_loop(rt, &mut screen, &mut input, compositor, runtime);
+    let (runtime, loop_result) = event_loop(rt, &mut screen, &mut input, compositor, runtime);
     // 描画ループの結果にかかわらずストアを止める
-    let (runtime, loop_result) = result;
     rt.block_on(async move {
         runtime.shutdown().await;
         let _ = store_handle.await;

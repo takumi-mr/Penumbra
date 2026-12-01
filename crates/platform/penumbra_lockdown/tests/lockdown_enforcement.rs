@@ -51,6 +51,10 @@ mod linux {
             multithreaded_process_is_rejected,
         ),
         ("off_mode_applies_nothing", off_mode_applies_nothing),
+        (
+            "display_session_allows_drivers_but_not_user_data",
+            display_session_allows_drivers_but_not_user_data,
+        ),
     ];
 
     pub(super) fn main() {
@@ -252,5 +256,31 @@ mod linux {
         assert_eq!(report.seccomp, SeccompState::Disabled);
         std::fs::read_to_string("/etc/passwd").expect("fs accessible");
         assert!(Command::new("/bin/true").status().expect("exec").success());
+    }
+
+    fn display_session_allows_drivers_but_not_user_data(_dir: &Path) {
+        apply_ok(&LockdownPolicy::display_session(LockdownMode::BestEffort));
+
+        // GPU ドライバの読み込みに必要な場所は読める
+        std::fs::read_dir("/usr/lib").expect("list /usr/lib");
+        std::fs::read_dir("/sys/class").expect("list /sys/class");
+        if Path::new("/etc/ld.so.cache").exists() {
+            std::fs::read("/etc/ld.so.cache").expect("read ld.so.cache");
+        }
+        // それ以外の /etc・/proc・一時ディレクトリ・/dev の他のノードは読めない
+        assert_denied(std::fs::read_to_string("/etc/passwd"), "read /etc/passwd");
+        assert_denied(
+            std::fs::read("/proc/self/environ"),
+            "read /proc/self/environ",
+        );
+        assert_denied(std::fs::read_dir(std::env::temp_dir()), "list the temp dir");
+        assert_denied(std::fs::File::open("/dev/null"), "open /dev/null");
+        // 読み取り専用の場所には書けない
+        assert_denied(
+            std::fs::write("/sys/penumbra-test", "x"),
+            "write under /sys",
+        );
+        // seccomp も同じ拒否リスト
+        assert_eperm(Command::new("/bin/true").status(), "exec /bin/true");
     }
 }

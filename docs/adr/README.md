@@ -49,3 +49,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0040](0040-host-syscall-lockdown-with-landlock-and-seccomp.md) | Host syscall lockdown with Landlock and a seccomp denylist | Accepted |
 | [0041](0041-hardware-attested-approval-of-irreversible-commits.md) | Require a device signature to commit irreversible effects, with a HAL crate for signers | Accepted |
 | [0042](0042-drm-kms-output-and-libinput-physical-input.md) | DRM/KMS output by CPU copy and libinput physical input in the HAL | Accepted |
+| [0043](0043-syscall-lockdown-for-the-kms-session.md) | Syscall lockdown for the DRM/KMS session | Accepted |

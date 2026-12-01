@@ -43,15 +43,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let worker_threads = std::thread::available_parallelism().map_or(1, usize::from);
     let is_mini_app = args.iter().any(|a| a == "--mini-app");
     let is_kms = args.iter().any(|a| a == "--kms");
+
+    // KMS モードの表示・入力デバイスは封鎖の前に開く（スレッドは作らない、ADR-0043）
+    let kms_devices = if is_kms {
+        match open_kms_devices(&args) {
+            Ok(devices) => Some(devices),
+            Err(e) => {
+                eprintln!("penumbrad: --kms: {e}");
+                std::process::exit(2);
+            }
+        }
+    } else {
+        None
+    };
+
     if is_mini_app {
         // ウィンドウモードは GPU ドライバ・X11 / Wayland を使うため封鎖対象外
         warn!("syscall lockdown is not applied in --mini-app (windowed) mode");
-    } else if is_kms {
-        // KMS モードはデバイスとドライバのパスを許可する専用ポリシーが必要（後続 PR）
-        warn!("syscall lockdown is not yet applied in --kms mode");
     } else {
-        // tokio ランタイム（ワーカースレッド）を作る前に適用する必要がある
-        if let Err(e) = lockdown_mode(&args).and_then(apply_lockdown) {
+        // tokio ランタイム（ワーカースレッド）と GPU ドライバの読み込みより前に適用する必要がある。
+        // KMS モードはデバイスと GPU ドライバのパスだけを許可し、それ以外はファイルアクセス全面禁止。
+        let policy = if is_kms {
+            LockdownPolicy::display_session
+        } else {
+            LockdownPolicy::deny_all_filesystem
+        };
+        if let Err(e) = lockdown_mode(&args).and_then(|mode| apply_lockdown(&policy(mode))) {
             eprintln!("penumbrad: {e}");
             std::process::exit(2);
         }
@@ -74,8 +91,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         run_mini_app_window(&rt, signer)?;
         return Ok(());
     }
-    if is_kms {
-        return run_kms(&rt, signer, &args);
+    if let Some(devices) = kms_devices {
+        return run_kms(&rt, signer, devices);
     }
 
     rt.block_on(async move {
@@ -116,23 +133,40 @@ fn lockdown_mode(args: &[String]) -> Result<LockdownMode, LockdownError> {
     arg_value(args, "--lockdown").map_or(Ok(LockdownMode::default()), |m| m.parse())
 }
 
-/// `--dev-attestation` 指定時だけ、承認署名用のソフトウェア鍵を生成する（ADR-0041）。
-/// 本人確認を伴わない開発専用の鍵であり、ハードウェア署名器（TPM / Secure Enclave）が
-/// `penumbra_hal` に入るまでの代替。指定がなければ `Irreversible` な Effect は承認できない。
-/// DRM/KMS 全画面モード（ADR-0042）。`--kms-card <path>` で出力先、`--seat <name>` で
-/// libinput の udev seat を指定できる。
+/// DRM/KMS 全画面モードの表示・入力デバイス（ADR-0042）。Linux 以外では値を作れない。
 #[cfg(target_os = "linux")]
-fn run_kms(
-    rt: &tokio::runtime::Runtime,
-    signer: Option<Arc<dyn ApprovalSigner>>,
-    args: &[String],
-) -> Result<(), Box<dyn std::error::Error>> {
+type KmsDevices = penumbra_shell::kms::KmsDevices;
+#[cfg(not(target_os = "linux"))]
+#[derive(Debug, Clone, Copy)]
+enum KmsDevices {}
+
+/// `--kms-card <path>` で出力先、`--seat <name>` で libinput の udev seat を指定して
+/// KMS モードのデバイスを開く。封鎖の前に呼ぶ（ADR-0043）。
+#[cfg(target_os = "linux")]
+fn open_kms_devices(args: &[String]) -> Result<KmsDevices, String> {
     let options = penumbra_shell::kms::KmsOptions {
         card: arg_value(args, "--kms-card").map(std::path::PathBuf::from),
         seat: arg_value(args, "--seat").unwrap_or_else(|| "seat0".to_string()),
     };
+    let devices = KmsDevices::open(&options).map_err(|e| e.to_string())?;
+    info!(display = %devices.mode_summary(), "KMS devices opened");
+    Ok(devices)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_kms_devices(_args: &[String]) -> Result<KmsDevices, String> {
+    Err("DRM/KMS output with libinput is only available on Linux".to_string())
+}
+
+/// DRM/KMS 全画面モード（ADR-0042）を、開いておいたデバイスで実行する。
+#[cfg(target_os = "linux")]
+fn run_kms(
+    rt: &tokio::runtime::Runtime,
+    signer: Option<Arc<dyn ApprovalSigner>>,
+    devices: KmsDevices,
+) -> Result<(), Box<dyn std::error::Error>> {
     // Debug 表記ではなく原因の説明を表示する
-    penumbra_shell::kms::run_mini_app_kms(rt, signer, &options)
+    penumbra_shell::kms::run_mini_app_kms(rt, signer, devices)
         .map_err(|e| format!("--kms: {e}").into())
 }
 
@@ -140,11 +174,14 @@ fn run_kms(
 fn run_kms(
     _rt: &tokio::runtime::Runtime,
     _signer: Option<Arc<dyn ApprovalSigner>>,
-    _args: &[String],
+    devices: KmsDevices,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    Err("--kms (DRM/KMS output with libinput) is only available on Linux".into())
+    match devices {}
 }
 
+/// `--dev-attestation` 指定時だけ、承認署名用のソフトウェア鍵を生成する（ADR-0041）。
+/// 本人確認を伴わない開発専用の鍵であり、ハードウェア署名器（TPM / Secure Enclave）が
+/// `penumbra_hal` に入るまでの代替。指定がなければ `Irreversible` な Effect は承認できない。
 fn dev_signer(args: &[String]) -> Result<Option<Arc<dyn ApprovalSigner>>, String> {
     if !args.iter().any(|a| a == "--dev-attestation") {
         info!(
@@ -175,11 +212,12 @@ fn store_config(approver: &str, signer: Option<&Arc<dyn ApprovalSigner>>) -> Sto
     }
 }
 
-/// ヘッドレスモードのプロセスを封鎖する。ランタイムは起動後にファイルを使わないため、
-/// ファイルシステムアクセスは全面禁止とする。
-fn apply_lockdown(mode: LockdownMode) -> Result<(), LockdownError> {
-    let report = penumbra_lockdown::apply(&LockdownPolicy::deny_all_filesystem(mode))?;
-    match mode {
+/// プロセスを封鎖する。ヘッドレスモードはファイルシステムアクセス全面禁止
+/// （`deny_all_filesystem`）、KMS モードはデバイスと GPU ドライバのパスだけを許可する
+/// （`display_session`、ADR-0043）。
+fn apply_lockdown(policy: &LockdownPolicy) -> Result<(), LockdownError> {
+    let report = penumbra_lockdown::apply(policy)?;
+    match policy.mode {
         LockdownMode::Off => warn!("syscall lockdown disabled (--no-lockdown)"),
         _ if report.is_fully_enforced() => info!(%report, "syscall lockdown enforced"),
         _ => warn!(%report, "syscall lockdown only partially enforced on this host"),

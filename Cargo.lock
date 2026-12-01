@@ -2187,7 +2187,10 @@ dependencies = [
 name = "penumbra_compositor"
 version = "0.1.0"
 dependencies = [
+ "penumbra_capability",
  "penumbra_core",
+ "penumbra_demo",
+ "penumbra_lockdown",
  "penumbra_scene",
  "penumbra_store",
  "serde",
