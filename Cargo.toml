@@ -62,6 +62,9 @@ seccompiler = "0.5"
 libc = "0.2"
 rustix = "1"
 getrandom = "0.2"
+drm = "0.15"
+input = "0.10"
+evdev = "0.13"
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 
 [workspace.lints.rust]

@@ -49,9 +49,9 @@ Penumbra/
 │   ├── console/penumbra_console/      # ループバック限定の対話型承認コンソール
 │   ├── ui/penumbra_scene/             # Taffy レイアウト・ヒットテスト・Scene IR（GPU 非依存）
 │   ├── ui/penumbra_compositor/        # wgpu 3 レイヤーコンポジタ・WGSL・フレームスナップショット
-│   ├── ui/penumbra_shell/             # winit ウィンドウシェル（ミニアプリ・Secure Chrome クリック承認）
+│   ├── ui/penumbra_shell/             # OS シェル（ミニアプリ・Secure Chrome 承認。winit ウィンドウ / DRM/KMS 全画面）
 │   ├── platform/penumbra_lockdown/    # ホストシステムコール封鎖（Landlock・seccomp-bpf 拒否リスト、ADR-0040）
-│   ├── hal/penumbra_hal/              # 最小 HAL：承認署名デバイス（現在は開発用ソフトウェア鍵、ADR-0041）
+│   ├── hal/penumbra_hal/              # 最小 HAL：承認署名デバイス（ADR-0041）・DRM/KMS 出力・libinput 物理入力（ADR-0042）
 │   └── os_ui_macros/                  # Dual Projection Procedural Macro
 └── bins/
     └── penumbrad/                     # 統合バイナリ（ブートデモ・--mcp-stdio・承認コンソール・ミニアプリ）
@@ -91,6 +91,17 @@ task mcp
 ```
 
 JSON-RPC 2.0（NDJSON）で `initialize` / `tools/list` / `tools/call` / `resources/list` / `resources/read` を受け付けます。
+
+### DRM/KMS 全画面モード（Linux）
+
+X11 / Wayland を使わず、コンポジタの出力を KMS で直接表示し、マウス・キーボードの物理入力（libinput）だけを人間の操作として受け付けます（[ADR-0042](docs/adr/0042-drm-kms-output-and-libinput-physical-input.md)）。表示サーバーの動いていない仮想コンソール（Ctrl+Alt+F3 など）から root で起動します。
+
+```bash
+sudo ./target/debug/penumbrad --kms --dev-attestation              # 出力先は自動選択
+sudo ./target/debug/penumbrad --kms --kms-card /dev/dri/card1      # 出力先を指定
+```
+
+操作：マウスで UI をクリック、`A` AI 下書き、`P` AI 公開、`Y` / `Enter` 承認、`N` / `Esc` 却下、`Q` 終了。Linux でビルドするには `libinput-dev` と `libudev-dev` が必要です（`sudo apt-get install libinput-dev libudev-dev`）。
 
 ### 不可逆操作の承認署名
 

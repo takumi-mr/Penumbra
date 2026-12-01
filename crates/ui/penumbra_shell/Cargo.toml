@@ -1,6 +1,6 @@
 [package]
 name = "penumbra_shell"
-description = "winit window shell: interactive mini-app with Secure Chrome click approval."
+description = "OS shell: interactive mini-app with Secure Chrome approval, in a winit window or full-screen on DRM/KMS with libinput."
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -13,6 +13,8 @@ penumbra_store = { path = "../../runtime/penumbra_store" }
 penumbra_scene = { path = "../penumbra_scene" }
 penumbra_compositor = { path = "../penumbra_compositor" }
 penumbra_demo = { path = "../../domains/penumbra_demo" }
+penumbra_hal = { path = "../../hal/penumbra_hal" }
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 wgpu.workspace = true
