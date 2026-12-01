@@ -493,12 +493,7 @@ async fn disk_effects_fail_without_a_storage_capability() {
 async fn mount_outside_the_granted_directory_is_rejected() {
     let granted = TempDir::new();
     let other = TempDir::new();
-    std::fs::write(
-        other.path().join("secret.txt"),
-        "s
-",
-    )
-    .unwrap();
+    std::fs::write(other.path().join("secret.txt"), "s\n").unwrap();
     let storage: Arc<dyn TreeStorage> =
         Arc::new(HostDirectoryStorage::new(granted.path()).expect("grant dir"));
     let mut h = Harness::boot_with(VfsContext::with_storage(storage));

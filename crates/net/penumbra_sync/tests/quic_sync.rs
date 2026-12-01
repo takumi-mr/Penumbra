@@ -599,12 +599,7 @@ async fn the_vfs_replicates_with_file_contents() {
     let dir = std::env::temp_dir().join(format!("penumbra-sync-vfs-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let dir = std::fs::canonicalize(&dir).expect("canonical");
-    std::fs::write(
-        dir.join("disk.txt"),
-        "from disk
-",
-    )
-    .expect("seed file");
+    std::fs::write(dir.join("disk.txt"), "from disk\n").expect("seed file");
     let storage = penumbra_hal::storage::HostDirectoryStorage::new(&dir).expect("grant");
     let edge_store = OsCoreStore::<VfsDomain>::spawn_with_context(
         Arc::new(CapabilityAuthority::new_ephemeral(
@@ -654,11 +649,7 @@ async fn the_vfs_replicates_with_file_contents() {
     edge_store
         .dispatch_human(
             "alice",
-            vfs_write(
-                "before.txt",
-                "written before connecting
-",
-            ),
+            vfs_write("before.txt", "written before connecting\n"),
         )
         .await
         .expect("write");
@@ -685,29 +676,19 @@ async fn the_vfs_replicates_with_file_contents() {
     vfs_converged(&edge_store, &cloud_store).await;
     assert_eq!(
         cloud_store.snapshot().main_state.content("before.txt"),
-        Some(
-            "written before connecting
-"
-        )
+        Some("written before connecting\n")
     );
 
     assert_eq!(
         cloud_store.snapshot().main_state.content("disk.txt"),
-        Some(
-            "from disk
-"
-        )
+        Some("from disk\n")
     );
 
     // 接続後：書き込み（複製ログの Action）とディスクへの書き出し（複製ログの Effect の結果）
     edge_store
         .dispatch_human(
             "alice",
-            vfs_write(
-                "after.txt",
-                "written after connecting
-",
-            ),
+            vfs_write("after.txt", "written after connecting\n"),
         )
         .await
         .expect("write");
@@ -729,30 +710,19 @@ async fn the_vfs_replicates_with_file_contents() {
     vfs_converged(&edge_store, &cloud_store).await;
     assert_eq!(
         std::fs::read_to_string(dir.join("after.txt")).expect("flushed"),
-        "written after connecting
-"
+        "written after connecting\n"
     );
 
     // 再同期のスナップショットでも内容が保たれる
     cloud.request_resync("test").await.expect("resync");
     edge_store
-        .dispatch_human(
-            "alice",
-            vfs_write(
-                "after-resync.txt",
-                "x
-",
-            ),
-        )
+        .dispatch_human("alice", vfs_write("after-resync.txt", "x\n"))
         .await
         .expect("write");
     vfs_converged(&edge_store, &cloud_store).await;
     assert_eq!(
         cloud_store.snapshot().main_state.content("disk.txt"),
-        Some(
-            "from disk
-"
-        )
+        Some("from disk\n")
     );
 
     cloud.close().await;
