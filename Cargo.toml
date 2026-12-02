@@ -18,6 +18,7 @@ members = [
     "crates/ui/penumbra_shell",
     "crates/sandbox/penumbra_sandbox",
     "crates/sandbox/penumbra_guest_abi",
+    "crates/sandbox/penumbra_guest_agent",
     "crates/sandbox/penumbra_microvm",
     "crates/sandbox/penumbra_vmm_firecracker",
     "crates/sandbox/penumbra_wasm",
@@ -71,6 +72,7 @@ landlock = "0.4"
 seccompiler = "0.5"
 libc = "0.2"
 rustix = "1"
+vsock = "0.5"
 getrandom = "0.2"
 memmap2 = "0.9.12"
 drm = "0.15"

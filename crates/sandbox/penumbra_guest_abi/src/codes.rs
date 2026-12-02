@@ -1,7 +1,5 @@
 //! Error codes of the guest ABI. They are the same on every tier.
 
-use penumbra_core::runtime_model::StoreError;
-
 pub const HOST_RC_OK: i32 = 0;
 pub const HOST_RC_AWAITING_APPROVAL: i32 = 1;
 pub const HOST_RC_MEMORY_OOB: i32 = -1;
@@ -13,8 +11,10 @@ pub const HOST_RC_INTERNAL_ERROR: i32 = -5;
 pub const HOST_RC_UNKNOWN_METHOD: i32 = -6;
 
 /// Maps a store error to the code returned to the guest.
+#[cfg(feature = "host")]
 #[must_use]
-pub fn store_error_code(err: &StoreError) -> i32 {
+pub fn store_error_code(err: &penumbra_core::runtime_model::StoreError) -> i32 {
+    use penumbra_core::runtime_model::StoreError;
     match err {
         StoreError::CapabilityDenied(_) => HOST_RC_CAPABILITY_DENIED,
         StoreError::GuardFailed(_) => HOST_RC_GUARD_FAILED,

@@ -44,5 +44,18 @@ ln -sf ~/fc/img/ubuntu-24.04.squashfs rootfs.squashfs
 PENUMBRA_FIRECRACKER_DIR=~/fc/run cargo test -p penumbra_vmm_firecracker
 ```
 
+### The guest-agent tests
+
+`tests/workspace_vm.rs` boots a guest with no root disk: an initramfs whose `/init` is
+`penumbra_guest_agent`, which edits the host's VFS over vsock (ADR-0068). It also needs the
+agent, built for a static target:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build -p penumbra_guest_agent --target x86_64-unknown-linux-musl --release
+
+PENUMBRA_FIRECRACKER_DIR=~/fc/run PENUMBRA_GUEST_AGENT=target/x86_64-unknown-linux-musl/release/penumbra_guest_agent   cargo test -p penumbra_vmm_firecracker
+```
+
 The images are used only as test inputs and run inside the VM's isolation, but they are not
 verified by a signature: pin the hashes above, or build your own images.

@@ -19,6 +19,8 @@ penumbra_demo = { path = "../../domains/penumbra_demo" }
 penumbra_guest_abi = { path = "../penumbra_guest_abi" }
 penumbra_hal = { path = "../../hal/penumbra_hal", default-features = false }
 penumbra_store = { path = "../../runtime/penumbra_store" }
+penumbra_core = { path = "../../core/penumbra_core" }
+penumbra_vfs = { path = "../../domains/penumbra_vfs" }
 
 [lints]
 workspace = true

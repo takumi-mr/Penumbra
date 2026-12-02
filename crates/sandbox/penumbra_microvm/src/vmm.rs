@@ -28,8 +28,11 @@ pub struct VmConfig {
     pub memory_mib: u32,
     pub kernel: PathBuf,
     pub boot_args: String,
-    /// The disk the guest boots from. It is attached first.
-    pub root_disk: DiskSpec,
+    /// An initial RAM file system (a cpio archive) the guest boots into, if any.
+    pub initrd: Option<PathBuf>,
+    /// The disk the guest boots from, if any. It is attached first. A VM needs a root disk, an
+    /// initrd, or both.
+    pub root_disk: Option<DiskSpec>,
     /// Further disks, attached in order after the root disk.
     pub extra_disks: Vec<DiskSpec>,
     /// Whether the guest has a `virtio-vsock` device.

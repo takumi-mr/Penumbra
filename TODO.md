@@ -178,7 +178,9 @@
 - [x] `feat/guest-sdk-abi`: `penumbra_guest_abi`（共通の `McpGateway`・`ipc.capnp` の `Message` に載せたワイヤ形式・ホスト側の代理 `GuestProxy`・ゲスト SDK `GuestSdk`。Wasm の Component 経路は共通ゲートウェイを使う、[ADR-0066](docs/adr/0066-guest-abi-crate-and-wire-format.md)）
   - [ ] 残り: virtio-vsock のトランスポート（microVM 層と一緒に）、コアモジュール経路を共通ゲートウェイへ、ワイヤ形式のバージョン、ゲストイメージ向けの SDK の配布
 - [x] `feat/microvm-backend`: 外部 VMM（Firecracker）で microVM 層を実装。VMM に依存しない `Vmm` の IF と共通テスト（`penumbra_microvm`）、`MicroVmBackend`、プラットフォームクレート `penumbra_vmm_firecracker`。WSL の KVM で実 VM を起動し、vsock 越しのゲスト ABI で実ストアを操作するところまで確認（[ADR-0067](docs/adr/0067-microvm-tier-over-a-vmm-neutral-interface.md)）
-  - [ ] 残り: `penumbrad` への組み込み（Firecracker の起動は封鎖前か特権ランチャー、検出結果を `SandboxRegistry` に反映）、VFS の接続（書き込み可能なディスク／virtio-fs → `ShadowBranch`）、jailer、CI の KVM ランナー、純 Rust・safe な VMM への置き換え（共通テストを通すこと）、層ごとの起動スナップショット
+  - [ ] 残り: `penumbrad` への組み込み（Firecracker の起動は封鎖前か特権ランチャー、検出結果を `SandboxRegistry` に反映）、jailer、CI の KVM ランナー、純 Rust・safe な VMM への置き換え（共通テストを通すこと）、層ごとの起動スナップショット
+- [x] `feat/microvm-vfs`: microVM のゲストを VFS につなぐ。ゲスト内の作業コピーをゲスト ABI 経由で pull / push し、変更は 1 ファイルずつ Capability 検査を通って `ShadowBranch` に入る（`penumbra_guest_abi::workspace`、ゲスト側の静的エージェント `penumbra_guest_agent`、initramfs のみで起動、[ADR-0068](docs/adr/0068-vfs-working-copy-sync-for-microvm-guests.md)）。実 VM で確認
+  - [ ] 残り: ゲストで動く汎用ツール（コンパイラ・シェル）のイメージ、バイナリ・大きなツリー・増分同期、ゲストのネットワーク（L7 ゲートウェイ経由）
 - [ ] `feat/wasm-emulator-tier`: ハードウェア仮想化がない環境での OS 系処理の受け皿（Wasm 内の CPU エミュレータ、`research/linux-in-wasm` の方式 1）。遅さを明示し、配備によっては拒否
 - [ ] 層ごとの起動スナップショット（microVM のメモリの CoW 復元・Wasm の事前初期化）。層をまたいだ持ち運びはしない
 

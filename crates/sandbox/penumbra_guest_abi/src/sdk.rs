@@ -1,4 +1,4 @@
-use crate::gateway::{DispatchReply, GatewayError};
+use crate::types::{DispatchReply, GatewayError};
 use crate::wire::{Request, WireError, decode_dispatch_reply, decode_response, encode_request};
 use thiserror::Error;
 

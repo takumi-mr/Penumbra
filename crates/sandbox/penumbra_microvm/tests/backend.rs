@@ -356,14 +356,13 @@ async fn the_manifest_becomes_a_read_only_config_inside_the_image_store() {
     let created = fx.created.lock().expect("lock");
     let config = &created[0];
     assert_eq!(config.kernel, PathBuf::from("/images/vmlinux"));
-    assert_eq!(config.root_disk.path, PathBuf::from("/images/root.img"));
-    assert!(
-        config.root_disk.read_only,
-        "the guest's disks are read-only"
-    );
+    let root = config.root_disk.as_ref().expect("a root disk");
+    assert_eq!(root.path, PathBuf::from("/images/root.img"));
+    assert!(root.read_only, "the guest's disks are read-only");
+    assert!(config.initrd.is_none());
     assert_eq!(config.extra_disks.len(), 1);
     assert!(config.extra_disks[0].read_only);
-    assert_ne!(config.extra_disks[0].id, config.root_disk.id);
+    assert_ne!(config.extra_disks[0].id, root.id);
     assert!(config.vsock);
 }
 

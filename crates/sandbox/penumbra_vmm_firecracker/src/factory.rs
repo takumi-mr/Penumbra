@@ -77,8 +77,19 @@ fn validate(config: &VmConfig) -> Result<(), VmmError> {
             config.kernel.display()
         )));
     }
+    if config.root_disk.is_none() && config.initrd.is_none() {
+        return Err(invalid("a VM needs a root disk, an initrd, or both"));
+    }
+    if let Some(initrd) = &config.initrd {
+        if !is_file(initrd) {
+            return Err(invalid(format!(
+                "initrd {} is not a file",
+                initrd.display()
+            )));
+        }
+    }
     let mut ids: Vec<&str> = Vec::new();
-    for disk in std::iter::once(&config.root_disk).chain(&config.extra_disks) {
+    for disk in config.root_disk.iter().chain(&config.extra_disks) {
         if !valid_id(&disk.id) {
             return Err(invalid(format!("disk id '{}' is not allowed", disk.id)));
         }
@@ -202,21 +213,23 @@ impl VmmFactory for FirecrackerFactory {
                 json!({ "vcpu_count": config.vcpus, "mem_size_mib": config.memory_mib }),
             )
             .await?;
-            vm.configure(
-                "PUT",
-                "/boot-source".into(),
-                json!({
-                    "kernel_image_path": utf8(&config.kernel)?,
-                    "boot_args": config.boot_args,
-                }),
-            )
-            .await?;
-            vm.configure(
-                "PUT",
-                format!("/drives/{}", config.root_disk.id),
-                drive_body(&config.root_disk, true)?,
-            )
-            .await?;
+            let mut boot_source = json!({
+                "kernel_image_path": utf8(&config.kernel)?,
+                "boot_args": config.boot_args,
+            });
+            if let Some(initrd) = &config.initrd {
+                boot_source["initrd_path"] = json!(utf8(initrd)?);
+            }
+            vm.configure("PUT", "/boot-source".into(), boot_source)
+                .await?;
+            if let Some(root) = &config.root_disk {
+                vm.configure(
+                    "PUT",
+                    format!("/drives/{}", root.id),
+                    drive_body(root, true)?,
+                )
+                .await?;
+            }
             for disk in &config.extra_disks {
                 vm.configure(
                     "PUT",
