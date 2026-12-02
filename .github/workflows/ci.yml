@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      markdown: ${{ steps.filter.outputs.markdown }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,6 +37,7 @@ jobs:
             BEFORE="${{ github.event.before }}"
             if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
               echo "rust=true" >> "$GITHUB_OUTPUT"
+              echo "markdown=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             CHANGED=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
@@ -44,12 +46,35 @@ jobs:
           echo "Changed files:"
           echo "$CHANGED"
 
-          NON_DOCS=$(echo "$CHANGED" | grep -Ev '^$|(\.md$)|(^docs/)' || true)
+          NON_DOCS=$(echo "$CHANGED" | grep -Ev '^$|(\.md$)|(^docs/)|^(\.prettierrc|\.prettierignore)$' || true)
           if [ -n "$NON_DOCS" ]; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else
             echo "rust=false" >> "$GITHUB_OUTPUT"
           fi
+
+          MD_CHANGED=$(echo "$CHANGED" | grep -E '(\.md$)|^(\.prettierrc|\.prettierignore|\.github/workflows/ci\.yml)$' || true)
+          if [ -n "$MD_CHANGED" ]; then
+            echo "markdown=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "markdown=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  fmt-md:
+    name: Markdown Format Check
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - if: needs.changes.outputs.markdown != 'true'
+        run: echo "No Markdown changes detected; skipping Markdown Format Check."
+      - if: needs.changes.outputs.markdown == 'true'
+        uses: actions/checkout@v4
+      - if: needs.changes.outputs.markdown == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - if: needs.changes.outputs.markdown == 'true'
+        run: npx --yes prettier@3 --check "**/*.md"
 
   fmt:
     name: Format Check

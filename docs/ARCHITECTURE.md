@@ -58,35 +58,35 @@ OsCoreStore（単一イベントループ）
 
 ## クレート構成（現在の実装）
 
-| 階層 | クレート | 役割 |
-| :-- | :-- | :-- |
-| core | `penumbra_capability` | Macaroon `CapabilityToken`・縮小委譲・マニフェスト |
-| core | `penumbra_core` | `StateDomain` トレイト・HLC・`ShadowBranch`・`Snapshot`・`RiskPolicy`・Merkle 差分・競合解決 |
-| core | `penumbra_sys_abi` | OS への唯一の安全な境界（`no_std` + `alloc`・依存ゼロ、[ADR-0047](adr/0047-os-system-abi-boundary.md) / [ADR-0055](adr/0055-sys-abi-crate-and-host-backend.md)） |
-| runtime | `penumbra_store` | `OsCoreStore`・`EffectExecutor`・自動リベース・`TenantRegistry`（[ADR-0039](adr/0039-tenant-registry-for-per-user-store-isolation.md)）・Saga（#61） |
-| domains | `penumbra_vfs` | VFS CoW オーバーレイ・3 方向 AST マージ（[ADR-0058](adr/0058-ast-semantic-merge-with-tree-sitter.md)）・到達不能 blob GC |
-| domains | `penumbra_demo` | リファレンスドメイン（WorkspaceDomain） |
-| sandbox | `penumbra_sandbox` | `SandboxBackend` 抽象化（[ADR-0064](adr/0064-sandbox-backend-trait-and-pure-wasm-tier.md)） |
-| sandbox | `penumbra_wasm` | Wasmtime・Fuel 制限・Capability 封じ込め・Component Model |
-| sandbox | `penumbra_microvm` | VMM 非依存の microVM ティア（[ADR-0067](adr/0067-microvm-tier-over-a-vmm-neutral-interface.md)） |
-| sandbox | `penumbra_vmm_firecracker` | Firecracker VMM 実装 |
-| sandbox | `penumbra_guest_abi` | ティア非依存ゲスト ABI・Cap'n Proto ワイヤー（[ADR-0066](adr/0066-guest-abi-crate-and-wire-format.md)） |
-| sandbox | `penumbra_guest_agent` | ゲスト内エージェント・VFS 作業コピー同期（[ADR-0068](adr/0068-vfs-working-copy-sync-for-microvm-guests.md)） |
-| mcp | `penumbra_mcp` | JSON-RPC 2.0 MCP ルーター・動的ツールフィルタリング・SLM オフロード（#60） |
-| net | `penumbra_net` | Semantic L7 Gateway（TLS 終端・メソッド/引数単位の Capability 検証・`.proto`→MCP） |
-| net | `penumbra_sync` | QUIC 3 ストリームの `StateSyncService`・Protobuf・ピン留め相互 TLS（[ADR-0045](adr/0045-quic-state-sync-service.md)） |
-| net | `penumbra_transport` | トランスポート Capability（[ADR-0050](adr/0050-transport-capability-crates.md)） |
-| ipc | `penumbra_ipc` | 共有メモリリング上のゼロコピー IPC（[ADR-0054](adr/0054-zero-copy-ipc-with-capnp-on-a-shared-ring.md)） |
-| ipc | `penumbra_ipc_codegen` | Cap'n Proto 生成ツール（`task ipc-codegen`） |
-| console | `penumbra_console` | ループバック限定の対話型承認コンソール |
-| ui | `penumbra_scene` | Taffy レイアウト・ヒットテスト・Scene IR |
-| ui | `penumbra_compositor` | wgpu 3 レイヤーコンポジタ・WGSL・フレームスナップショット |
-| ui | `penumbra_shell` | OS シェル（ミニアプリ・winit / DRM-KMS 全画面） |
-| macros | `os_ui_macros` | `#[ui_component]` と Dual Projection のコード生成 |
-| platform | `penumbra_lockdown` | Landlock + seccomp-bpf 封鎖（[ADR-0040](adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)） |
-| hal | `penumbra_hal` | 最小 HAL：署名デバイス・DRM/KMS・evdev・`sys_abi` ホスト実装 |
-| hal | `penumbra_hal_net` | ホストネットワーク（TCP・QUIC 用 UDP） |
-| bins | `penumbrad` | 統合バイナリ（デモ・MCP stdio・承認コンソール・同期・KMS） |
+| 階層     | クレート                   | 役割                                                                                                                                                             |
+| :------- | :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| core     | `penumbra_capability`      | Macaroon `CapabilityToken`・縮小委譲・マニフェスト                                                                                                               |
+| core     | `penumbra_core`            | `StateDomain` トレイト・HLC・`ShadowBranch`・`Snapshot`・`RiskPolicy`・Merkle 差分・競合解決                                                                     |
+| core     | `penumbra_sys_abi`         | OS への唯一の安全な境界（`no_std` + `alloc`・依存ゼロ、[ADR-0047](adr/0047-os-system-abi-boundary.md) / [ADR-0055](adr/0055-sys-abi-crate-and-host-backend.md)） |
+| runtime  | `penumbra_store`           | `OsCoreStore`・`EffectExecutor`・自動リベース・`TenantRegistry`（[ADR-0039](adr/0039-tenant-registry-for-per-user-store-isolation.md)）・Saga（#61）             |
+| domains  | `penumbra_vfs`             | VFS CoW オーバーレイ・3 方向 AST マージ（[ADR-0058](adr/0058-ast-semantic-merge-with-tree-sitter.md)）・到達不能 blob GC                                         |
+| domains  | `penumbra_demo`            | リファレンスドメイン（WorkspaceDomain）                                                                                                                          |
+| sandbox  | `penumbra_sandbox`         | `SandboxBackend` 抽象化（[ADR-0064](adr/0064-sandbox-backend-trait-and-pure-wasm-tier.md)）                                                                      |
+| sandbox  | `penumbra_wasm`            | Wasmtime・Fuel 制限・Capability 封じ込め・Component Model                                                                                                        |
+| sandbox  | `penumbra_microvm`         | VMM 非依存の microVM ティア（[ADR-0067](adr/0067-microvm-tier-over-a-vmm-neutral-interface.md)）                                                                 |
+| sandbox  | `penumbra_vmm_firecracker` | Firecracker VMM 実装                                                                                                                                             |
+| sandbox  | `penumbra_guest_abi`       | ティア非依存ゲスト ABI・Cap'n Proto ワイヤー（[ADR-0066](adr/0066-guest-abi-crate-and-wire-format.md)）                                                          |
+| sandbox  | `penumbra_guest_agent`     | ゲスト内エージェント・VFS 作業コピー同期（[ADR-0068](adr/0068-vfs-working-copy-sync-for-microvm-guests.md)）                                                     |
+| mcp      | `penumbra_mcp`             | JSON-RPC 2.0 MCP ルーター・動的ツールフィルタリング・SLM オフロード（#60）                                                                                       |
+| net      | `penumbra_net`             | Semantic L7 Gateway（TLS 終端・メソッド/引数単位の Capability 検証・`.proto`→MCP）                                                                               |
+| net      | `penumbra_sync`            | QUIC 3 ストリームの `StateSyncService`・Protobuf・ピン留め相互 TLS（[ADR-0045](adr/0045-quic-state-sync-service.md)）                                            |
+| net      | `penumbra_transport`       | トランスポート Capability（[ADR-0050](adr/0050-transport-capability-crates.md)）                                                                                 |
+| ipc      | `penumbra_ipc`             | 共有メモリリング上のゼロコピー IPC（[ADR-0054](adr/0054-zero-copy-ipc-with-capnp-on-a-shared-ring.md)）                                                          |
+| ipc      | `penumbra_ipc_codegen`     | Cap'n Proto 生成ツール（`task ipc-codegen`）                                                                                                                     |
+| console  | `penumbra_console`         | ループバック限定の対話型承認コンソール                                                                                                                           |
+| ui       | `penumbra_scene`           | Taffy レイアウト・ヒットテスト・Scene IR                                                                                                                         |
+| ui       | `penumbra_compositor`      | wgpu 3 レイヤーコンポジタ・WGSL・フレームスナップショット                                                                                                        |
+| ui       | `penumbra_shell`           | OS シェル（ミニアプリ・winit / DRM-KMS 全画面）                                                                                                                  |
+| macros   | `os_ui_macros`             | `#[ui_component]` と Dual Projection のコード生成                                                                                                                |
+| platform | `penumbra_lockdown`        | Landlock + seccomp-bpf 封鎖（[ADR-0040](adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)）                                                           |
+| hal      | `penumbra_hal`             | 最小 HAL：署名デバイス・DRM/KMS・evdev・`sys_abi` ホスト実装                                                                                                     |
+| hal      | `penumbra_hal_net`         | ホストネットワーク（TCP・QUIC 用 UDP）                                                                                                                           |
+| bins     | `penumbrad`                | 統合バイナリ（デモ・MCP stdio・承認コンソール・同期・KMS）                                                                                                       |
 
 依存の方向は上の表の階層に従い、OS バインディング（`libc`・`rustix`・`windows` 等）を持てるのはプラットフォームのクレート（`penumbra_hal`・`penumbra_hal_net`・`penumbra_lockdown`・`penumbra_vmm_firecracker`・`penumbra_guest_agent`）だけです。`task core-purity` と CI がこれを検証します。ホストのファイルシステム・ネットワーク・時計・乱数は、いずれも起動時に渡された Capability 経由でのみ使えます（[ADR-0049](adr/0049-storage-capability-and-effect-context.md) / [ADR-0050](adr/0050-transport-capability-crates.md) / [ADR-0048](adr/0048-injected-clock-and-entropy.md)）。
 
@@ -98,10 +98,10 @@ OsCoreStore（単一イベントループ）
 
 副作用は 3 段階に分類され、それぞれ挙動が変わります。
 
-| レベル | 例 | 挙動 |
-| :-- | :-- | :-- |
-| `ReadOnly` | 検索・状態取得 | Capability 検証後、即実行 |
-| `Reversible` | テキスト編集・仮書込 | `ShadowBranch` に隔離・差分ハイライト表示 |
+| レベル         | 例                       | 挙動                                                                                                              |
+| :------------- | :----------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| `ReadOnly`     | 検索・状態取得           | Capability 検証後、即実行                                                                                         |
+| `Reversible`   | テキスト編集・仮書込     | `ShadowBranch` に隔離・差分ハイライト表示                                                                         |
 | `Irreversible` | 決済・公開・本番デプロイ | 実行停止・凍結 → `Secure Chrome` で人間承認（[ADR-0002](adr/0002-side-effect-levels-and-human-approval-gate.md)） |
 
 ### 状態とトランザクション（`penumbra_core` / `penumbra_store`）
@@ -139,14 +139,14 @@ MCP ルーターは現在アクティブな Capability に紐づくツールス�
 
 ## ロードマップ（Milestone 0〜5）
 
-| Milestone | 内容 | 状態 |
-| :-- | :-- | :-- |
-| 0 | 開発基盤（CI・Miri・`unsafe` 禁止・release-please） | 完了 |
-| 1 | ヘッドレス MCP コア & サンドボックス | コア基盤完了、拡張タスク進行中 |
-| 2 | `#[ui_component]` + Taffy + wgpu 3 レイヤーコンポジタ | 進行中 |
-| 3 | 最小 Linux カーネル上の PID 1 専用 OS シェル | 進行中（Nix イメージ・QEMU 検証済み、[ADR-0046](adr/0046-pid1-image-with-nix.md)） |
-| 4 | QUIC 分散同期 & クラウドオフロード | 実装済み（ADR-0044/0045/0051/0052/0062） |
-| 5 | Capability マイクロカーネル化（POSIX 完全廃止） | 未着手（[ADR-0047](adr/0047-os-system-abi-boundary.md) が差し替え境界を定義） |
+| Milestone | 内容                                                  | 状態                                                                               |
+| :-------- | :---------------------------------------------------- | :--------------------------------------------------------------------------------- |
+| 0         | 開発基盤（CI・Miri・`unsafe` 禁止・release-please）   | 完了                                                                               |
+| 1         | ヘッドレス MCP コア & サンドボックス                  | コア基盤完了、拡張タスク進行中                                                     |
+| 2         | `#[ui_component]` + Taffy + wgpu 3 レイヤーコンポジタ | 進行中                                                                             |
+| 3         | 最小 Linux カーネル上の PID 1 専用 OS シェル          | 進行中（Nix イメージ・QEMU 検証済み、[ADR-0046](adr/0046-pid1-image-with-nix.md)） |
+| 4         | QUIC 分散同期 & クラウドオフロード                    | 実装済み（ADR-0044/0045/0051/0052/0062）                                           |
+| 5         | Capability マイクロカーネル化（POSIX 完全廃止）       | 未着手（[ADR-0047](adr/0047-os-system-abi-boundary.md) が差し替え境界を定義）      |
 
 進捗の詳細は [TODO.md](../TODO.md) を参照してください。
 

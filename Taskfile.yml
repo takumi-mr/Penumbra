@@ -11,6 +11,16 @@ tasks:
     cmds:
       - cargo fmt --all -- --check
 
+  fmt-md:
+    desc: Format Markdown files with Prettier (excludes immutable ADRs and generated files)
+    cmds:
+      - npx --yes prettier@3 --write "**/*.md"
+
+  fmt-md-check:
+    desc: Check Markdown formatting with Prettier without modifying files
+    cmds:
+      - npx --yes prettier@3 --check "**/*.md"
+
   lint:
     desc: Run Clippy with strict workspace lints (warnings denied, unsafe_code forbidden)
     cmds:

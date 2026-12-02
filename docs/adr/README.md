@@ -86,3 +86,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0077](0077-multi-language-and-block-ast-merge.md) | Multi-language Tree-sitter grammars (TOML, JSON, Markdown) and intra-function block merging in the VFS | Accepted |
 | [0078](0078-sandbox-spec-handles-wire-version-and-daemon-registry.md) | Sandbox attachment handles, guest ABI wire version 1, unified Wasm gateway, and `SandboxRegistry` in `penumbrad` | Accepted |
 | [0079](0079-binary-safe-vfs-merkle-tree.md) | Binary-safe VFS with a SHA-256 Merkle directory tree | Accepted |
+| [0080](0080-prettier-for-markdown-formatting.md) | Format Markdown documentation with Prettier in local tasks and CI | Accepted |
