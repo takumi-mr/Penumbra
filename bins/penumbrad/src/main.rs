@@ -80,6 +80,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let is_mini_app = args.iter().any(|a| a == "--mini-app");
     let is_kms = args.iter().any(|a| a == "--kms");
 
+    // ハードウェア仮想化の有無（microVM 層、ADR-0060 / ADR-0065）。封鎖後は /dev/kvm を開けないため、
+    // 封鎖の前に検出し、開いたデバイスをホストが保持する。
+    let hypervisor = penumbra_hal::hypervisor::probe();
+    match &hypervisor.status {
+        penumbra_hal::hypervisor::HypervisorStatus::Available(kind) => {
+            info!(%kind, "hardware virtualization available");
+        }
+        penumbra_hal::hypervisor::HypervisorStatus::Unavailable { reason } => {
+            warn!(%reason, "hardware virtualization unavailable; the microVM sandbox tier is off");
+        }
+    }
+    // デバイスはプロセスの終わりまで保持する（microVM 層ができたら渡す）
+    let hypervisor_device = hypervisor.device;
+    info!(
+        held = hypervisor_device.is_some(),
+        "hypervisor device handle"
+    );
+
     // KMS モードの表示・入力デバイスは封鎖の前に開く（スレッドは作らない、ADR-0043）
     let kms_devices = if is_kms {
         match open_kms_devices(&args) {

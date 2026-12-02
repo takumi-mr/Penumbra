@@ -9,6 +9,7 @@
 //! - `display::KmsDisplay`: DRM/KMS ダムバッファへの全画面出力（Linux）。
 //! - `input::EvdevSource`: 純 Rust の evdev による物理入力（Linux、ADR-0056）。
 //! - `boot`: PID 1 の疑似ファイルシステムのマウントと電源オフ（Linux、ADR-0046）。
+//! - `hypervisor`: ハードウェア仮想化の検出と、開いたデバイスの Capability としての受け渡し（ADR-0065）。
 //! - `env`: OS の壁時計と乱数源（`Environment` の本番実装、ADR-0048）。
 //! - `storage::HostDirectoryStorage`: 許可したホストディレクトリだけを扱うストレージ（ADR-0049）。
 //! - `secret`: ノードの身元などの秘密を所有者だけが読めるファイルに保存する（ADR-0053）。
@@ -21,6 +22,7 @@
 pub mod boot;
 pub mod display;
 pub mod env;
+pub mod hypervisor;
 pub mod input;
 pub mod secret;
 pub mod signer;
