@@ -75,6 +75,8 @@ impl<D: StateDomain> SandboxBackend for PureWasmBackend<D> {
                 initial_branch,
                 limits,
                 entry,
+                vfs: _,
+                network: _,
             } = spec;
             let program = match image.format {
                 ImageFormat::WasmCoreModule => Program::Core {

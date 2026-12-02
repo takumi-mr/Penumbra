@@ -177,6 +177,11 @@ async fn run(fx: &Fixture, tool: &str, token: CapabilityToken) -> SandboxReport 
             initial_branch: None,
             limits: SandboxLimits { cpu_budget: 60_000 },
             entry: String::new(),
+            vfs: Some(penumbra_sandbox::VfsHandle {
+                mount_prefix: String::new(),
+                read_only: false,
+            }),
+            network: None,
         })
         .await
         .expect("start")

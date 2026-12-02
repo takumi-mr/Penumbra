@@ -150,3 +150,36 @@ fn registering_a_tier_again_replaces_the_earlier_backend() {
     assert_eq!(r.status().len(), 1);
     assert!(r.status()[0].availability.is_available());
 }
+
+#[test]
+fn unavailable_backend_reports_reason_in_registry_status() {
+    let mut r = SandboxRegistry::new();
+    r.register(Arc::new(penumbra_sandbox::UnavailableBackend::new(
+        SandboxTier::HardwareMicroVm,
+        "/dev/kvm not found",
+    )));
+    let rows = r.status();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].tier, SandboxTier::HardwareMicroVm);
+    assert_eq!(
+        rows[0].availability,
+        TierAvailability::Unavailable {
+            reason: "/dev/kvm not found".into(),
+        }
+    );
+    assert!(
+        r.select(WorkloadClass::OsClass, EmulationPolicy::Refuse)
+            .is_err()
+    );
+}
+
+#[test]
+fn vfs_and_network_handles_default_to_least_privilege() {
+    let vfs = penumbra_sandbox::VfsHandle::default();
+    assert!(vfs.read_only);
+    assert_eq!(vfs.mount_prefix, "");
+
+    let net = penumbra_sandbox::NetworkHandle::default();
+    assert_eq!(net.allowed_hosts, Vec::<String>::new());
+    assert!(net.gateway_id.is_none());
+}

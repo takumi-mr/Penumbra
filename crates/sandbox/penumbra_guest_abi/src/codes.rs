@@ -9,6 +9,8 @@ pub const HOST_RC_GUARD_FAILED: i32 = -4;
 pub const HOST_RC_INTERNAL_ERROR: i32 = -5;
 /// The request named a method the gateway does not have (wire transports only).
 pub const HOST_RC_UNKNOWN_METHOD: i32 = -6;
+/// The request carried a wire format version this host does not support.
+pub const HOST_RC_UNSUPPORTED_VERSION: i32 = -7;
 
 /// Maps a store error to the code returned to the guest.
 #[cfg(feature = "host")]
