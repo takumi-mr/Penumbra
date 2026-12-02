@@ -2329,6 +2329,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "penumbra_microvm"
+version = "0.1.0"
+dependencies = [
+ "penumbra_capability",
+ "penumbra_core",
+ "penumbra_demo",
+ "penumbra_guest_abi",
+ "penumbra_hal",
+ "penumbra_sandbox",
+ "penumbra_store",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "penumbra_net"
 version = "0.1.0"
 dependencies = [
@@ -2481,6 +2498,21 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-rust",
  "uuid",
+]
+
+[[package]]
+name = "penumbra_vmm_firecracker"
+version = "0.1.0"
+dependencies = [
+ "penumbra_capability",
+ "penumbra_demo",
+ "penumbra_guest_abi",
+ "penumbra_hal",
+ "penumbra_microvm",
+ "penumbra_sandbox",
+ "penumbra_store",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

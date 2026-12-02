@@ -1,0 +1,24 @@
+[package]
+name = "penumbra_vmm_firecracker"
+description = "Platform crate: the Firecracker VMM (an external process driven over its API socket) behind the penumbra_microvm Vmm interface."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_microvm = { path = "../penumbra_microvm" }
+penumbra_sandbox = { path = "../penumbra_sandbox" }
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+penumbra_microvm = { path = "../penumbra_microvm", features = ["conformance"] }
+penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_demo = { path = "../../domains/penumbra_demo" }
+penumbra_guest_abi = { path = "../penumbra_guest_abi" }
+penumbra_hal = { path = "../../hal/penumbra_hal", default-features = false }
+penumbra_store = { path = "../../runtime/penumbra_store" }
+
+[lints]
+workspace = true

@@ -5,6 +5,7 @@
 #
 #   penumbra_core <- penumbra_sandbox <- penumbra_wasm  (engine-neutral sandbox traits; ADR-0064)
 #   {penumbra_store, penumbra_ipc} <- penumbra_guest_abi <- penumbra_wasm  (guest-to-host ABI shared by every sandbox tier; ADR-0066)
+#   penumbra_guest_abi + penumbra_sandbox <- penumbra_microvm <- penumbra_vmm_firecracker  (microVM tier over a VMM-neutral interface; the Firecracker platform crate; ADR-0067)
 #   penumbra_capability <- penumbra_core <- penumbra_store <- {penumbra_demo, penumbra_vfs, penumbra_wasm, penumbra_mcp} <- penumbrad
 #   penumbra_core <- penumbra_scene <- penumbra_compositor <- penumbra_shell <- penumbrad
 #   penumbra_capability <- penumbra_net <- penumbrad
@@ -28,7 +29,7 @@
 set -euo pipefail
 
 PURE_FORBIDDEN="tokio tokio-util rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber"
-UPPER_LAYERS="penumbra_ipc penumbra_ipc_codegen penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown penumbra_store penumbra_demo penumbra_vfs penumbra_sandbox penumbra_guest_abi penumbra_guest_abi penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+UPPER_LAYERS="penumbra_ipc penumbra_ipc_codegen penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown penumbra_store penumbra_demo penumbra_vfs penumbra_sandbox penumbra_guest_abi penumbra_guest_abi penumbra_microvm penumbra_vmm_firecracker penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
 RUNTIME_FORBIDDEN="wgpu winit taffy hyper rustls tracing-subscriber penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
 SCENE_FORBIDDEN="penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown tokio tokio-util rayon arc-swap wasmtime wgpu winit hyper rustls tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
 UI_FORBIDDEN="penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown wasmtime hyper rustls tracing-subscriber penumbra_vfs penumbra_wasm penumbra_mcp penumbra_net penumbra_console penumbrad"
@@ -51,7 +52,7 @@ SHELL_FORBIDDEN="${UI_FORBIDDEN/penumbra_hal /}"
 
 # The sync layer joins the store to the network. It may use QUIC and TLS, but not the
 # UI, sandbox, MCP, HTTP gateway, hardware or lockdown layers.
-SYNC_FORBIDDEN="wasmtime wgpu winit taffy hyper tracing-subscriber penumbra_hal_net penumbra_hal penumbra_lockdown penumbra_demo penumbra_vfs penumbra_sandbox penumbra_guest_abi penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+SYNC_FORBIDDEN="wasmtime wgpu winit taffy hyper tracing-subscriber penumbra_hal_net penumbra_hal penumbra_lockdown penumbra_demo penumbra_vfs penumbra_sandbox penumbra_guest_abi penumbra_microvm penumbra_vmm_firecracker penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
 
 # The transport traits sit below every networked crate: no penumbra_* crates, no
 # rendering, sandbox, HTTP or TLS stacks of their own (quinn only behind `quic`).
@@ -79,12 +80,14 @@ SYS_ABI_FORBIDDEN="$PURE_FORBIDDEN $UPPER_LAYERS penumbra_capability penumbra_co
 RULES=(
   "penumbra_capability|$PURE_FORBIDDEN $UPPER_LAYERS penumbra_core"
   "penumbra_core|$PURE_FORBIDDEN $UPPER_LAYERS"
-  "penumbra_store|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_vfs penumbra_sandbox penumbra_guest_abi penumbra_wasm penumbra_mcp"
-  "penumbra_demo|$RUNTIME_FORBIDDEN wasmtime penumbra_vfs penumbra_sandbox penumbra_guest_abi penumbra_wasm penumbra_mcp"
-  "penumbra_vfs|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_sandbox penumbra_guest_abi penumbra_wasm penumbra_mcp"
+  "penumbra_store|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_vfs penumbra_sandbox penumbra_guest_abi penumbra_microvm penumbra_vmm_firecracker penumbra_wasm penumbra_mcp"
+  "penumbra_demo|$RUNTIME_FORBIDDEN wasmtime penumbra_vfs penumbra_sandbox penumbra_guest_abi penumbra_microvm penumbra_vmm_firecracker penumbra_wasm penumbra_mcp"
+  "penumbra_vfs|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_sandbox penumbra_guest_abi penumbra_microvm penumbra_vmm_firecracker penumbra_wasm penumbra_mcp"
   "penumbra_wasm|$RUNTIME_FORBIDDEN penumbra_demo penumbra_vfs penumbra_mcp"
-  "penumbra_mcp|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_vfs penumbra_sandbox penumbra_guest_abi penumbra_wasm"
-  "penumbra_guest_abi|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_vfs penumbra_sandbox penumbra_wasm penumbra_mcp"
+  "penumbra_mcp|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_vfs penumbra_sandbox penumbra_guest_abi penumbra_microvm penumbra_vmm_firecracker penumbra_wasm"
+  "penumbra_guest_abi|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_vfs penumbra_sandbox penumbra_microvm penumbra_vmm_firecracker penumbra_wasm penumbra_mcp"
+  "penumbra_microvm|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_vfs penumbra_vmm_firecracker penumbra_wasm penumbra_mcp"
+  "penumbra_vmm_firecracker|$RUNTIME_FORBIDDEN wasmtime penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp"
   "penumbra_sandbox|$PURE_FORBIDDEN hyper rustls $UPPER_LAYERS_NO_SANDBOX"
   "penumbra_scene|$SCENE_FORBIDDEN"
   "penumbra_compositor|$UI_FORBIDDEN winit penumbra_demo penumbra_shell"
@@ -127,7 +130,7 @@ fi
 # else reaches the operating system through them (and, later, penumbra_sys_abi),
 # so that replacing the kernel in Milestone 5 swaps backends instead of callers.
 OS_BINDINGS="libc rustix nix winapi windows-sys windows"
-PLATFORM_CRATES="penumbra_hal penumbra_hal_net penumbra_lockdown"
+PLATFORM_CRATES="penumbra_hal penumbra_hal_net penumbra_lockdown penumbra_vmm_firecracker"
 members=$(sed -n '/^members = \[/,/^\]/p' Cargo.toml | grep -o '"[^"]*"' | tr -d '"' | xargs -n1 basename)
 checked=0
 for crate in $members; do

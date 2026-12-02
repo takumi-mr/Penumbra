@@ -1,0 +1,29 @@
+[package]
+name = "penumbra_microvm"
+description = "The microVM sandbox tier: a VMM-neutral interface (Vmm), the MicroVmBackend over it, and a conformance suite every VMM must pass."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_core = { path = "../../core/penumbra_core" }
+penumbra_guest_abi = { path = "../penumbra_guest_abi" }
+penumbra_sandbox = { path = "../penumbra_sandbox" }
+penumbra_store = { path = "../../runtime/penumbra_store" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[features]
+# `conformance`: the shared test suite for `VmmFactory` implementations.
+conformance = []
+
+[dev-dependencies]
+penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_demo = { path = "../../domains/penumbra_demo" }
+penumbra_hal = { path = "../../hal/penumbra_hal", default-features = false }
+
+[lints]
+workspace = true

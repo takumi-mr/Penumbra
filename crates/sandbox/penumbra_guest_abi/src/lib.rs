@@ -17,11 +17,13 @@
 //! microVM backend.
 
 pub mod codes;
+pub mod framing;
 mod gateway;
 mod proxy;
 mod sdk;
 pub mod wire;
 
+pub use framing::{FrameError, StreamTransport, read_frame, write_frame};
 pub use gateway::{DispatchReply, GatewayError, McpGateway};
 pub use proxy::GuestProxy;
 pub use sdk::{GuestSdk, GuestTransport, SdkError, TransportError};
