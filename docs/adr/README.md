@@ -76,3 +76,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0067](0067-microvm-tier-over-a-vmm-neutral-interface.md) | The microVM tier over a VMM-neutral interface, with Firecracker as the first VMM | Accepted |
 | [0068](0068-vfs-working-copy-sync-for-microvm-guests.md) | Connect microVM guests to the VFS by syncing a working copy through the guest ABI | Accepted |
 | [0069](0069-portable-simd-and-hardware-compute.md) | Portable SIMD and hardware compute support, kept deterministic and `unsafe`-free | Proposed |
+| [0070](0070-bootstrap-root-provisioner-and-unprivileged-launcher.md) | Bootstrap with a Root Provisioner that delegates bounded authority, and an unprivileged launcher | Proposed |
