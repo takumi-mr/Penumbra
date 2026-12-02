@@ -78,3 +78,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0069](0069-portable-simd-and-hardware-compute.md) | Portable SIMD and hardware compute support, kept deterministic and `unsafe`-free | Proposed |
 | [0070](0070-bootstrap-root-provisioner-and-unprivileged-launcher.md) | Bootstrap with a Root Provisioner that delegates bounded authority, and an unprivileged launcher | Proposed |
 | [0071](0071-physical-io-as-typed-hardware-endpoints.md) | Physical I/O as typed hardware endpoints, with the approval gate as the safety interlock | Proposed |
+| [0072](0072-positioning-as-a-trusted-control-plane-for-agents.md) | Position Penumbra as a trusted control plane for autonomous agents, starting with safe development and deployment for other systems | Proposed |
