@@ -62,6 +62,7 @@ fn reply(status_line: &str, body: &str) -> Vec<u8> {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri does not support Unix domain sockets")]
 fn a_reply_on_a_connection_that_stays_open_is_read_without_waiting() {
     // The bug this guards: reading to the end of the stream blocked until the timeout, because
     // Firecracker does not close the connection after replying.
@@ -90,6 +91,7 @@ fn a_reply_on_a_connection_that_stays_open_is_read_without_waiting() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri does not support Unix domain sockets")]
 fn an_error_reply_carries_the_vmm_fault_message() {
     let body = r#"{"fault_message":"Invalid request: kernel not found"}"#;
     let (path, server) = serve_once(reply("400 Bad Request", body), false);
@@ -106,6 +108,7 @@ fn an_error_reply_carries_the_vmm_fault_message() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri does not support Unix domain sockets")]
 fn a_non_json_error_body_is_returned_as_text() {
     let (path, server) = serve_once(reply("500 Internal Server Error", "boom"), false);
     let err = request(&path, "GET", "/", None).expect_err("500");
@@ -121,6 +124,7 @@ fn a_non_json_error_body_is_returned_as_text() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri does not support Unix domain sockets")]
 fn replies_that_are_not_http_are_io_errors_not_panics() {
     for (name, bytes) in [
         ("no status", b"garbage\r\n\r\n".to_vec()),
@@ -142,6 +146,7 @@ fn replies_that_are_not_http_are_io_errors_not_panics() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri does not support Unix domain sockets")]
 fn a_peer_that_closes_before_replying_is_an_io_error() {
     // The server closes without answering: the client must not hang or panic.
     static N: AtomicU64 = AtomicU64::new(1000);
@@ -163,6 +168,7 @@ fn a_peer_that_closes_before_replying_is_an_io_error() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri does not support Unix domain sockets")]
 fn a_missing_socket_is_an_io_error() {
     let err = request(
         &PathBuf::from("/definitely/not/here.sock"),
