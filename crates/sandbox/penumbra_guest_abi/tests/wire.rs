@@ -126,3 +126,55 @@ fn input_that_is_not_eight_byte_aligned_still_decodes() {
         assert_eq!(env.request_id, 5);
     }
 }
+
+mod framing {
+    use penumbra_guest_abi::wire::MAX_MESSAGE_BYTES;
+    use penumbra_guest_abi::{FrameError, read_frame, write_frame};
+    use std::io::Cursor;
+
+    #[test]
+    fn frames_round_trip_and_a_clean_end_is_none() {
+        let mut buf = Vec::new();
+        write_frame(&mut buf, b"one").expect("write");
+        write_frame(&mut buf, b"").expect("write empty");
+        let mut r = Cursor::new(buf);
+        assert_eq!(read_frame(&mut r).expect("read"), Some(b"one".to_vec()));
+        assert_eq!(read_frame(&mut r).expect("read"), Some(Vec::new()));
+        assert_eq!(read_frame(&mut r).expect("read"), None);
+    }
+
+    #[test]
+    fn a_lying_length_is_refused_before_allocating() {
+        let huge = u32::try_from(MAX_MESSAGE_BYTES + 1).expect("fits");
+        let mut r = Cursor::new(huge.to_le_bytes().to_vec());
+        assert!(matches!(read_frame(&mut r), Err(FrameError::TooLarge(_))));
+        let mut u32max = Cursor::new(u32::MAX.to_le_bytes().to_vec());
+        assert!(matches!(
+            read_frame(&mut u32max),
+            Err(FrameError::TooLarge(_))
+        ));
+    }
+
+    #[test]
+    fn truncation_is_an_error_not_a_short_frame() {
+        // Half a length prefix.
+        let mut r = Cursor::new(vec![1u8, 0]);
+        assert!(matches!(read_frame(&mut r), Err(FrameError::Truncated)));
+        // A body shorter than announced.
+        let mut bytes = 10u32.to_le_bytes().to_vec();
+        bytes.extend_from_slice(b"abc");
+        assert!(matches!(
+            read_frame(&mut Cursor::new(bytes)),
+            Err(FrameError::Truncated)
+        ));
+    }
+
+    #[test]
+    fn writing_an_oversize_payload_is_refused() {
+        let big = vec![0u8; MAX_MESSAGE_BYTES + 1];
+        assert!(matches!(
+            write_frame(&mut Vec::new(), &big),
+            Err(FrameError::TooLarge(_))
+        ));
+    }
+}

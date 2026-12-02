@@ -73,3 +73,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0064](0064-sandbox-backend-trait-and-pure-wasm-tier.md) | A `SandboxBackend` abstraction in its own crate, with Wasmtime as the `PureWasm` tier | Accepted |
 | [0065](0065-hypervisor-probe-before-lockdown.md) | Probe hardware virtualization before the lockdown, and hold the opened device as a capability | Accepted |
 | [0066](0066-guest-abi-crate-and-wire-format.md) | A tier-independent guest ABI: shared gateway, Cap'n Proto wire format, host proxy and guest SDK | Accepted |
+| [0067](0067-microvm-tier-over-a-vmm-neutral-interface.md) | The microVM tier over a VMM-neutral interface, with Firecracker as the first VMM | Accepted |
