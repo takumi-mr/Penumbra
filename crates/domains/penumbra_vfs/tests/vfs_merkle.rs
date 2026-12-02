@@ -42,11 +42,18 @@ fn merkle_diff_reports_only_changed_files() {
     let diff = ia.diff(&ib);
     let mut changed_keys: Vec<String> = diff.changed.iter().map(|l| l.key.clone()).collect();
     changed_keys.sort_unstable();
-    // b.txt の内容が変わったので、パスの葉と新しい blob の葉が変わり、
+    // b.txt の内容が変わったので、パスの葉・ルートツリーの葉・新しい blob の葉が変わり、
     // 古い blob の葉（b.txt から参照されなくなった）は取り除かれる
     let new_blob = format!("vfs:blob:{}", penumbra_vfs::content_hash("changed"));
     let old_blob = format!("vfs:blob:{}", penumbra_vfs::content_hash("2"));
-    assert_eq!(changed_keys, vec![new_blob, "vfs:file:b.txt".to_string()]);
+    assert_eq!(
+        changed_keys,
+        vec![
+            new_blob,
+            "vfs:file:b.txt".to_string(),
+            "vfs:root_tree".to_string(),
+        ]
+    );
     assert_eq!(diff.removed, vec![old_blob]);
 }
 
@@ -58,7 +65,7 @@ fn merkle_covers_blob_contents_that_the_digest_skips() {
     let hash = a.files.get("a.txt").expect("hash").clone();
     tampered
         .blobs
-        .insert(hash, penumbra_vfs::Text::new("tampered"));
+        .insert(hash, penumbra_vfs::Blob::new("tampered"));
 
     // シリアライズダイジェスト（state_digest と同じ計算）は変わらない
     let da = serde_json::to_vec(&a).expect("serialize");
@@ -132,7 +139,7 @@ async fn snapshot_with_tampered_blob_is_rejected_by_merkle_root() {
     tampered
         .state
         .blobs
-        .insert(hash, penumbra_vfs::Text::new("tampered"));
+        .insert(hash, penumbra_vfs::Blob::new("tampered"));
     // ダイジェストはシリアライズから計算するため改ざんを反映しない（blob が外れている）
     // → Merkle ルートだけが改ざんを検出する
     let err = replica
