@@ -11,10 +11,10 @@
 mod registry;
 mod spec;
 
-pub use registry::{SandboxRegistry, TierStatus};
+pub use registry::{SandboxRegistry, TierStatus, UnavailableBackend};
 pub use spec::{
-    EmulationPolicy, ImageFormat, SandboxImage, SandboxLimits, SandboxReport, SandboxSpec,
-    SandboxTier, TierAvailability, WorkloadClass,
+    EmulationPolicy, ImageFormat, NetworkHandle, SandboxImage, SandboxLimits, SandboxReport,
+    SandboxSpec, SandboxTier, TierAvailability, VfsHandle, WorkloadClass,
 };
 
 use std::future::Future;

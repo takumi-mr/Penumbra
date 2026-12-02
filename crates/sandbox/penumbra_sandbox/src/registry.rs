@@ -1,7 +1,55 @@
-use crate::spec::{EmulationPolicy, SandboxTier, TierAvailability, WorkloadClass};
-use crate::{SandboxBackend, SandboxError};
+use crate::spec::{
+    EmulationPolicy, ImageFormat, SandboxSpec, SandboxTier, TierAvailability, WorkloadClass,
+};
+use crate::{BoxFuture, SandboxBackend, SandboxError, SandboxSession};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+
+/// A placeholder [`SandboxBackend`] for a tier that cannot run on this host (for example,
+/// `HardwareMicroVm` when `/dev/kvm` is absent or no VMM is configured).
+///
+/// Registering it lets [`SandboxRegistry::status`] report why the tier is unavailable instead of
+/// omitting it.
+#[derive(Debug, Clone)]
+pub struct UnavailableBackend {
+    tier: SandboxTier,
+    reason: String,
+}
+
+impl UnavailableBackend {
+    #[must_use]
+    pub fn new(tier: SandboxTier, reason: impl Into<String>) -> Self {
+        Self {
+            tier,
+            reason: reason.into(),
+        }
+    }
+}
+
+impl SandboxBackend for UnavailableBackend {
+    fn tier(&self) -> SandboxTier {
+        self.tier
+    }
+
+    fn availability(&self) -> TierAvailability {
+        TierAvailability::Unavailable {
+            reason: self.reason.clone(),
+        }
+    }
+
+    fn supported_formats(&self) -> &'static [ImageFormat] {
+        &[]
+    }
+
+    fn start(
+        &self,
+        _spec: SandboxSpec,
+    ) -> BoxFuture<'_, Result<Box<dyn SandboxSession>, SandboxError>> {
+        let tier = self.tier;
+        let reason = self.reason.clone();
+        Box::pin(async move { Err(SandboxError::TierUnavailable { tier, reason }) })
+    }
+}
 
 /// One row of the tier status display, so no one assumes a tier that is not there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

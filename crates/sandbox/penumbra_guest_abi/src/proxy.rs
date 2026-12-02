@@ -1,4 +1,4 @@
-use crate::codes::{HOST_RC_PARSE_ERROR, HOST_RC_UNKNOWN_METHOD};
+use crate::codes::{HOST_RC_PARSE_ERROR, HOST_RC_UNKNOWN_METHOD, HOST_RC_UNSUPPORTED_VERSION};
 use crate::gateway::McpGateway;
 use crate::wire::{
     Request, WireError, decode_request_envelope, encode_dispatch_reply, encode_error, encode_ok,
@@ -30,6 +30,9 @@ impl<D: StateDomain> GuestProxy<D> {
     pub async fn handle(&mut self, request: &[u8]) -> Vec<u8> {
         let envelope = match decode_request_envelope(request) {
             Ok(e) => e,
+            Err(e @ WireError::UnsupportedVersion { .. }) => {
+                return encode_error(0, HOST_RC_UNSUPPORTED_VERSION, &e.to_string());
+            }
             // The id is unknown when the message cannot be read at all.
             Err(e) => return encode_error(0, HOST_RC_PARSE_ERROR, &e.to_string()),
         };

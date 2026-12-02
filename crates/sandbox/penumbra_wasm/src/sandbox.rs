@@ -1,13 +1,13 @@
 use penumbra_capability::CapabilityToken;
 use penumbra_core::core_types::StateDomain;
-use penumbra_core::runtime_model::{BranchId, DispatchOutcome};
+use penumbra_core::runtime_model::BranchId;
+use penumbra_guest_abi::McpGateway;
 use penumbra_store::StoreHandle;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use wasmtime::{Caller, Config, Engine, Linker, Module, Store, Trap};
 
 // ホスト関数の戻り値コードはゲスト ABI 共通（microVM 層と同一、ADR-0066）。
-use penumbra_guest_abi::codes::store_error_code;
 pub use penumbra_guest_abi::codes::{
     HOST_RC_AWAITING_APPROVAL, HOST_RC_CAPABILITY_DENIED, HOST_RC_GUARD_FAILED,
     HOST_RC_INTERNAL_ERROR, HOST_RC_MEMORY_OOB, HOST_RC_OK, HOST_RC_PARSE_ERROR,
@@ -33,14 +33,11 @@ pub enum WasmSandboxError {
 
 /// ホスト側のみに封じ込められる Wasm インスタンス実行コンテキスト。
 /// ゲスト線形メモリには `CapabilityToken` の文字列や秘密鍵を一切渡さない。
+/// 2 つの呼び出しの実装は Component・microVM 層と共通のゲートウェイにある（ADR-0066）。
 struct WasmHostState<D: StateDomain> {
-    agent_id: String,
-    bound_token: CapabilityToken,
-    active_branch: Option<BranchId>,
-    store_handle: StoreHandle<D>,
+    gateway: McpGateway<D>,
     rt_handle: tokio::runtime::Handle,
     last_response: Vec<u8>,
-    dispatched_count: u32,
 }
 
 /// Wasm サンドボックス実行結果レポート。
@@ -170,54 +167,27 @@ impl WasmSandboxEngine {
                             }
                         };
 
-                        let action = match D::parse_mcp_call(&cmd.tool, cmd.args) {
-                            Ok(act) => act,
-                            Err(err) => {
-                                caller.data_mut().last_response = serde_json::to_vec(
-                                    &serde_json::json!({"error": format!("parse_mcp_call failed: {err}")}),
-                                )
-                                .unwrap_or_default();
-                                return HOST_RC_PARSE_ERROR;
-                            }
-                        };
-
-                        let host = caller.data();
-                        let agent_id = host.agent_id.clone();
-                        let token = host.bound_token.clone();
-                        let branch = host.active_branch;
-                        let handle = host.store_handle.clone();
-                        let rt = host.rt_handle.clone();
-
-                        let dispatch_res =
-                            rt.block_on(handle.dispatch_agent(agent_id, token, branch, action));
-
+                        let args_json = cmd.args.to_string();
+                        let rt = caller.data().rt_handle.clone();
                         let host_mut = caller.data_mut();
-                        host_mut.dispatched_count += 1;
+                        let dispatch_res =
+                            rt.block_on(host_mut.gateway.dispatch_action(&cmd.tool, &args_json));
 
                         match dispatch_res {
-                            Ok(outcome) => {
-                                let rc = match &outcome {
-                                    DispatchOutcome::IsolatedInShadow { branch_id, .. } => {
-                                        host_mut.active_branch = Some(*branch_id);
-                                        HOST_RC_OK
-                                    }
-                                    DispatchOutcome::AwaitingApproval { branch_id, .. } => {
-                                        host_mut.active_branch = Some(*branch_id);
-                                        HOST_RC_AWAITING_APPROVAL
-                                    }
-                                    _ => HOST_RC_OK,
+                            Ok(reply) => {
+                                let rc = if reply.awaiting_approval {
+                                    HOST_RC_AWAITING_APPROVAL
+                                } else {
+                                    HOST_RC_OK
                                 };
-                                host_mut.last_response =
-                                    serde_json::to_vec(&outcome).unwrap_or_default();
+                                host_mut.last_response = reply.outcome_json.into_bytes();
                                 rc
                             }
                             Err(err) => {
-                                let rc = store_error_code(&err);
-                                host_mut.last_response = serde_json::to_vec(
-                                    &serde_json::json!({"error": err.to_string()}),
-                                )
-                                .unwrap_or_default();
-                                rc
+                                host_mut.last_response =
+                                    serde_json::to_vec(&serde_json::json!({"error": err.message}))
+                                        .unwrap_or_default();
+                                err.code
                             }
                         }
                     },
@@ -233,26 +203,7 @@ impl WasmSandboxEngine {
                         if out_ptr < 0 || out_cap < 0 {
                             return HOST_RC_MEMORY_OOB;
                         }
-                        let snap = caller.data().store_handle.read_view().snapshot();
-                        let active_branch = caller.data().active_branch;
-                        let payload = match active_branch
-                            .and_then(|id| snap.shadow_branches.get(&id))
-                        {
-                            Some(branch) => serde_json::to_vec(&serde_json::json!({
-                                "revision": snap.revision.0,
-                                "branch_id": branch.branch_id,
-                                "state": branch.draft_state,
-                                "computed": branch.draft_computed,
-                            })),
-                            None => serde_json::to_vec(&serde_json::json!({
-                                "revision": snap.revision.0,
-                                "state": snap.main_state,
-                                "computed": snap.main_computed,
-                            })),
-                        };
-                        let Ok(bytes) = payload else {
-                            return HOST_RC_INTERNAL_ERROR;
-                        };
+                        let bytes = caller.data().gateway.read_state().into_bytes();
                         if bytes.len() > out_cap as usize {
                             return -(bytes.len() as i32);
                         }
@@ -306,13 +257,9 @@ impl WasmSandboxEngine {
                 .map_err(|e| WasmSandboxError::InstantiateFailed(e.to_string()))?;
 
             let host_state = WasmHostState {
-                agent_id,
-                bound_token,
-                active_branch: initial_branch,
-                store_handle,
+                gateway: McpGateway::new(agent_id, bound_token, initial_branch, store_handle),
                 rt_handle,
                 last_response: Vec::new(),
-                dispatched_count: 0,
             };
 
             let mut store = Store::new(&engine, host_state);
@@ -351,8 +298,8 @@ impl WasmSandboxEngine {
                 return_code,
                 fuel_limit,
                 fuel_consumed,
-                active_branch: data.active_branch,
-                dispatched_count: data.dispatched_count,
+                active_branch: data.gateway.active_branch(),
+                dispatched_count: data.gateway.dispatched_count(),
                 last_response_json,
             })
         })

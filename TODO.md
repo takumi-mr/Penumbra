@@ -172,13 +172,15 @@
 > **Goal**: 実行環境を 1 つの抽象（`SandboxBackend`）の裏に隠し、ツール・エージェント・純粋計算は Wasm のまま、OS を要する処理（既存の Linux ツール・ビルド・環境丸ごと）はハードウェア仮想化の microVM でほぼネイティブ速度で動かす。Capability はゲストに入れない。
 
 - [x] `feat/sandbox-backend-trait`: `penumbra_sandbox`（`SandboxBackend` / `SandboxSession`・型付きエラー・層の選択と状態の表示）と、Wasmtime を `PureWasm` 層として載せる `PureWasmBackend`（[ADR-0064](docs/adr/0064-sandbox-backend-trait-and-pure-wasm-tier.md)）
-  - [ ] 残り: `penumbrad` をレジストリ経由にする、VFS・ネットワークのハンドルを `SandboxSpec` に加える、Component 経路のバックエンド越しのテスト
+  - [x] `penumbrad` をレジストリ経由にする、VFS・ネットワークのハンドル（`VfsHandle`・`NetworkHandle`）を `SandboxSpec` に加える、Component 経路のバックエンド越しのテスト（[ADR-0078](docs/adr/0078-sandbox-spec-handles-wire-version-and-daemon-registry.md)）
 - [x] `feat/hypervisor-probe`: Linux KVM の検出（`/dev/kvm` を封鎖前に開いて 10:232 の文字デバイスか確認）と、開いたデバイスをホストが保持する Capability として扱う（`penumbra_hal::hypervisor`、[ADR-0065](docs/adr/0065-hypervisor-probe-before-lockdown.md)）
-  - [ ] 残り: macOS（Hypervisor.framework）と Windows（WHP）の検出（FFI の扱いの決定が必要）、検出結果を `SandboxRegistry` の状態に反映（microVM 層ができてから）、`penumbra_sys_abi` 経由でのデバイスの受け渡し
+  - [ ] 残り: macOS（Hypervisor.framework）と Windows（WHP）の検出（FFI の扱いの決定が必要）、`penumbra_sys_abi` 経由でのデバイスの受け渡し（`SandboxRegistry` への反映は [ADR-0078](docs/adr/0078-sandbox-spec-handles-wire-version-and-daemon-registry.md) で完了）
 - [x] `feat/guest-sdk-abi`: `penumbra_guest_abi`（共通の `McpGateway`・`ipc.capnp` の `Message` に載せたワイヤ形式・ホスト側の代理 `GuestProxy`・ゲスト SDK `GuestSdk`。Wasm の Component 経路は共通ゲートウェイを使う、[ADR-0066](docs/adr/0066-guest-abi-crate-and-wire-format.md)）
-  - [ ] 残り: virtio-vsock のトランスポート（microVM 層と一緒に）、コアモジュール経路を共通ゲートウェイへ、ワイヤ形式のバージョン、ゲストイメージ向けの SDK の配布
+  - [x] virtio-vsock のトランスポート（[ADR-0067](docs/adr/0067-microvm-tier-over-a-vmm-neutral-interface.md) / [ADR-0068](docs/adr/0068-vfs-working-copy-sync-for-microvm-guests.md)）、コアモジュール経路を共通ゲートウェイへ、ワイヤ形式のバージョン（`WIRE_VERSION = 1`、[ADR-0078](docs/adr/0078-sandbox-spec-handles-wire-version-and-daemon-registry.md)）
+  - [ ] 残り: ゲストイメージ向けの SDK の配布
 - [x] `feat/microvm-backend`: 外部 VMM（Firecracker）で microVM 層を実装。VMM に依存しない `Vmm` の IF と共通テスト（`penumbra_microvm`）、`MicroVmBackend`、プラットフォームクレート `penumbra_vmm_firecracker`。WSL の KVM で実 VM を起動し、vsock 越しのゲスト ABI で実ストアを操作するところまで確認（[ADR-0067](docs/adr/0067-microvm-tier-over-a-vmm-neutral-interface.md)）
-  - [ ] 残り: `penumbrad` への組み込み（Firecracker の起動は封鎖前か特権ランチャー、検出結果を `SandboxRegistry` に反映）、jailer、CI の KVM ランナー、純 Rust・safe な VMM への置き換え（共通テストを通すこと）、層ごとの起動スナップショット
+  - [x] `penumbrad` への `SandboxRegistry` 組み込み・ハイパーバイザ検出結果の反映と `--firecracker-bin` / `--vm-images` 結線（[ADR-0078](docs/adr/0078-sandbox-spec-handles-wire-version-and-daemon-registry.md)）
+  - [ ] 残り: 封鎖下での特権ランチャー、jailer、CI の KVM ランナー、純 Rust・safe な VMM への置き換え（共通テストを通すこと）、層ごとの起動スナップショット
 - [x] `feat/microvm-vfs`: microVM のゲストを VFS につなぐ。ゲスト内の作業コピーをゲスト ABI 経由で pull / push し、変更は 1 ファイルずつ Capability 検査を通って `ShadowBranch` に入る（`penumbra_guest_abi::workspace`、ゲスト側の静的エージェント `penumbra_guest_agent`、initramfs のみで起動、[ADR-0068](docs/adr/0068-vfs-working-copy-sync-for-microvm-guests.md)）。実 VM で確認
   - [ ] 残り: ゲストで動く汎用ツール（コンパイラ・シェル）のイメージ、バイナリ・大きなツリー・増分同期、ゲストのネットワーク（L7 ゲートウェイ経由）
 - [ ] `feat/wasm-emulator-tier`: ハードウェア仮想化がない環境での OS 系処理の受け皿（Wasm 内の CPU エミュレータ、`research/linux-in-wasm` の方式 1）。遅さを明示し、配備によっては拒否

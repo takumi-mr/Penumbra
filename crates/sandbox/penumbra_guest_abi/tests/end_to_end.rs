@@ -219,10 +219,12 @@ async fn a_hostile_guest_cannot_stop_the_proxy() {
     // An unknown method keeps its request id.
     let unknown = {
         use capnp::message::Builder;
+        use penumbra_guest_abi::wire::WIRE_VERSION;
         use penumbra_ipc::ipc_capnp::message;
         let mut b = Builder::new_default();
         let mut m = b.init_root::<message::Builder<'_>>();
         m.set_request_id(77);
+        m.set_endpoint(WIRE_VERSION);
         let mut r = m.init_body().init_request();
         r.set_method("fs.read");
         r.set_payload(b"");
@@ -231,6 +233,25 @@ async fn a_hostile_guest_cannot_stop_the_proxy() {
     let (id, out) = decode_response(&proxy.handle(&unknown).await).expect("response");
     assert_eq!(id, 77);
     assert_eq!(out.expect_err("error").code, HOST_RC_UNKNOWN_METHOD);
+
+    // An unsupported wire version is rejected cleanly with HOST_RC_UNSUPPORTED_VERSION.
+    let wrong_ver = {
+        use capnp::message::Builder;
+        use penumbra_ipc::ipc_capnp::message;
+        let mut b = Builder::new_default();
+        let mut m = b.init_root::<message::Builder<'_>>();
+        m.set_request_id(78);
+        m.set_endpoint(99);
+        let mut r = m.init_body().init_request();
+        r.set_method("mcp.read-state");
+        r.set_payload(b"");
+        capnp::serialize::write_message_to_words(&b)
+    };
+    let (_, out) = decode_response(&proxy.handle(&wrong_ver).await).expect("response");
+    assert_eq!(
+        out.expect_err("error").code,
+        penumbra_guest_abi::codes::HOST_RC_UNSUPPORTED_VERSION
+    );
 
     // The proxy still serves valid requests afterwards.
     let (id, out) =

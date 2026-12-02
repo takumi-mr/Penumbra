@@ -76,8 +76,42 @@ pub struct SandboxImage {
 /// Resource limits of one session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SandboxLimits {
-    /// Deterministic CPU budget. Wasm fuel on the Wasm tiers.
+    /// Deterministic CPU budget. Wasm fuel on the Wasm tiers; wall-clock ms on microVM.
     pub cpu_budget: u64,
+}
+
+/// Capability-scoped view of the VFS overlay attached to a sandbox session (ADR-0060 / ADR-0068).
+///
+/// Carries no host paths and no credentials: the host resolves `mount_prefix` against the
+/// VFS domain and checks every edit against the host-held `CapabilityToken`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VfsHandle {
+    /// VFS path prefix visible to the guest (for example `""` or `"src/"`).
+    pub mount_prefix: String,
+    /// Whether writes are refused at the attachment level (writes remain subject to the token).
+    pub read_only: bool,
+}
+
+impl Default for VfsHandle {
+    fn default() -> Self {
+        Self {
+            mount_prefix: String::new(),
+            read_only: true,
+        }
+    }
+}
+
+/// Capability-scoped network egress attached to a sandbox session (ADR-0050 / ADR-0060 / ADR-0073).
+///
+/// Guests never receive raw sockets or credentials. Egress goes only through the host's
+/// semantic L7 gateway and is restricted to `allowed_hosts`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct NetworkHandle {
+    /// Hostnames (or `host:port`) the guest may reach through the host's L7 gateway.
+    /// Empty means egress is denied.
+    pub allowed_hosts: Vec<String>,
+    /// Optional logical L7 gateway identifier on the host.
+    pub gateway_id: Option<String>,
 }
 
 /// Everything needed to start a session.
@@ -92,6 +126,10 @@ pub struct SandboxSpec {
     pub limits: SandboxLimits,
     /// Entry function for core modules (ignored by components, which export `run`).
     pub entry: String,
+    /// Optional VFS overlay attachment. `None` means no VFS workspace is attached.
+    pub vfs: Option<VfsHandle>,
+    /// Optional L7 network attachment. `None` means networking is disabled.
+    pub network: Option<NetworkHandle>,
 }
 
 /// The result of a finished session, the same for every tier.
