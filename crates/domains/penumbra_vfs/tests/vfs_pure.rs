@@ -245,8 +245,8 @@ fn disk_effects_are_pure_data_and_results_update_persisted_state() {
     assert_eq!(
         writes,
         vec![
-            ("a.txt".to_string(), "A2".to_string()),
-            ("new.txt".to_string(), "N".to_string())
+            ("a.txt".to_string(), b"A2".to_vec()),
+            ("new.txt".to_string(), b"N".to_vec())
         ]
     );
     assert_eq!(deletes, vec!["b/c.txt".to_string()]);
@@ -256,7 +256,7 @@ fn disk_effects_are_pure_data_and_results_update_persisted_state() {
         VfsEffectResult::Flushed {
             written: writes
                 .iter()
-                .map(|(p, c)| (p.clone(), content_hash(c)))
+                .map(|(p, c)| (p.clone(), penumbra_vfs::blob_hash(c)))
                 .collect(),
             deleted: deletes,
         },

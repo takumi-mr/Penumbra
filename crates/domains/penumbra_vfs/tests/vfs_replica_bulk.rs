@@ -76,13 +76,32 @@ fn a_missing_blob_is_rejected() {
 }
 
 #[test]
-fn a_non_utf8_blob_is_rejected() {
-    let state = sample();
-    let (without_blobs, mut entries) = round_trip(&state);
-    entries.push(BulkEntry {
-        key: "ff".to_string(),
-        data: vec![0xff, 0xfe],
-    });
-    let err = VfsDomain::restore_bulk(without_blobs, entries).expect_err("non-utf8");
-    assert!(err.contains("not UTF-8"), "{err}");
+fn a_binary_blob_restores_and_a_tampered_root_tree_is_rejected() {
+    use base64::Engine as _;
+    let bin = vec![
+        0x89_u8, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0x00,
+    ];
+    let action = VfsAction::WriteBinaryFile {
+        path: "assets/logo.png".to_string(),
+        content_base64: base64::engine::general_purpose::STANDARD.encode(&bin),
+        base_hash: None,
+    };
+    let s0 = VfsDomain::initial_state();
+    VfsDomain::check_guard(&s0, &VfsDomain::compute(&s0), &action).expect("guard");
+    let state = VfsDomain::transition(&s0, &action).new_state;
+
+    let (without_blobs, entries) = round_trip(&state);
+    let restored = VfsDomain::restore_bulk(without_blobs, entries).expect("restore binary");
+    assert_eq!(restored, state);
+    assert_eq!(
+        restored.content_bytes("assets/logo.png"),
+        Some(bin.as_slice())
+    );
+    assert_eq!(restored.content("assets/logo.png"), None);
+
+    // Tampered root_tree hash is rejected even when blobs match files.
+    let (mut tampered, entries) = round_trip(&state);
+    tampered.root_tree = "0".repeat(64);
+    let err = VfsDomain::restore_bulk(tampered, entries).expect_err("tampered root_tree");
+    assert!(err.contains("root_tree"), "{err}");
 }

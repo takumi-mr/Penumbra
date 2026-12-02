@@ -61,10 +61,10 @@ pub fn normalize_path(raw: &str) -> Result<String, String> {
     Ok(raw.to_string())
 }
 
-/// 読み込んだファイル群（相対パスと UTF-8 内容、およびスキップしたパス）。
+/// 読み込んだファイル群（相対パスとバイト列の内容、およびスキップしたパス）。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct LoadedTree {
-    pub files: Vec<(String, String)>,
+    pub files: Vec<(String, Vec<u8>)>,
     pub skipped: Vec<String>,
 }
 
@@ -74,7 +74,7 @@ pub struct LoadedTree {
 /// 範囲外なら拒否しなければならない。`cancelled` が `true` を返したら速やかに中断する。
 /// 呼び出しはブロックしうる（Effect の実行ではブロッキング用スレッドから呼ぶ）。
 pub trait TreeStorage: Send + Sync + fmt::Debug {
-    /// `root` 配下の UTF-8 テキストファイルを読み込む。
+    /// `root` 配下のファイル（バイナリを含む）を読み込む。
     ///
     /// # Errors
     /// `root` が許可範囲外・存在しない、読み込みに失敗した、またはキャンセルされた場合。
@@ -87,7 +87,7 @@ pub trait TreeStorage: Send + Sync + fmt::Debug {
     fn flush_tree(
         &self,
         root: &str,
-        writes: &[(String, String)],
+        writes: &[(String, Vec<u8>)],
         deletes: &[String],
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(), String>;

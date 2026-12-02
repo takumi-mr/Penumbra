@@ -13,7 +13,10 @@
 
 pub mod ast_merge;
 pub mod merge;
+pub mod tree;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use penumbra_capability::SideEffectLevel;
 use penumbra_capability::storage::TreeStorage;
 use penumbra_core::core_types::{
@@ -22,7 +25,7 @@ use penumbra_core::core_types::{
 };
 use penumbra_core::replication::{BulkEntry, ReplicaBulk};
 use penumbra_store::EffectExecutor;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::future::Future;
@@ -35,80 +38,152 @@ pub use merge::{LineMerger, MergeConflict, SemanticMerger, merger_for, three_way
 pub use penumbra_capability::storage::{
     LoadedTree, MAX_FILE_BYTES, MAX_LOAD_FILES, MAX_PATH_BYTES, MAX_PATH_DEPTH, normalize_path,
 };
+pub use tree::{TreeEntry, TreeNode, empty_tree_hash};
 
-/// ファイル内容の SHA-256（16進）。
-pub fn content_hash(content: &str) -> String {
-    hex::encode(Sha256::digest(content.as_bytes()))
+/// 任意バイト列の SHA-256（16進）。
+#[must_use]
+pub fn blob_hash(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
 }
 
-/// 参照カウントで共有される不変テキスト（`imbl` ノード複製時に内容をコピーしない）。
-#[derive(Clone, PartialEq, Eq)]
-pub struct Text(Arc<str>);
+/// UTF-8 テキスト内容の SHA-256（16進）。`blob_hash(content.as_bytes())` と同一。
+#[must_use]
+pub fn content_hash(content: &str) -> String {
+    blob_hash(content.as_bytes())
+}
 
-impl Text {
-    pub fn new(s: &str) -> Self {
-        Self(Arc::from(s))
+/// 参照カウントで共有される不変バイナリ blob（`imbl` ノード複製時に内容をコピーしない）。
+#[derive(Clone, PartialEq, Eq)]
+pub struct Blob(Arc<[u8]>);
+
+impl Blob {
+    #[must_use]
+    pub fn new(bytes: impl AsRef<[u8]>) -> Self {
+        Self(Arc::from(bytes.as_ref()))
     }
 
-    pub fn as_str(&self) -> &str {
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
+
+    /// 内容が妥当な UTF-8 なら `&str` を返す。バイナリなら `None`。
+    #[must_use]
+    pub fn as_str(&self) -> Option<&str> {
+        std::str::from_utf8(&self.0).ok()
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    #[must_use]
+    pub fn is_utf8(&self) -> bool {
+        self.as_str().is_some()
+    }
 }
 
-impl std::fmt::Debug for Text {
+impl std::fmt::Debug for Blob {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Text")
+        f.debug_struct("Blob")
             .field("bytes", &self.0.len())
+            .field("utf8", &self.is_utf8())
             .finish()
     }
 }
 
-impl Serialize for Text {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.0)
-    }
-}
-
-/// VFS の不変状態。
+/// VFS の不変状態（バイナリ対応の Merkle ツリー、ADR-0059 §1）。
 ///
-/// `blobs` はシリアライズしないため、複製のスナップショットでは `ReplicaBulk` で別に運ぶ（ADR-0051）。
+/// `blobs` と `trees` はシリアライズしないため、複製のスナップショットでは `ReplicaBulk` で
+/// `blobs` を運び、復元時に `trees` を再構築して `root_tree` と照合する（ADR-0051）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VfsState {
     /// マウント済みのホストディレクトリ（絶対パス）。
     pub mount_root: Option<String>,
-    /// パス → 内容ハッシュ。
+    /// ルートディレクトリ [`TreeNode`] の SHA-256 ハッシュ。
+    #[serde(default = "empty_tree_hash")]
+    pub root_tree: String,
+    /// パス → 内容ハッシュ（パス単位の高速参照用インデックス）。
     pub files: imbl::OrdMap<String, String>,
     /// 最後にディスクと同期した時点のパス → 内容ハッシュ。
     pub persisted: imbl::OrdMap<String, String>,
-    /// 内容ハッシュ → 内容（Content-Addressed）。3方向マージの共通祖先の参照にも使う。
+    /// ディレクトリハッシュ → [`TreeNode`]（変更のない部分木は `Arc` で共有）。
+    #[serde(skip)]
+    pub trees: imbl::OrdMap<String, Arc<TreeNode>>,
+    /// 内容ハッシュ → バイナリ blob（Content-Addressed）。3方向マージの共通祖先の参照にも使う。
     /// MCP スナップショットへ全文を載せないためシリアライズしない（内容は `vfs.read_file` で取得）。
     #[serde(skip)]
-    pub blobs: imbl::OrdMap<String, Text>,
+    pub blobs: imbl::OrdMap<String, Blob>,
 }
 
 impl VfsState {
-    /// パスの現在の内容。
+    /// パスの現在の内容（UTF-8 テキストの場合のみ `Some`）。
     pub fn content(&self, path: &str) -> Option<&str> {
         self.files
             .get(path)
             .and_then(|h| self.blobs.get(h))
-            .map(Text::as_str)
+            .and_then(Blob::as_str)
     }
 
-    fn with_content(&self, path: &str, content: &str) -> Self {
+    /// パスの現在の生バイト列（テキスト・バイナリ両対応）。
+    pub fn content_bytes(&self, path: &str) -> Option<&[u8]> {
+        self.files
+            .get(path)
+            .and_then(|h| self.blobs.get(h))
+            .map(Blob::as_bytes)
+    }
+
+    /// 現在のルート Merkle ツリーの SHA-256 ハッシュ。
+    #[must_use]
+    pub fn root_tree_hash(&self) -> &str {
+        &self.root_tree
+    }
+
+    /// ハッシュから [`TreeNode`] を引く。
+    #[must_use]
+    pub fn tree(&self, hash: &str) -> Option<&Arc<TreeNode>> {
+        self.trees.get(hash)
+    }
+
+    /// ディレクトリパス（空文字でルート）に対応する部分木の SHA-256 ハッシュ。
+    #[must_use]
+    pub fn subtree_hash(&self, dir_path: &str) -> Option<String> {
+        match tree::lookup_entry(&self.trees, &self.root_tree, dir_path) {
+            Some(TreeEntry::Tree { hash }) => Some(hash),
+            _ => None,
+        }
+    }
+
+    fn with_bytes(&self, path: &str, bytes: &[u8]) -> Result<Self, String> {
         let mut next = self.clone();
-        let hash = content_hash(content);
+        let hash = blob_hash(bytes);
+        next.root_tree = tree::insert_path(&mut next.trees, &next.root_tree, path, hash.clone())?;
+        next.trees = tree::reachable_trees(&next.trees, &next.root_tree);
         next.blobs
             .entry(hash.clone())
-            .or_insert_with(|| Text::new(content));
+            .or_insert_with(|| Blob::new(bytes));
         next.files.insert(path.to_string(), hash);
+        Ok(next)
+    }
+
+    fn without_path(&self, path: &str) -> Self {
+        let mut next = self.clone();
+        next.files.remove(path);
+        next.root_tree = tree::remove_path(&mut next.trees, &next.root_tree, path);
+        next.trees = tree::reachable_trees(&next.trees, &next.root_tree);
         next
     }
 
-    /// `files` にも `persisted` にも参照されていない孤立 blob を `blobs` から除去する（純粋関数）。
+    /// `files` にも `persisted` にも参照されていない孤立 blob と、現在の `root_tree` から
+    /// 到達不能なディレクトリノードを除去する（純粋関数）。
     ///
-    /// `imbl::OrdMap` は構造共有しているため、GC 後も生きているエントリのメモリは再利用される。
-    /// 参照される可能性のあるハッシュ集合は `files.values()` と `persisted.values()` の和集合とする。
+    /// `imbl::OrdMap` と `Arc<TreeNode>` は構造共有しているため、GC 後も生きているエントリのメモリは再利用される。
     pub fn gc_blobs(&self) -> Self {
         let reachable: std::collections::HashSet<&String> =
             self.files.values().chain(self.persisted.values()).collect();
@@ -118,6 +193,7 @@ impl VfsState {
             .into_iter()
             .filter(|(hash, _)| reachable.contains(hash))
             .collect();
+        next.trees = tree::reachable_trees(&next.trees, &next.root_tree);
         next
     }
 
@@ -128,8 +204,8 @@ impl VfsState {
         self.blobs
             .iter()
             .filter(|(hash, _)| !reachable.contains(hash))
-            .fold((0usize, 0usize), |(count, bytes), (_, text)| {
-                (count + 1, bytes + text.as_str().len())
+            .fold((0usize, 0usize), |(count, bytes), (_, blob)| {
+                (count + 1, bytes + blob.len())
             })
     }
 }
@@ -166,6 +242,14 @@ pub enum VfsAction {
         #[serde(default)]
         base_hash: Option<String>,
     },
+    /// バイナリファイル（Base64 エンコード）を作成・更新する。
+    /// 両側が並行変更した場合は自動マージせず競合として拒否する（ADR-0059 §1）。
+    WriteBinaryFile {
+        path: String,
+        content_base64: String,
+        #[serde(default)]
+        base_hash: Option<String>,
+    },
     DeleteFile {
         path: String,
         base_hash: String,
@@ -174,7 +258,7 @@ pub enum VfsAction {
         root: String,
     },
     CommitToDisk {},
-    /// 到達不能 blob をメモリから除去する。
+    /// 到達不能 blob と不要なディレクトリノードをメモリから除去する。
     GcBlobs {},
 }
 
@@ -185,7 +269,7 @@ pub enum VfsEffect {
     },
     FlushToDisk {
         root: String,
-        writes: Vec<(String, String)>,
+        writes: Vec<(String, Vec<u8>)>,
         deletes: Vec<String>,
     },
 }
@@ -194,7 +278,7 @@ pub enum VfsEffect {
 pub enum VfsEffectResult {
     Loaded {
         root: String,
-        files: Vec<(String, String)>,
+        files: Vec<(String, Vec<u8>)>,
         skipped: Vec<String>,
     },
     /// `written` はパスと書き出した内容のハッシュ。
@@ -242,7 +326,7 @@ os_ui_macros::define_dual_actions! {
         WriteFile {
             tool: "vfs.write_file",
             label: "Write File",
-            description: "Create or update a file in the agent's ShadowBranch (Reversible). Concurrent human edits are three-way merged on rebase.",
+            description: "Create or update a UTF-8 file in the agent's ShadowBranch (Reversible). Concurrent human edits are three-way merged on rebase.",
             side_effect: SideEffectLevel::Reversible,
             guard: true,
             guard_reason: "always allowed",
@@ -252,6 +336,23 @@ os_ui_macros::define_dual_actions! {
                 "properties": {
                     "path": { "type": "string" },
                     "content": { "type": "string" },
+                    "base_hash": { "type": "string", "description": "Hash from vfs.read_file; omit to create a new file." }
+                }
+            }),
+        },
+        WriteBinaryFile {
+            tool: "vfs.write_binary_file",
+            label: "Write Binary File",
+            description: "Create or update a binary file (base64-encoded) in the agent's ShadowBranch (Reversible). Concurrent edits to binary files conflict rather than auto-merge.",
+            side_effect: SideEffectLevel::Reversible,
+            guard: true,
+            guard_reason: "always allowed",
+            schema: json!({
+                "type": "object",
+                "required": ["path", "content_base64"],
+                "properties": {
+                    "path": { "type": "string" },
+                    "content_base64": { "type": "string", "description": "Standard base64-encoded file bytes." },
                     "base_hash": { "type": "string", "description": "Hash from vfs.read_file; omit to create a new file." }
                 }
             }),
@@ -306,24 +407,30 @@ os_ui_macros::define_dual_actions! {
     }
 }
 
-/// `WriteFile` の最終内容を決定する（guard と transition で共用する純粋関数）。
-fn resolve_write(
+/// `WriteFile` / `WriteBinaryFile` の最終バイト列を決定する（guard と transition で共用する純粋関数）。
+///
+/// 3方向マージは祖先・現在・入力がいずれも妥当な UTF-8 テキストの場合にのみ適用する。
+/// いずれかがバイナリの場合は並行編集を競合として拒否する（ADR-0059 §1）。
+fn resolve_write_bytes(
     state: &VfsState,
     path: &str,
-    content: &str,
+    content: &[u8],
     base_hash: Option<&str>,
-) -> Result<String, String> {
+) -> Result<(String, Vec<u8>), String> {
     let path = normalize_path(path)?;
     if content.len() as u64 > MAX_FILE_BYTES {
         return Err(format!("'{path}' exceeds {MAX_FILE_BYTES} bytes"));
     }
-    match (state.files.get(&path), base_hash) {
-        (None, None) => Ok(content.to_string()),
-        (Some(_), None) => Err(format!(
-            "'{path}' already exists; pass base_hash from vfs.read_file to edit it"
-        )),
-        (None, Some(_)) => Err(format!("'{path}' no longer exists")),
-        (Some(current), Some(base)) if current == base => Ok(content.to_string()),
+    tree::check_path_conflict(&state.trees, &state.root_tree, &path)?;
+    let final_bytes = match (state.files.get(&path), base_hash) {
+        (None, None) => content.to_vec(),
+        (Some(_), None) => {
+            return Err(format!(
+                "'{path}' already exists; pass base_hash from vfs.read_file to edit it"
+            ));
+        }
+        (None, Some(_)) => return Err(format!("'{path}' no longer exists")),
+        (Some(current), Some(base)) if current == base => content.to_vec(),
         (Some(current), Some(base)) => {
             let ancestor = state
                 .blobs
@@ -333,14 +440,34 @@ fn resolve_write(
                 .blobs
                 .get(current)
                 .ok_or_else(|| format!("missing content for '{path}'"))?;
-            three_way_merge(&path, ancestor.as_str(), ours.as_str(), content).map_err(|c| {
-                format!(
-                    "{} merge conflict in '{path}': concurrent edits overlap",
-                    c.merger
-                )
-            })
+            match (
+                ancestor.as_str(),
+                ours.as_str(),
+                std::str::from_utf8(content).ok(),
+            ) {
+                (Some(anc), Some(cur), Some(theirs)) => three_way_merge(&path, anc, cur, theirs)
+                    .map(String::into_bytes)
+                    .map_err(|c| {
+                        format!(
+                            "{} merge conflict in '{path}': concurrent edits overlap",
+                            c.merger
+                        )
+                    })?,
+                _ => {
+                    return Err(format!(
+                        "binary merge conflict in '{path}': concurrent edits to binary files cannot be merged"
+                    ));
+                }
+            }
         }
-    }
+    };
+    Ok((path, final_bytes))
+}
+
+fn decode_base64(path: &str, encoded: &str) -> Result<Vec<u8>, String> {
+    BASE64
+        .decode(encoded)
+        .map_err(|e| format!("invalid base64 content for '{path}': {e}"))
 }
 
 /// `DeleteFile` の前提条件。
@@ -355,12 +482,12 @@ fn check_delete(state: &VfsState, path: &str, base_hash: &str) -> Result<String,
     }
 }
 
-fn pending_disk_changes(state: &VfsState) -> (Vec<(String, String)>, Vec<String>) {
+fn pending_disk_changes(state: &VfsState) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
     let writes = state
         .files
         .iter()
         .filter(|(p, h)| state.persisted.get(*p) != Some(*h))
-        .filter_map(|(p, _)| state.content(p).map(|c| (p.clone(), c.to_string())))
+        .filter_map(|(p, _)| state.content_bytes(p).map(|b| (p.clone(), b.to_vec())))
         .collect();
     let deletes = state
         .persisted
@@ -373,7 +500,7 @@ fn pending_disk_changes(state: &VfsState) -> (Vec<(String, String)>, Vec<String>
 
 fn describe(state: &VfsState, path: &str) -> Option<String> {
     let hash = state.files.get(path)?;
-    let bytes = state.blobs.get(hash).map_or(0, |t| t.as_str().len());
+    let bytes = state.blobs.get(hash).map_or(0, Blob::len);
     Some(format!("{} ({bytes} bytes)", &hash[..12.min(hash.len())]))
 }
 
@@ -401,15 +528,16 @@ fn secure_chrome() -> ViewNodeIr {
     }
 }
 
-/// スナップショットに blob の内容を添え、レプリカで内容ハッシュを検証して戻す（ADR-0051）。
+/// スナップショットにバイナリ対応の blob 内容を添え、レプリカで内容ハッシュと
+/// Merkle ツリーのルートを検証して戻す（ADR-0051 / ADR-0059 §1）。
 impl ReplicaBulk for VfsDomain {
     fn bulk_entries(state: &VfsState) -> Vec<BulkEntry> {
         state
             .blobs
             .iter()
-            .map(|(hash, text)| BulkEntry {
+            .map(|(hash, blob)| BulkEntry {
                 key: hash.clone(),
-                data: text.as_str().as_bytes().to_vec(),
+                data: blob.as_bytes().to_vec(),
             })
             .collect()
     }
@@ -417,16 +545,14 @@ impl ReplicaBulk for VfsDomain {
     fn restore_bulk(mut state: VfsState, entries: Vec<BulkEntry>) -> Result<VfsState, String> {
         let mut blobs = imbl::OrdMap::new();
         for entry in entries {
-            let content = String::from_utf8(entry.data)
-                .map_err(|_| format!("blob {} is not UTF-8", entry.key))?;
-            let hash = content_hash(&content);
+            let hash = blob_hash(&entry.data);
             if hash != entry.key {
                 return Err(format!(
                     "blob {} does not match its content hash {hash}",
                     entry.key
                 ));
             }
-            blobs.insert(hash, Text::new(&content));
+            blobs.insert(hash, Blob::new(entry.data));
         }
         if let Some(missing) = state
             .files
@@ -436,6 +562,14 @@ impl ReplicaBulk for VfsDomain {
         {
             return Err(format!("snapshot is missing blob {missing}"));
         }
+        let (rebuilt_root, trees) = tree::rebuild_from_files(&state.files)?;
+        if state.root_tree != rebuilt_root {
+            return Err(format!(
+                "snapshot root_tree {} does not match rebuilt Merkle tree {rebuilt_root}",
+                state.root_tree
+            ));
+        }
+        state.trees = trees;
         state.blobs = blobs;
         Ok(state)
     }
@@ -453,10 +587,13 @@ impl StateDomain for VfsDomain {
     }
 
     fn initial_state() -> Self::State {
+        let (root_tree, trees) = tree::initial_trees();
         VfsState {
             mount_root: None,
+            root_tree,
             files: imbl::OrdMap::new(),
             persisted: imbl::OrdMap::new(),
+            trees,
             blobs: imbl::OrdMap::new(),
         }
     }
@@ -467,7 +604,7 @@ impl StateDomain for VfsDomain {
             .files
             .values()
             .filter_map(|h| state.blobs.get(h))
-            .map(|t| t.as_str().len())
+            .map(Blob::len)
             .sum();
         let (unreachable_blob_count, unreachable_blob_bytes) = state.unreachable_blobs();
         VfsComputed {
@@ -517,6 +654,18 @@ impl StateDomain for VfsDomain {
                 1,
                 20,
                 format!("Write {path} ({} bytes)", content.len()),
+            ),
+            VfsAction::WriteBinaryFile {
+                path,
+                content_base64,
+                ..
+            } => meta(
+                "vfs.write_binary_file",
+                format!("/vfs/files/{path}"),
+                SideEffectLevel::Reversible,
+                1,
+                20,
+                format!("Write binary {path} ({} b64 chars)", content_base64.len()),
             ),
             VfsAction::DeleteFile { path, .. } => meta(
                 "vfs.delete_file",
@@ -572,7 +721,16 @@ impl StateDomain for VfsDomain {
                 path,
                 content,
                 base_hash,
-            } => resolve_write(state, path, content, base_hash.as_deref()).map(|_| ()),
+            } => resolve_write_bytes(state, path, content.as_bytes(), base_hash.as_deref())
+                .map(|_| ()),
+            VfsAction::WriteBinaryFile {
+                path,
+                content_base64,
+                base_hash,
+            } => {
+                let bytes = decode_base64(path, content_base64)?;
+                resolve_write_bytes(state, path, &bytes, base_hash.as_deref()).map(|_| ())
+            }
             VfsAction::DeleteFile { path, base_hash } => {
                 check_delete(state, path, base_hash).map(|_| ())
             }
@@ -602,16 +760,28 @@ impl StateDomain for VfsDomain {
                     .iter()
                     .filter(|(p, _)| p.starts_with(prefix.as_str()))
                     .map(|(p, h)| {
-                        let bytes = state.blobs.get(h).map_or(0, |t| t.as_str().len());
+                        let bytes = state.blobs.get(h).map_or(0, Blob::len);
                         json!({ "path": p, "hash": h, "bytes": bytes })
                     })
                     .collect();
-                unchanged(Some(json!({ "files": files })))
+                unchanged(Some(
+                    json!({ "files": files, "root_tree": state.root_tree }),
+                ))
             }
             VfsAction::ReadFile { path } => {
                 let result = normalize_path(path).ok().and_then(|p| {
                     let hash = state.files.get(&p)?;
-                    Some(json!({ "path": p, "hash": hash, "content": state.content(&p)? }))
+                    let blob = state.blobs.get(hash)?;
+                    match blob.as_str() {
+                        Some(text) => Some(json!({ "path": p, "hash": hash, "content": text })),
+                        None => Some(json!({
+                            "path": p,
+                            "hash": hash,
+                            "content_base64": BASE64.encode(blob.as_bytes()),
+                            "encoding": "base64",
+                            "bytes": blob.len(),
+                        })),
+                    }
                 });
                 unchanged(result)
             }
@@ -619,28 +789,38 @@ impl StateDomain for VfsDomain {
                 path,
                 content,
                 base_hash,
-            } => match (
-                normalize_path(path),
-                resolve_write(state, path, content, base_hash.as_deref()),
-            ) {
-                (Ok(path), Ok(final_content)) => TransitionOutput {
-                    new_state: state.with_content(&path, &final_content),
+            } => match resolve_write_bytes(state, path, content.as_bytes(), base_hash.as_deref())
+                .and_then(|(p, bytes)| state.with_bytes(&p, &bytes))
+            {
+                Ok(new_state) => TransitionOutput {
+                    new_state,
                     pending_effect: None,
                     read_result: None,
                 },
-                _ => unchanged(None),
+                Err(_) => unchanged(None),
+            },
+            VfsAction::WriteBinaryFile {
+                path,
+                content_base64,
+                base_hash,
+            } => match decode_base64(path, content_base64)
+                .and_then(|raw| resolve_write_bytes(state, path, &raw, base_hash.as_deref()))
+                .and_then(|(p, bytes)| state.with_bytes(&p, &bytes))
+            {
+                Ok(new_state) => TransitionOutput {
+                    new_state,
+                    pending_effect: None,
+                    read_result: None,
+                },
+                Err(_) => unchanged(None),
             },
             VfsAction::DeleteFile { path, base_hash } => match check_delete(state, path, base_hash)
             {
-                Ok(path) => {
-                    let mut next = state.clone();
-                    next.files.remove(&path);
-                    TransitionOutput {
-                        new_state: next,
-                        pending_effect: None,
-                        read_result: None,
-                    }
-                }
+                Ok(path) => TransitionOutput {
+                    new_state: state.without_path(&path),
+                    pending_effect: None,
+                    read_result: None,
+                },
                 Err(_) => unchanged(None),
             },
             VfsAction::Mount { root } => TransitionOutput {
@@ -682,10 +862,15 @@ impl StateDomain for VfsDomain {
         let mut next = state.clone();
         match result {
             VfsEffectResult::Loaded { root, files, .. } => {
+                let (root_tree, trees) = tree::initial_trees();
                 next.mount_root = Some(root);
+                next.root_tree = root_tree;
+                next.trees = trees;
                 next.files = imbl::OrdMap::new();
                 for (path, content) in &files {
-                    next = next.with_content(path, content);
+                    if let Ok(updated) = next.with_bytes(path, content) {
+                        next = updated;
+                    }
                 }
                 next.persisted = next.files.clone();
             }
@@ -795,6 +980,7 @@ impl StateDomain for VfsDomain {
                     "list_files",
                     "read_file",
                     "write_file",
+                    "write_binary_file",
                     "delete_file",
                     "mount",
                     "commit_to_disk",
@@ -821,16 +1007,27 @@ impl StateDomain for VfsDomain {
     fn merkle_leaves(state: &Self::State) -> Vec<penumbra_core::MerkleLeaf> {
         use penumbra_core::MerkleLeaf;
 
-        let mut leaves = Vec::with_capacity(2 + state.files.len() + state.persisted.len());
+        let mut leaves =
+            Vec::with_capacity(3 + state.files.len() + state.persisted.len() + state.blobs.len());
         match &state.mount_root {
             Some(root) => leaves.push(MerkleLeaf::from_bytes("vfs:mount_root", root.as_bytes())),
             None => leaves.push(MerkleLeaf::new("vfs:mount_root", [0; 32])),
         }
+        leaves.push(MerkleLeaf::from_bytes(
+            "vfs:root_tree",
+            state.root_tree.as_bytes(),
+        ));
         for (path, hash) in &state.files {
-            // パス → 実内容（blob）を指す葉。blob が欠けている場合も内容ハッシュが変わる
-            let content = state.blobs.get(hash).map(Text::as_str).unwrap_or_default();
-            let value = Sha256::digest(format!("{path}\0{content}").as_bytes());
-            leaves.push(MerkleLeaf::new(format!("vfs:file:{path}"), value.into()));
+            // パス → 実内容（バイナリ対応 blob）を指す葉。blob が欠けている場合も内容ハッシュが変わる
+            let content = state.blobs.get(hash).map_or(&[][..], Blob::as_bytes);
+            let mut hasher = Sha256::new();
+            hasher.update(path.as_bytes());
+            hasher.update(b"\0");
+            hasher.update(content);
+            leaves.push(MerkleLeaf::new(
+                format!("vfs:file:{path}"),
+                hasher.finalize().into(),
+            ));
         }
         for (path, hash) in &state.persisted {
             let value = Sha256::digest(format!("{path}\0{hash}").as_bytes());
@@ -839,10 +1036,10 @@ impl StateDomain for VfsDomain {
                 value.into(),
             ));
         }
-        for (hash, text) in &state.blobs {
+        for (hash, blob) in &state.blobs {
             leaves.push(MerkleLeaf::from_bytes(
                 format!("vfs:blob:{hash}"),
-                text.as_str().as_bytes(),
+                blob.as_bytes(),
             ));
         }
         leaves
@@ -909,7 +1106,7 @@ impl EffectExecutor for VfsDomain {
                     Ok(VfsEffectResult::Flushed {
                         written: writes
                             .iter()
-                            .map(|(p, c)| (p.clone(), content_hash(c)))
+                            .map(|(p, c)| (p.clone(), blob_hash(c)))
                             .collect(),
                         deleted: deletes,
                     })
