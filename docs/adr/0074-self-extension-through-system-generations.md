@@ -77,10 +77,54 @@ It changes only through a new boot generation (a reboot, or `kexec` where suppor
 ### 8. Staging
 
 1. The generation data model and manifest format, usable first for workspaces and agents.
-2. The `adapter` world and one real adapter, end to end through build, staging, approval and activation.
+2. The `adapter` world and one real adapter, end to end through build, staging, approval and activation, validated by the cycle of section 9.
 3. The replay-and-compare tool.
 4. Tightening policy hooks.
 5. Versioned domains (a design ADR first), then driver components at Milestone 5.
+
+### 9. Validating the loop: one full cycle
+
+Step 2 of the staging is considered done only when one real extension has gone through the whole cycle and the results are recorded. This is a test of the pipeline, not a proof that the approach scales.
+
+**The experiment.** An AI writes one small, real adapter chosen in advance, against a written contract: a versioned WIT interface and a set of conformance tests **written by a human**. The adapter goes through isolated build, independent rebuild, staging, replay and compare, approval, activation, and a deliberate rollback.
+
+**Test assets.**
+
+- The contract tests are owned by a human and cannot be edited by the author agent.
+- A test added for a new feature must **fail on the previous generation and pass on the new one**.
+- Tests the author never saw are kept back and used only at staging.
+- A mutation score for the adapter's tests is reported, so weak tests are visible.
+- Accepted tests are stored in the generation tree and run against every later candidate, so regressions are caught.
+
+**Faulty candidates.** The pipeline is judged by what it rejects as much as by what it accepts. Alongside the good adapter, these candidates are submitted, and each must be stopped:
+
+1. an adapter that fails the conformance tests;
+2. an adapter that requests more capability or more WIT imports than its manifest declares;
+3. an adapter whose output differs between two replays (non-determinism);
+4. an adapter that hangs after activation, so that the watchdog must roll back;
+5. a policy extension that loosens a rule, which must be refused online;
+6. a candidate whose independent rebuild gives a different hash.
+
+**What is measured.**
+
+- Time the human spent approving, and what the approval summary let them answer without reading the binary (checked with a reviewer who did not write the prompt).
+- For each stage (build, conformance, rebuild, replay, review), the defects it caught, and any that escaped and were found later.
+- Wall-clock time per stage, and the measured time from a hang to the previous generation running again (detection and switch separately).
+- The number of human interventions.
+- The rate of identical hashes in independent rebuilds.
+- Whether the test assets accumulated and ran in later cycles.
+
+**Criteria.** The thresholds (for example the longest acceptable approval time) are fixed and written down before the run, not after. The cycle passes if:
+
+- the good adapter is activated after a review within the agreed time;
+- every faulty candidate is rejected at the intended stage or earlier;
+- the rollback drill restores the previous generation within the measured and agreed time, with no inconsistent data;
+- independent rebuilds give identical hashes;
+- the approver could state the capability and import delta from the summary alone.
+
+**If it fails,** each failure is recorded as a finding, the design of the failing stage is revised, and the cycle is run again before step 3 starts. The results, including failures, are written into an addendum or a new ADR.
+
+**What one cycle does not show.** It does not validate device drivers (which need real hardware), versioned domains, or the effort of keeping the loop going over many generations.
 
 ### Rejected alternatives
 
