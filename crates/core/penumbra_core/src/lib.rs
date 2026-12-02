@@ -9,6 +9,7 @@ pub use penumbra_capability::SideEffectLevel;
 
 pub mod conflict;
 pub mod core_types;
+pub mod history;
 pub mod merkle;
 pub mod replication;
 pub mod risk;
@@ -23,6 +24,7 @@ pub use core_types::{
     ActionMeta, DiffEntry, DiffKind, HlcTimestamp, McpToolSpec, Revision, StateDiff, StateDomain,
     TransitionOutput, ViewNodeIr,
 };
+pub use history::{CommitMeta, CommitOrigin, Provenance};
 pub use merkle::{MerkleDiff, MerkleIndex, MerkleLeaf, MerkleProof, MerkleSibling};
 pub use replication::{MainChange, ReplicaApply, ReplicaSnapshot, ReplicationDelta, StoreRole};
 pub use risk::{

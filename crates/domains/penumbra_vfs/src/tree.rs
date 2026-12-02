@@ -261,6 +261,70 @@ pub fn rebuild_from_files(
     Ok((root, kept))
 }
 
+/// Walks the tree rooted at `root_hash` and returns a flat `path -> blob_hash` map.
+///
+/// Used to restore the working `files` index from a historical commit's `root_tree` (ADR-0081).
+/// Missing tree nodes are simply skipped, so the caller can detect and reject incomplete history.
+#[must_use]
+pub fn list_files(
+    trees: &imbl::OrdMap<String, Arc<TreeNode>>,
+    root_hash: &str,
+) -> imbl::OrdMap<String, String> {
+    fn walk(
+        trees: &imbl::OrdMap<String, Arc<TreeNode>>,
+        node_hash: &str,
+        prefix: &str,
+        out: &mut imbl::OrdMap<String, String>,
+    ) {
+        let Some(node) = trees.get(node_hash) else {
+            return;
+        };
+        for (name, entry) in &node.entries {
+            let path = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            match entry {
+                TreeEntry::Blob { hash } => {
+                    out.insert(path, hash.clone());
+                }
+                TreeEntry::Tree { hash } => walk(trees, hash, &path, out),
+            }
+        }
+    }
+    let mut out = imbl::OrdMap::new();
+    walk(trees, root_hash, "", &mut out);
+    out
+}
+
+/// Collects every blob hash referenced by the tree rooted at `root_hash`.
+#[must_use]
+pub fn blob_hashes_in_tree(
+    trees: &imbl::OrdMap<String, Arc<TreeNode>>,
+    root_hash: &str,
+) -> HashSet<String> {
+    let mut hashes = HashSet::new();
+    let mut stack = vec![root_hash.to_string()];
+    let mut visited = HashSet::new();
+    while let Some(hash) = stack.pop() {
+        if !visited.insert(hash.clone()) {
+            continue;
+        }
+        if let Some(node) = trees.get(&hash) {
+            for entry in node.entries.values() {
+                match entry {
+                    TreeEntry::Blob { hash } => {
+                        hashes.insert(hash.clone());
+                    }
+                    TreeEntry::Tree { hash } => stack.push(hash.clone()),
+                }
+            }
+        }
+    }
+    hashes
+}
+
 /// Returns a map containing only the [`TreeNode`]s reachable from `root_hash`, preserving `Arc`
 /// structural sharing.
 #[must_use]

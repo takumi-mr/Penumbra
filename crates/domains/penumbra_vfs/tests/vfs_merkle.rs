@@ -42,19 +42,26 @@ fn merkle_diff_reports_only_changed_files() {
     let diff = ia.diff(&ib);
     let mut changed_keys: Vec<String> = diff.changed.iter().map(|l| l.key.clone()).collect();
     changed_keys.sort_unstable();
-    // b.txt の内容が変わったので、パスの葉・ルートツリーの葉・新しい blob の葉が変わり、
+    // b.txt の内容が変わったので、パスの葉・ルートツリーの葉・新しい blob の葉・新しい
+    // ルートのツリーノードの葉が増え（ADR-0081: ツリーノードも履歴のため葉に載る）、
     // 古い blob の葉（b.txt から参照されなくなった）は取り除かれる
     let new_blob = format!("vfs:blob:{}", penumbra_vfs::content_hash("changed"));
     let old_blob = format!("vfs:blob:{}", penumbra_vfs::content_hash("2"));
-    assert_eq!(
-        changed_keys,
-        vec![
-            new_blob,
-            "vfs:file:b.txt".to_string(),
-            "vfs:root_tree".to_string(),
-        ]
-    );
-    assert_eq!(diff.removed, vec![old_blob]);
+    let new_tree = format!("vfs:tree:{}", b.root_tree);
+    let mut expected = vec![
+        new_blob,
+        "vfs:file:b.txt".to_string(),
+        "vfs:root_tree".to_string(),
+        new_tree,
+    ];
+    expected.sort_unstable();
+    assert_eq!(changed_keys, expected);
+    let old_tree = format!("vfs:tree:{}", a.root_tree);
+    let mut removed = diff.removed.clone();
+    removed.sort_unstable();
+    let mut expected_removed = vec![old_blob, old_tree];
+    expected_removed.sort_unstable();
+    assert_eq!(removed, expected_removed);
 }
 
 #[test]

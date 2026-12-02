@@ -117,6 +117,7 @@ fn snapshot_with(branches: &[(u128, BranchStatus)]) -> Snapshot<WorkspaceDomain>
                 action_log: Vec::new(),
                 pending_effect: None,
                 escalation: None,
+                provenance: penumbra_core::history::Provenance::default(),
                 diff: StateDiff::default(),
                 status: status.clone(),
             }),

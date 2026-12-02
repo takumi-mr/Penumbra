@@ -288,6 +288,11 @@ async fn mount_edit_and_commit_to_disk_requires_human_approval() {
     let snap = h.store.snapshot();
     assert!(snap.main_computed.mounted);
     assert_eq!(snap.main_computed.file_count, 4, "binary file is loaded");
+    // 読み込み結果でツリーが変わったので、System のコミットが封印される（ADR-0081）
+    let head = snap.main_state.history.head_commit().expect("mount commit");
+    assert_eq!(head.origin, penumbra_core::history::CommitOrigin::System);
+    assert_eq!(head.root_tree, snap.main_state.root_tree);
+    assert!(!snap.main_computed.has_uncommitted_changes);
     assert_eq!(
         snap.main_state.content_bytes("binary.dat"),
         Some(&[0xff_u8, 0xfe, 0x00][..])

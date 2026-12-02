@@ -594,6 +594,7 @@ fn shadow(status: BranchStatus, with_pending: bool) -> ShadowBranch<WorkspaceDom
         action_log: Vec::new(),
         pending_effect: pending,
         escalation: None,
+        provenance: penumbra_core::history::Provenance::default(),
         diff: StateDiff::default(),
         status,
     }
