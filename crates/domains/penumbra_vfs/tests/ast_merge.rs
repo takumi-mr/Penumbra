@@ -203,10 +203,13 @@ fn files_with_syntax_errors_fall_back_to_the_line_merger() {
 }
 
 #[test]
-fn only_rust_sources_use_the_ast_merger() {
+fn supported_languages_use_ast_mergers_and_others_use_line_merger() {
     assert_eq!(merger_for("src/lib.rs").name(), "ast:rust");
     assert_eq!(merger_for("crates/x/src/main.rs").name(), "ast:rust");
-    assert_eq!(merger_for("README.md").name(), "line");
+    assert_eq!(merger_for("Cargo.toml").name(), "ast:toml");
+    assert_eq!(merger_for("config/settings.json").name(), "ast:json");
+    assert_eq!(merger_for("README.md").name(), "ast:markdown");
+    assert_eq!(merger_for("docs/guide.markdown").name(), "ast:markdown");
     assert_eq!(merger_for("notes.rs.txt").name(), "line");
     assert_eq!(merger_for("Makefile").name(), "line");
     assert_eq!(AstLanguage::for_path(".rs"), None);
@@ -238,4 +241,157 @@ fn an_ai_edit_rebased_onto_a_human_edit_merges_by_item() {
         "{merged}"
     );
     assert_parses(merged);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "calls the Tree-sitter C library")]
+fn rust_function_bodies_and_structs_merge_adjacent_lets_and_appended_statements() {
+    let fn_base = "\
+fn compute(a: i32, b: i32) -> i32 {
+    let x = a + 1;
+    let y = b + 1;
+    x + y
+}
+";
+    // 隣接する 2 行の let 束縛をそれぞれ編集 -> 行マージは隣接ハンク競合になるが AST は統合できる
+    let ours_adj = fn_base.replace("let x = a + 1;", "let x = a + 10;");
+    let theirs_adj = fn_base.replace("let y = b + 1;", "let y = b + 20;");
+    assert!(line_conflicts(fn_base, &ours_adj, &theirs_adj));
+    let merged_adj = ast(fn_base, &ours_adj, &theirs_adj).expect("adjacent let edits merge");
+    assert_parses(&merged_adj);
+    assert!(merged_adj.contains("let x = a + 10;") && merged_adj.contains("let y = b + 20;"));
+
+    // 末尾返り値式の直前に両側が別の let 文を追加
+    let ours_ins = fn_base.replace("    x + y\n", "    let log_a = x;\n    x + y\n");
+    let theirs_ins = fn_base.replace("    x + y\n", "    let log_b = y;\n    x + y\n");
+    assert!(line_conflicts(fn_base, &ours_ins, &theirs_ins));
+    let merged_ins = ast(fn_base, &ours_ins, &theirs_ins).expect("concurrent statements merge");
+    assert_parses(&merged_ins);
+    assert!(merged_ins.contains("let log_a = x;") && merged_ins.contains("let log_b = y;"));
+
+    // 同じ let 束縛を別々の式に変えた場合は競合する
+    let theirs_same_let = fn_base.replace("let x = a + 1;", "let x = a + 99;");
+    let conflict = AstMerger::new(AstLanguage::Rust)
+        .merge(fn_base, &ours_adj, &theirs_same_let)
+        .expect_err("conflicting edits to same let must conflict");
+    assert_eq!(conflict.merger, "ast:rust");
+
+    // 同じ struct への末尾フィールド追加同士も統合できる
+    let ours_struct = BASE.replace("    y: i32,\n}\n", "    y: i32,\n    z: i32,\n}\n");
+    let theirs_struct = BASE.replace("    y: i32,\n}\n", "    y: i32,\n    w: i32,\n}\n");
+    assert!(line_conflicts(BASE, &ours_struct, &theirs_struct));
+    let merged_struct = ast(BASE, &ours_struct, &theirs_struct).expect("struct fields merge");
+    assert_parses(&merged_struct);
+    assert!(merged_struct.contains("z: i32,") && merged_struct.contains("w: i32,"));
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "calls the Tree-sitter C library")]
+fn toml_tables_merge_concurrent_key_additions_and_preserve_comments() {
+    let base_toml = "\
+[package]
+name = \"demo\"
+version = \"0.1.0\"
+
+# Runtime dependencies
+[dependencies]
+serde = \"1.0\"
+";
+    let ours = format!("{base_toml}tokio = \"1.0\"\n");
+    let theirs = format!("{base_toml}imbl = \"7.0\"\n");
+    assert!(line_conflicts(base_toml, &ours, &theirs));
+
+    let strategy = AstMerger::new(AstLanguage::Toml);
+    let merged = strategy
+        .merge(base_toml, &ours, &theirs)
+        .expect("TOML merge");
+    assert!(merged.contains("# Runtime dependencies"), "{merged}");
+    assert!(merged.contains("tokio = \"1.0\""), "{merged}");
+    assert!(merged.contains("imbl = \"7.0\""), "{merged}");
+
+    // 同じキーに対する異なる値変更は競合する
+    let ours_ver = base_toml.replace("serde = \"1.0\"", "serde = \"1.1\"");
+    let theirs_ver = base_toml.replace("serde = \"1.0\"", "serde = \"2.0\"");
+    let err = strategy
+        .merge(base_toml, &ours_ver, &theirs_ver)
+        .expect_err("same key changed differently");
+    assert_eq!(err.merger, "ast:toml");
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "calls the Tree-sitter C library")]
+fn json_objects_merge_nested_additions_and_normalize_commas() {
+    let base_json =
+        "{\n  \"name\": \"penumbra\",\n  \"scripts\": {\n    \"build\": \"cargo build\"\n  }\n}\n";
+    let ours = base_json.replace(
+        "\"build\": \"cargo build\"\n",
+        "\"build\": \"cargo build\",\n    \"test\": \"cargo test\"\n",
+    );
+    let theirs = base_json.replace(
+        "\"build\": \"cargo build\"\n",
+        "\"build\": \"cargo build\",\n    \"lint\": \"cargo clippy\"\n",
+    );
+    assert!(line_conflicts(base_json, &ours, &theirs));
+
+    let strategy = AstMerger::new(AstLanguage::Json);
+    let merged = strategy
+        .merge(base_json, &ours, &theirs)
+        .expect("JSON merge");
+    let parsed: serde_json::Value = serde_json::from_str(&merged).expect("valid RFC 8259 JSON");
+    assert_eq!(parsed["scripts"]["build"], "cargo build");
+    assert_eq!(parsed["scripts"]["test"], "cargo test");
+    assert_eq!(parsed["scripts"]["lint"], "cargo clippy");
+
+    // 空オブジェクトへの並行追加および先頭キー削除＋末尾追加でもカンマが正しく正規化される
+    let empty = "{\n}\n";
+    let empty_ours = "{\n  \"a\": 1\n}\n";
+    let empty_theirs = "{\n  \"b\": 2\n}\n";
+    let merged_empty = strategy
+        .merge(empty, empty_ours, empty_theirs)
+        .expect("empty JSON object merge");
+    let parsed_empty: serde_json::Value =
+        serde_json::from_str(&merged_empty).expect("valid JSON from empty object");
+    assert_eq!(parsed_empty["a"], 1);
+    assert_eq!(parsed_empty["b"], 2);
+
+    // 同じキーへの異なる値設定は競合する
+    let conflict_ours = base_json.replace("\"penumbra\"", "\"alpha\"");
+    let conflict_theirs = base_json.replace("\"penumbra\"", "\"beta\"");
+    let err = strategy
+        .merge(base_json, &conflict_ours, &conflict_theirs)
+        .expect_err("same JSON key conflict");
+    assert_eq!(err.merger, "ast:json");
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "calls the Tree-sitter C library")]
+fn markdown_sections_and_lists_merge_concurrent_subsections_and_items() {
+    let base_md = "\
+# Penumbra Guide
+
+## Roadmap
+
+- Core store
+- Wasm sandbox
+";
+    // 同じ箇条書きリスト末尾への並行追加
+    let ours_list = format!("{base_md}- VFS overlay\n");
+    let theirs_list = format!("{base_md}- L7 gateway\n");
+    assert!(line_conflicts(base_md, &ours_list, &theirs_list));
+
+    let merger = AstMerger::new(AstLanguage::Markdown);
+    let merged_list = merger
+        .merge(base_md, &ours_list, &theirs_list)
+        .expect("markdown list merge");
+    assert!(merged_list.contains("- VFS overlay"), "{merged_list}");
+    assert!(merged_list.contains("- L7 gateway"), "{merged_list}");
+
+    // 同じセクション配下への並行サブセクション追加
+    let ours_sec = format!("{base_md}\n### Storage\n\nCoW blobs.\n");
+    let theirs_sec = format!("{base_md}\n### Network\n\nQUIC streams.\n");
+    assert!(line_conflicts(base_md, &ours_sec, &theirs_sec));
+    let merged_sec = merger
+        .merge(base_md, &ours_sec, &theirs_sec)
+        .expect("markdown subsection merge");
+    assert!(merged_sec.contains("### Storage") && merged_sec.contains("### Network"));
 }
