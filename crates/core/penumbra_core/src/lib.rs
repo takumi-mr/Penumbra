@@ -13,6 +13,7 @@ pub mod merkle;
 pub mod replication;
 pub mod risk;
 pub mod runtime_model;
+pub mod saga;
 
 pub use conflict::{
     ConflictReport, ConflictSide, LocalStamp, MergeReport, RemoteAdmission, StampedAction,
@@ -30,4 +31,8 @@ pub use risk::{
 pub use runtime_model::{
     BranchId, BranchStatus, DispatchOutcome, EffectId, Origin, PendingEffect, ShadowBranch,
     Snapshot, StoreError, StoreEvent,
+};
+pub use saga::{
+    RecoveryPlan, SagaError, SagaId, SagaRecord, SagaStatus, SagaStepSpec, SagaStepState,
+    plan_failure_recovery, validate_step_specs,
 };

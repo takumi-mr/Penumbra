@@ -82,7 +82,7 @@
 - [x] `feat/vfs-ast-merge`: Tree-sitter による AST 意味単位マージ（Rust の `.rs` を項目単位で3方向マージし、impl・trait・mod は中身を再帰的に統合、できなければ行単位に戻す。C ツールチェーンが必要、[ADR-0058](docs/adr/0058-ast-semantic-merge-with-tree-sitter.md)）
   - [ ] 残り: Rust 以外の言語の文法（TOML・JSON・Markdown など）、関数本体の中の構造的なマージ
 - [x] `feat/vfs-blob-gc`: VFS の到達不能 blob のガベージコレクション
-- [ ] `feat/multi-domain-saga`: 複数 `OsCoreStore` ドメイン間の補償トランザクション（Saga パターン）調停
+- [x] `feat/multi-domain-saga`: 複数 `OsCoreStore` ドメイン間の補償トランザクション（Saga パターン）調停（`penumbra_core::saga` の純粋回復計画と `penumbra_store::saga::SagaCoordinator`、`ShadowBranch` 隔離ステージング・承認署名連動コミット・コミット/非同期 `Effect` 失敗時の逆順補償、[ADR-0076](docs/adr/0076-multi-domain-saga-coordinator.md)）
 - [x] `feat/risk-escalation`: 未知外部宛先・異常値検知に基づく動的リスクエスカレーションと自動承認ポリシー
 
 ---
