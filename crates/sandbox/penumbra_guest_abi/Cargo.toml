@@ -1,0 +1,24 @@
+[package]
+name = "penumbra_guest_abi"
+description = "Guest-to-host ABI shared by every sandbox tier: the MCP gateway, its Cap'n Proto wire format, the host-side proxy and the guest SDK."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_core = { path = "../../core/penumbra_core" }
+penumbra_ipc = { path = "../../ipc/penumbra_ipc" }
+penumbra_store = { path = "../../runtime/penumbra_store" }
+capnp.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+penumbra_demo = { path = "../../domains/penumbra_demo" }
+penumbra_hal = { path = "../../hal/penumbra_hal", default-features = false }
+tokio.workspace = true
+
+[lints]
+workspace = true
