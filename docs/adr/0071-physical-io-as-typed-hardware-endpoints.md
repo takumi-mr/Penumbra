@@ -78,11 +78,23 @@ The direction fits this repository. ADR-0056 already made the display and physic
 - **No recovery shell.** An emergency path is a physical-presence-gated request to the provisioner of ADR-0070 to re-provision, with an attestation. It does not accept commands.
 - A GPIO line is never an approval factor and never a source of `Origin::Human`.
 
-### 7. Multiple nodes
+### 7. Streams and the core
+
+- **The core gets no stream abstraction.** `State`, `Action` and `Effect` are serializable values that are hashed, compared and replicated (invariant 2). A stream has a handle, a position, blocking and time, so it is not a value. The core crate is also the pure layer, with no runtime and no OS. Stream-like traits already exist at the boundaries, each in the shape its layer needs (`StreamNetwork`, `InputSource`, `VmStream`, `GuestTransport`, the ADR-0054 ring), and ADR-0056 chose typed operations over a generic message protocol. A shared `Stream` trait is considered only if duplication starts to hurt.
+- **What the core already has is the trigger-only interface**:
+  - **in**: an `Action` with `Origin::System`, carrying a value the driver has already parsed (an event or a summary, never raw bytes);
+  - **out**: an `Effect`, executed by `EffectExecutor::execute_effect(ctx, effect, cancel)`. The context holds the endpoint's capability, as the storage capability does (ADR-0049). `CancellationToken` is already passed;
+  - **request and response**: an `Effect` asks for a fresh sample, and its `EffectResult` comes back as a `System` action. A long transfer (a firmware update) is one `Effect` that reports coarse progress as events.
+- **The stream itself lives in the driver layer.** A serial or vsock endpoint offers a byte stream: read with a timeout, and write. In `penumbra_sys_abi` this is a small dedicated operation set on the endpoint handle, not `std::io`, because the ABI is `no_std` and dependency-free.
+- **A small pump joins the two.** It is a generic component in the layer that depends on the store, and the only one that knows both sides: it takes frames from the driver, applies the trigger policy of section 5, and dispatches `System` actions through a bounded queue, coalescing and counting drops. In the other direction it turns `Effect`s into byte writes.
+- **State may hold a bounded summary of a stream** (for example the last N console lines), never the stream.
+- **Output from an agent** is an action with a size limit (for example `SendSerial { endpoint, bytes }`), executed as an `Effect`. An agent never holds a raw stream, and the hazard class of section 3 applies to the endpoint.
+
+### 8. Multiple nodes
 
 Only the node that holds a device runs its effects. Other nodes can replicate `Actual` and request `Desired` changes, which are committed and applied on the owner.
 
-### 8. Staging
+### 9. Staging
 
 1. Simulated endpoints, the domain, the dual projection, the approval flow and the conformance suite (pure, testable in CI).
 2. Serial endpoints and the MCP bridge with profile pinning.
@@ -98,6 +110,7 @@ Only the node that holds a device runs its effects. Other nodes can replicate `A
 - **An emergency command console.** A standing backdoor.
 - **Auto-registering tools announced by a device.** It lets untrusted text shape an agent's tools.
 - **Control loops inside `OsCoreStore` or an LLM-driven loop.** Latency and failure modes are wrong for physical control.
+- **A stream type in the core crate.** It would put effects and time into the pure layer and force one sync or async shape on every boundary.
 
 ## Consequences
 
