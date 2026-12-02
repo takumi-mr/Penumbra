@@ -71,3 +71,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0062](0062-merkle-diff-verification-and-hlc-conflict-resolution.md) | Merkle diff verification of persistent state and HLC-based conflict resolution | Accepted |
 | [0063](0063-state-centric-spatial-compositor-main-screen.md) | A state-centric spatial compositor as the main screen, with chat reduced to a pointer-bound intent bar | Proposed |
 | [0064](0064-sandbox-backend-trait-and-pure-wasm-tier.md) | A `SandboxBackend` abstraction in its own crate, with Wasmtime as the `PureWasm` tier | Accepted |
+| [0065](0065-hypervisor-probe-before-lockdown.md) | Probe hardware virtualization before the lockdown, and hold the opened device as a capability | Accepted |
