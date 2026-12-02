@@ -1,3 +1,15 @@
+pub mod slm;
+pub mod syntax;
+
+pub use slm::{
+    HARD_MAX_SLM_STEPS, LocalSlmBackend, RouteDecision, ScriptedSlmBackend, SlmDirective,
+    SlmOffloadPolicy, SlmOffloadRequest, SlmOffloadRouter, SlmRunReport, SlmStepInput,
+    SlmStopReason, SlmTurnRecord, plan_offload,
+};
+pub use syntax::{
+    BuiltinSyntaxChecker, SyntaxChecker, SyntaxDiagnostic, SyntaxReport, validate_tool_arguments,
+};
+
 use penumbra_capability::{CapabilityToken, SideEffectLevel};
 use penumbra_core::core_types::StateDomain;
 use penumbra_core::runtime_model::{BranchId, DispatchOutcome};
@@ -39,15 +51,19 @@ pub struct JsonRpcError {
 /// 第3層：MCP ルーター（Policy Enforcement Point）。
 /// - `ArcSwap` によるロックフリー読取と、`CapabilityToken` + `#[guard]` に連動した動的ツールフィルタリング
 /// - KV キャッシュ固定化のため、先頭に不変の OS メタツールを固定配置し、後段に動的ツールを並べる
+/// - ローカル軽量 SLM ルーター（`SlmOffloadRouter`）装着時は、単一 Capability 内の反復探索・構文チェックと
+///   オンデマンド詳細スキーマ取得（`os.describe_tool`）を提供する（ADR-0075）
 /// - JSON-RPC 2.0（stdio およびインプロセス呼び出し）の両方をサポート
 pub struct McpRouter<D: StateDomain> {
     store: StoreHandle<D>,
+    slm_router: Option<SlmOffloadRouter>,
 }
 
 impl<D: StateDomain> std::fmt::Debug for McpRouter<D> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("McpRouter")
             .field("domain", &D::domain_name())
+            .field("local_slm_enabled", &self.slm_router.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -56,13 +72,31 @@ impl<D: StateDomain> Clone for McpRouter<D> {
     fn clone(&self) -> Self {
         Self {
             store: self.store.clone(),
+            slm_router: self.slm_router.clone(),
         }
     }
 }
 
 impl<D: StateDomain> McpRouter<D> {
     pub fn new(store: StoreHandle<D>) -> Self {
-        Self { store }
+        Self {
+            store,
+            slm_router: None,
+        }
+    }
+
+    /// 単一 Capability 内の反復探索・構文チェックを担うローカル SLM ルーターを装着する。
+    #[must_use]
+    pub fn with_local_slm(store: StoreHandle<D>, slm_router: SlmOffloadRouter) -> Self {
+        Self {
+            store,
+            slm_router: Some(slm_router),
+        }
+    }
+
+    #[must_use]
+    pub fn slm_router(&self) -> Option<&SlmOffloadRouter> {
+        self.slm_router.as_ref()
     }
 
     /// 単一の JSON-RPC 2.0 MCP リクエストを処理する。
@@ -92,25 +126,11 @@ impl<D: StateDomain> McpRouter<D> {
 
             "tools/list" => {
                 // KVキャッシュ最適化: 先頭に不変のOSコアメタツールを固定配置
-                let mut tools = vec![
-                    json!({
-                        "name": "os.inspect_state",
-                        "description": "[Pinned Meta-Tool] Read current immutable state snapshot (lock-free).",
-                        "x-side-effect": SideEffectLevel::ReadOnly.as_str(),
-                        "inputSchema": {
-                            "type": "object",
-                            "properties": {
-                                "include_shadow": { "type": "boolean" }
-                            }
-                        }
-                    }),
-                    json!({
-                        "name": "os.get_branch_diff",
-                        "description": "[Pinned Meta-Tool] Inspect pending semantic diff in the current ShadowBranch.",
-                        "x-side-effect": SideEffectLevel::ReadOnly.as_str(),
-                        "inputSchema": { "type": "object", "properties": {} }
-                    }),
-                ];
+                let mut tools = pinned_meta_tools(self.slm_router.as_ref());
+                let compact = self
+                    .slm_router
+                    .as_ref()
+                    .is_some_and(|r| r.policy().compact_tool_schemas);
 
                 // CapabilityToken と現在状態の #[guard] に基づく動的ツールフィルタリング
                 let dynamic_tools = self
@@ -119,11 +139,19 @@ impl<D: StateDomain> McpRouter<D> {
                     .active_mcp_tools(token, *active_branch);
 
                 for spec in dynamic_tools {
+                    let schema = if compact {
+                        json!({
+                            "type": "object",
+                            "x-on-demand": "call os.describe_tool with tool_name to load full inputSchema"
+                        })
+                    } else {
+                        spec.input_schema
+                    };
                     tools.push(json!({
                         "name": spec.name,
                         "description": spec.description,
                         "x-side-effect": spec.side_effect.as_str(),
-                        "inputSchema": spec.input_schema,
+                        "inputSchema": schema,
                     }));
                 }
 
@@ -170,14 +198,7 @@ impl<D: StateDomain> McpRouter<D> {
                         "main_computed": snap.main_computed,
                         "shadow_branch": shadow,
                     });
-                    return ok_response(
-                        id,
-                        json!({
-                            "content": [{ "type": "text", "text": payload.to_string() }],
-                            "structuredContent": payload,
-                            "isError": false
-                        }),
-                    );
+                    return tool_ok_response(id, &payload, false);
                 }
 
                 if tool_name == "os.get_branch_diff" {
@@ -196,14 +217,38 @@ impl<D: StateDomain> McpRouter<D> {
                         }),
                         None => json!({ "branch_id": null, "diff": { "entries": [] } }),
                     };
-                    return ok_response(
-                        id,
-                        json!({
-                            "content": [{ "type": "text", "text": payload.to_string() }],
-                            "structuredContent": payload,
-                            "isError": false
-                        }),
-                    );
+                    return tool_ok_response(id, &payload, false);
+                }
+
+                if let Some(slm) = &self.slm_router {
+                    if tool_name == "os.describe_tool" {
+                        return self.handle_describe_tool(id, token, *active_branch, &args);
+                    }
+                    if tool_name == "os.check_syntax" {
+                        return Self::handle_check_syntax(id, slm, &args);
+                    }
+                    if tool_name == "os.offload_local_slm" {
+                        let offload_req: SlmOffloadRequest = match serde_json::from_value(args) {
+                            Ok(r) => r,
+                            Err(e) => {
+                                return err_response(
+                                    id,
+                                    -32602,
+                                    &format!("invalid os.offload_local_slm arguments: {e}"),
+                                    None,
+                                );
+                            }
+                        };
+                        let report = slm
+                            .execute(&self.store, agent_id, token, active_branch, offload_req)
+                            .await;
+                        let is_err = matches!(
+                            report.stop_reason,
+                            SlmStopReason::PolicyRejected | SlmStopReason::BackendError
+                        );
+                        let payload = serde_json::to_value(&report).unwrap_or(Value::Null);
+                        return tool_ok_response(id, &payload, is_err);
+                    }
                 }
 
                 // ドメインツールのパース＆OsCoreStoreへのディスパッチ
@@ -233,14 +278,7 @@ impl<D: StateDomain> McpRouter<D> {
                             _ => {}
                         }
                         let payload = serde_json::to_value(&outcome).unwrap_or(Value::Null);
-                        ok_response(
-                            id,
-                            json!({
-                                "content": [{ "type": "text", "text": payload.to_string() }],
-                                "structuredContent": payload,
-                                "isError": false
-                            }),
-                        )
+                        tool_ok_response(id, &payload, false)
                     }
                     Err(err) => err_response(id, -32001, &err.to_string(), None),
                 }
@@ -299,6 +337,49 @@ impl<D: StateDomain> McpRouter<D> {
         }
     }
 
+    fn handle_describe_tool(
+        &self,
+        id: Value,
+        token: &CapabilityToken,
+        active_branch: Option<BranchId>,
+        args: &Value,
+    ) -> JsonRpcResponse {
+        let Some(target_name) = args.get("tool_name").and_then(Value::as_str) else {
+            return err_response(id, -32602, "missing arguments.tool_name", None);
+        };
+        let active_tools = self
+            .store
+            .read_view()
+            .active_mcp_tools(token, active_branch);
+        let Some(spec) = active_tools.into_iter().find(|t| t.name == target_name) else {
+            return err_response(
+                id,
+                -32001,
+                &format!("tool '{target_name}' is not active or not permitted by capability token"),
+                None,
+            );
+        };
+        let payload = json!({
+            "name": spec.name,
+            "description": spec.description,
+            "x-side-effect": spec.side_effect.as_str(),
+            "inputSchema": spec.input_schema,
+        });
+        tool_ok_response(id, &payload, false)
+    }
+
+    fn handle_check_syntax(id: Value, slm: &SlmOffloadRouter, args: &Value) -> JsonRpcResponse {
+        let Some(target) = args.get("target").and_then(Value::as_str) else {
+            return err_response(id, -32602, "missing arguments.target", None);
+        };
+        let Some(content) = args.get("content").and_then(Value::as_str) else {
+            return err_response(id, -32602, "missing arguments.content", None);
+        };
+        let report = slm.syntax_checker().check_syntax(target, content);
+        let payload = serde_json::to_value(&report).unwrap_or(Value::Null);
+        tool_ok_response(id, &payload, false)
+    }
+
     /// 外部 LLM クライアントと標準入出力（NDJSON）で接続する MCP サーバーを起動する。
     pub async fn serve_stdio(
         &self,
@@ -329,6 +410,90 @@ impl<D: StateDomain> McpRouter<D> {
         }
         Ok(())
     }
+}
+
+fn pinned_meta_tools(slm_router: Option<&SlmOffloadRouter>) -> Vec<Value> {
+    let mut tools = vec![
+        json!({
+            "name": "os.inspect_state",
+            "description": "[Pinned Meta-Tool] Read current immutable state snapshot (lock-free).",
+            "x-side-effect": SideEffectLevel::ReadOnly.as_str(),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "include_shadow": { "type": "boolean" }
+                }
+            }
+        }),
+        json!({
+            "name": "os.get_branch_diff",
+            "description": "[Pinned Meta-Tool] Inspect pending semantic diff in the current ShadowBranch.",
+            "x-side-effect": SideEffectLevel::ReadOnly.as_str(),
+            "inputSchema": { "type": "object", "properties": {} }
+        }),
+    ];
+
+    if let Some(slm) = slm_router {
+        let max_level = if slm.policy().allow_reversible_drafts {
+            SideEffectLevel::Reversible
+        } else {
+            SideEffectLevel::ReadOnly
+        };
+        tools.push(json!({
+            "name": "os.describe_tool",
+            "description": "[Pinned Meta-Tool] Load the full inputSchema for an active domain tool on demand.",
+            "x-side-effect": SideEffectLevel::ReadOnly.as_str(),
+            "inputSchema": {
+                "type": "object",
+                "required": ["tool_name"],
+                "properties": {
+                    "tool_name": { "type": "string" }
+                }
+            }
+        }));
+        tools.push(json!({
+            "name": "os.check_syntax",
+            "description": "[Pinned Meta-Tool] Run local deterministic syntax check without cloud RTT.",
+            "x-side-effect": SideEffectLevel::ReadOnly.as_str(),
+            "inputSchema": {
+                "type": "object",
+                "required": ["target", "content"],
+                "properties": {
+                    "target": { "type": "string", "description": "File path or language tag (e.g. 'json', 'src/lib.rs')." },
+                    "content": { "type": "string" }
+                }
+            }
+        }));
+        tools.push(json!({
+            "name": "os.offload_local_slm",
+            "description": "[Pinned Meta-Tool] Delegate bounded single-capability exploration or syntax checking to the local SLM.",
+            "x-side-effect": max_level.as_str(),
+            "inputSchema": {
+                "type": "object",
+                "required": ["goal", "allowed_tools"],
+                "properties": {
+                    "goal": { "type": "string" },
+                    "allowed_tools": { "type": "array", "items": { "type": "string" } },
+                    "resource_prefix": { "type": "string" },
+                    "max_side_effect": { "type": "string", "enum": ["ReadOnly", "Reversible"] },
+                    "max_steps": { "type": "integer", "minimum": 1 }
+                }
+            }
+        }));
+    }
+
+    tools
+}
+
+fn tool_ok_response(id: Value, payload: &Value, is_error: bool) -> JsonRpcResponse {
+    ok_response(
+        id,
+        json!({
+            "content": [{ "type": "text", "text": payload.to_string() }],
+            "structuredContent": payload,
+            "isError": is_error
+        }),
+    )
 }
 
 fn ok_response(id: Value, result: Value) -> JsonRpcResponse {
