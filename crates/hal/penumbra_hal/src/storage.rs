@@ -100,7 +100,7 @@ fn resolve(root: &Path, rel: &str) -> Result<PathBuf, String> {
 }
 
 impl TreeStorage for HostDirectoryStorage {
-    /// シンボリックリンク・巨大ファイル・非 UTF-8 ファイル・パスとして不正な名前はスキップする。
+    /// シンボリックリンク・巨大ファイル・パスとして不正な名前はスキップする。バイナリファイルはそのまま読み込む。
     fn load_tree(&self, root: &str, cancelled: &dyn Fn() -> bool) -> Result<LoadedTree, String> {
         let root = self.open_root(root)?;
         let mut tree = LoadedTree::default();
@@ -132,17 +132,12 @@ impl TreeStorage for HostDirectoryStorage {
                         continue;
                     }
                     let bytes = fs::read(entry.path()).map_err(|e| format!("{rel}: {e}"))?;
-                    match String::from_utf8(bytes) {
-                        Ok(text) => {
-                            if tree.files.len() >= MAX_LOAD_FILES {
-                                return Err(format!(
-                                    "mount root contains more than {MAX_LOAD_FILES} files"
-                                ));
-                            }
-                            tree.files.push((rel, text));
-                        }
-                        Err(_) => tree.skipped.push(rel),
+                    if tree.files.len() >= MAX_LOAD_FILES {
+                        return Err(format!(
+                            "mount root contains more than {MAX_LOAD_FILES} files"
+                        ));
                     }
+                    tree.files.push((rel, bytes));
                 }
             }
         }
@@ -154,7 +149,7 @@ impl TreeStorage for HostDirectoryStorage {
     fn flush_tree(
         &self,
         root: &str,
-        writes: &[(String, String)],
+        writes: &[(String, Vec<u8>)],
         deletes: &[String],
         cancelled: &dyn Fn() -> bool,
     ) -> Result<(), String> {
@@ -184,7 +179,7 @@ impl TreeStorage for HostDirectoryStorage {
                 .and_then(|n| n.to_str())
                 .ok_or_else(|| format!("'{rel}' has no file name"))?;
             let tmp = parent.join(format!(".{file_name}.penumbra-tmp"));
-            fs::write(&tmp, content.as_bytes()).map_err(|e| format!("{rel}: {e}"))?;
+            fs::write(&tmp, content).map_err(|e| format!("{rel}: {e}"))?;
             fs::rename(&tmp, &target).map_err(|e| format!("{rel}: {e}"))?;
         }
         for target in resolved_deletes {

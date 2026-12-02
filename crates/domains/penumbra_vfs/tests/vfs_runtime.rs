@@ -287,7 +287,12 @@ async fn mount_edit_and_commit_to_disk_requires_human_approval() {
     .await;
     let snap = h.store.snapshot();
     assert!(snap.main_computed.mounted);
-    assert_eq!(snap.main_computed.file_count, 3, "binary file is skipped");
+    assert_eq!(snap.main_computed.file_count, 4, "binary file is loaded");
+    assert_eq!(
+        snap.main_state.content_bytes("binary.dat"),
+        Some(&[0xff_u8, 0xfe, 0x00][..])
+    );
+    assert_eq!(snap.main_state.content("binary.dat"), None);
     assert_eq!(snap.main_state.content("sub/b.txt"), Some("B\n"));
     assert_eq!(snap.main_computed.pending_disk_changes, 0);
 

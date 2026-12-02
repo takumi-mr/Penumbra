@@ -45,13 +45,22 @@ fn loads_and_flushes_inside_the_granted_directory() {
     let storage = HostDirectoryStorage::new(dir.path()).unwrap();
 
     let tree = storage.load_tree(&dir.root(), &never).unwrap();
-    assert_eq!(tree.files, vec![("sub/a.txt".into(), "A\n".into())]);
-    assert_eq!(tree.skipped, vec!["bin.dat".to_string()]);
+    assert_eq!(
+        tree.files,
+        vec![
+            ("bin.dat".into(), vec![0xff_u8, 0x00]),
+            ("sub/a.txt".into(), b"A\n".to_vec()),
+        ]
+    );
+    assert_eq!(tree.skipped, Vec::<String>::new());
 
     storage
         .flush_tree(
             &dir.root(),
-            &[("new/b.txt".into(), "B\n".into())],
+            &[
+                ("new/b.txt".into(), b"B\n".to_vec()),
+                ("new/raw.bin".into(), vec![0x89, 0x50, 0x4e, 0x47, 0xff]),
+            ],
             &["sub/a.txt".into()],
             &never,
         )
@@ -59,6 +68,10 @@ fn loads_and_flushes_inside_the_granted_directory() {
     assert_eq!(
         std::fs::read_to_string(dir.path().join("new/b.txt")).unwrap(),
         "B\n"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join("new/raw.bin")).unwrap(),
+        vec![0x89, 0x50, 0x4e, 0x47, 0xff]
     );
     assert!(!dir.path().join("sub/a.txt").exists());
 }
@@ -73,7 +86,7 @@ fn a_subdirectory_of_the_grant_can_be_used_as_a_root() {
 
     let root = dir.path().join("project").to_string_lossy().to_string();
     let tree = storage.load_tree(&root, &never).unwrap();
-    assert_eq!(tree.files, vec![("x.txt".into(), "x".into())]);
+    assert_eq!(tree.files, vec![("x.txt".into(), b"x".to_vec())]);
 }
 
 #[test]
@@ -87,7 +100,12 @@ fn roots_outside_the_grant_or_relative_are_rejected() {
     let err = storage.load_tree(&other.root(), &never).unwrap_err();
     assert!(err.contains("outside the granted"), "{err}");
     let err = storage
-        .flush_tree(&other.root(), &[("p.txt".into(), "p".into())], &[], &never)
+        .flush_tree(
+            &other.root(),
+            &[("p.txt".into(), b"p".to_vec())],
+            &[],
+            &never,
+        )
         .unwrap_err();
     assert!(err.contains("outside the granted"), "{err}");
     assert!(!other.path().join("p.txt").exists());
@@ -125,7 +143,7 @@ fn a_symlinked_root_pointing_outside_the_grant_is_rejected() {
     let err = storage
         .flush_tree(
             &link.to_string_lossy(),
-            &[("pwned.txt".into(), "x".into())],
+            &[("pwned.txt".into(), b"x".to_vec())],
             &[],
             &never,
         )
@@ -144,8 +162,8 @@ fn an_invalid_path_aborts_the_whole_flush() {
         .flush_tree(
             &dir.root(),
             &[
-                ("ok.txt".into(), "ok".into()),
-                ("../escape.txt".into(), "x".into()),
+                ("ok.txt".into(), b"ok".to_vec()),
+                ("../escape.txt".into(), b"x".to_vec()),
             ],
             &[],
             &never,
