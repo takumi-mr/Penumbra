@@ -27,11 +27,13 @@
 ## 1. ブランチ戦略・Gitワークフロー
 
 ### 1.1 メインブランチ (`main`)
+
 - **常にビルド・テスト・Lintがすべてパスする安定版コードベース**として維持する。
 - `main` ブランチへの直接プッシュは**禁止**とする（初期セットアップ完了後は例外なし）。GitHub のブランチ保護（PR 必須・必須ステータスチェックの通過）でこれを強制する。
 - すべての機能開発・修正・ドキュメント変更は、必ず下記の命名規則に従った作業ブランチを作成し、**Pull Request (PR) 経由でのみ `main` にマージ**する。
 
 ### 1.2 作業ブランチ命名規則
+
 Conventional なプレフィックスを用いた以下の命名規則を厳守する（`release-please` との親和性を保つため）：
 
 - `feat/<feature-name>`: 新機能開発（例: `feat/wgpu-compositor`, `feat/vfs-cow-overlay`, `feat/quic-action-sync`）
@@ -45,6 +47,7 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 ## 2. コミットメッセージ規約 & Release Please 対応
 
 ### 2.1 Conventional Commits の徹底
+
 コミットメッセージおよび PR タイトルは **Conventional Commits** 形式に完全準拠する。これにより **`release-please`** によるセマンティックバージョニング（SemVer）の自動判定と `CHANGELOG.md` の自動生成を可能にする。
 
 ```text
@@ -56,17 +59,19 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 ```
 
 #### 主な `<type>` 一覧とバージョニングへの影響
-| Type | 用途 | `release-please` での扱い |
-| :--- | :--- | :--- |
-| `feat` | 新機能の追加 | Minor バージョンアップ (`0.x.0`) / CHANGELOG記載 |
-| `fix` | バグ修正 | Patch バージョンアップ (`0.0.x`) / CHANGELOG記載 |
-| `perf` | パフォーマンス改善 | Patch バージョンアップ / CHANGELOG記載 |
-| `refactor` | 機能変更を伴わないコード改善 | CHANGELOG非表示（または設定により内部変更枠） |
-| `docs` | ドキュメントのみの変更 | リリーストリガー対象外 |
-| `test` | テストコードの追加・修正 | リリーストリガー対象外 |
-| `chore` | ビルド・ツール・Lint・依存関係の更新 | リリーストリガー対象外 |
+
+| Type       | 用途                                 | `release-please` での扱い                        |
+| :--------- | :----------------------------------- | :----------------------------------------------- |
+| `feat`     | 新機能の追加                         | Minor バージョンアップ (`0.x.0`) / CHANGELOG記載 |
+| `fix`      | バグ修正                             | Patch バージョンアップ (`0.0.x`) / CHANGELOG記載 |
+| `perf`     | パフォーマンス改善                   | Patch バージョンアップ / CHANGELOG記載           |
+| `refactor` | 機能変更を伴わないコード改善         | CHANGELOG非表示（または設定により内部変更枠）    |
+| `docs`     | ドキュメントのみの変更               | リリーストリガー対象外                           |
+| `test`     | テストコードの追加・修正             | リリーストリガー対象外                           |
+| `chore`    | ビルド・ツール・Lint・依存関係の更新 | リリーストリガー対象外                           |
 
 #### 推奨 `<scope>` 一覧
+
 - `capability`: OCap トークン・Macaroon 検証・マニフェスト
 - `store`: `OsCoreStore`・`ShadowBranch`・自動リベース・`Effect` 実行
 - `wasm`: `Wasmtime` サンドボックス・Fuel 制限・ホスト関数ゲートウェイ
@@ -97,6 +102,7 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 ## 4. コーディング規約・Lint・安全ルール
 
 ### 4.1 ワークスペース共通 Lint ポリシー
+
 ルート `Cargo.toml` の `[workspace.lints]` と `clippy.toml` / `rustfmt.toml` をすべてのクレートで継承する（各クレートの `Cargo.toml` に `[lints] workspace = true` を必須とする）。
 
 - **フォーマット**: `cargo fmt --all -- --check` 準拠（`rustfmt.toml` 固定）。
@@ -116,6 +122,7 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
   - `missing_debug_implementations = "warn"` および `unreachable_pub = "warn"` を満たすこと。
 
 ### 4.2 テスト基準
+
 - 新機能・バグ修正・セキュリティ境界の変更には、必ずユニットテストまたは統合テスト（各クレートの `tests/`、複数クレートにまたがるものは `bins/penumbrad/tests/it/`）を追加する。
 - 特に Capability 検証、自動リベース競合、Wasm Fuel 制限、Dual Projection 一致性に関わる変更では、**正常系と拒否/異常系の両方**をテストする。
 - Miri 非対応の OS スレッド / Cranelift JIT を用いるテストには `#[cfg_attr(miri, ignore = "...")]` を付与し、純粋 Rust ロジックのテストは、対応するクレートの `tests/` に置く（`task miri` が `penumbrad` 以外の全クレートを対象にする）。`bins/penumbrad/tests/` のクロスクレート統合テストはすべて `#[cfg_attr(miri, ignore = "...")]` を付与する（`task miri` の事前チェック `check-miri-scope.sh` と CI が検証する）。
@@ -126,24 +133,27 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 
 `Taskfile.yml`（[go-task](https://taskfile.dev/)）を標準タスクランナーとして使用する。
 
-| コマンド | 内容 | 等価な `cargo` コマンド |
-| :--- | :--- | :--- |
-| `task fmt` | コードフォーマット適用 | `cargo fmt --all` |
-| `task fmt-check` | フォーマット差分チェック | `cargo fmt --all -- --check` |
-| `task lint` | Clippy 厳格チェック（`unsafe_code = "forbid"`・警告エラー扱い） | `cargo clippy --workspace --all-targets -- -D warnings` |
-| `task test` | ワークスペース全テスト実行 | `cargo test --workspace` |
-| `task miri` | Miri による UB チェック（`penumbrad` 以外の全クレート。CI と同一コマンド。Windows でも動作） | `bash .github/scripts/check-miri-scope.sh && MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --workspace --exclude penumbrad` |
-| `task core-purity` | クレート依存の層構造チェック（[ADR-0030](docs/adr/0030-split-pure-core-into-dependency-layered-crates.md) / [ADR-0033](docs/adr/0033-extract-runtime-layer-crates.md)） | `bash .github/scripts/check-core-purity.sh` |
-| `task check` | `fmt-check` + `lint` + `core-purity` + `test`（高速プレチェック） | — |
-| `task verify` | `fmt-check` + `lint` + `core-purity` + `test` + `miri` + `build`（マージ前必須） | — |
-| `task demo` | OS コアブートデモ実行 | `cargo run -p penumbrad` |
-| `task mcp` | MCP stdio サーバー起動 | `cargo run -p penumbrad -- --mcp-stdio` |
-| `task os-image` | PID 1 イメージ（最小カーネル＋initramfs）を Nix でビルド（[ADR-0046](docs/adr/0046-pid1-image-with-nix.md)。Nix が必要） | `nix build .#image` |
-| `task os-boot` | PID 1 イメージを QEMU で起動して検証（CI の `OS Image` と同じ） | `nix build .#checks.x86_64-linux.boot -L` |
-| `task ipc-codegen` | `penumbra_ipc` の Cap'n Proto バインディングを `schema/ipc.capnp` から再生成（フレークの nixpkgs の `capnp` を使う。Nix が必要。[ADR-0054](docs/adr/0054-zero-copy-ipc-with-capnp-on-a-shared-ring.md)） | `nix shell --inputs-from . nixpkgs#capnproto -c cargo run -p penumbra_ipc_codegen` |
-| `task adr-check` | `Accepted` ADR の改変チェック（`origin/main` 比較） | `bash .github/scripts/check-adr-immutability.sh origin/main` |
+| コマンド            | 内容                                                                                                                                                                                                     | 等価な `cargo` コマンド                                                                                                                     |
+| :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------ |
+| `task fmt`          | コードフォーマット適用                                                                                                                                                                                   | `cargo fmt --all`                                                                                                                           |
+| `task fmt-check`    | フォーマット差分チェック                                                                                                                                                                                 | `cargo fmt --all -- --check`                                                                                                                |
+| `task fmt-md`       | Markdown フォーマット適用（Prettier、`docs/adr/`・`CHANGELOG.md`・`CLAUDE.md` は除外）                                                                                                                   | `npx --yes prettier@3 --write "**/*.md"`                                                                                                    |
+| `task fmt-md-check` | Markdown フォーマット差分チェック                                                                                                                                                                        | `npx --yes prettier@3 --check "**/*.md"`                                                                                                    |
+| `task lint`         | Clippy 厳格チェック（`unsafe_code = "forbid"`・警告エラー扱い）                                                                                                                                          | `cargo clippy --workspace --all-targets -- -D warnings`                                                                                     |
+| `task test`         | ワークスペース全テスト実行                                                                                                                                                                               | `cargo test --workspace`                                                                                                                    |
+| `task miri`         | Miri による UB チェック（`penumbrad` 以外の全クレート。CI と同一コマンド。Windows でも動作）                                                                                                             | `bash .github/scripts/check-miri-scope.sh && MIRIFLAGS="-Zmiri-disable-isolation" cargo +nightly miri test --workspace --exclude penumbrad` |
+| `task core-purity`  | クレート依存の層構造チェック（[ADR-0030](docs/adr/0030-split-pure-core-into-dependency-layered-crates.md) / [ADR-0033](docs/adr/0033-extract-runtime-layer-crates.md)）                                  | `bash .github/scripts/check-core-purity.sh`                                                                                                 |
+| `task check`        | `fmt-check` + `lint` + `core-purity` + `test`（高速プレチェック）                                                                                                                                        | —                                                                                                                                           |
+| `task verify`       | `fmt-check` + `lint` + `core-purity` + `test` + `miri` + `build`（マージ前必須）                                                                                                                         | —                                                                                                                                           |
+| `task demo`         | OS コアブートデモ実行                                                                                                                                                                                    | `cargo run -p penumbrad`                                                                                                                    |
+| `task mcp`          | MCP stdio サーバー起動                                                                                                                                                                                   | `cargo run -p penumbrad -- --mcp-stdio`                                                                                                     |
+| `task os-image`     | PID 1 イメージ（最小カーネル＋initramfs）を Nix でビルド（[ADR-0046](docs/adr/0046-pid1-image-with-nix.md)。Nix が必要）                                                                                 | `nix build .#image`                                                                                                                         |
+| `task os-boot`      | PID 1 イメージを QEMU で起動して検証（CI の `OS Image` と同じ）                                                                                                                                          | `nix build .#checks.x86_64-linux.boot -L`                                                                                                   |
+| `task ipc-codegen`  | `penumbra_ipc` の Cap'n Proto バインディングを `schema/ipc.capnp` から再生成（フレークの nixpkgs の `capnp` を使う。Nix が必要。[ADR-0054](docs/adr/0054-zero-copy-ipc-with-capnp-on-a-shared-ring.md)） | `nix shell --inputs-from . nixpkgs#capnproto -c cargo run -p penumbra_ipc_codegen`                                                          |
+| `task adr-check`    | `Accepted` ADR の改変チェック（`origin/main` 比較）                                                                                                                                                      | `bash .github/scripts/check-adr-immutability.sh origin/main`                                                                                |
 
 ### CI / Release Please ワークフロー
+
 - **CI (`.github/workflows/ci.yml`)**: `main` への push および PR 作成時に `Format Check` / `Clippy Lint` / `Test & Build` / `Miri UB Check` の4ジョブを並列実行する。GitHub のブランチ保護でこれらを必須ステータスチェックに設定する。
 - **ADR Guard (`.github/workflows/adr-guard.yml`)**: すべての PR（docs のみの変更を含む）で `ADR Immutability` ジョブを実行し、`Accepted` ADR の改変を拒否する（§7）。これも必須ステータスチェックに設定する。`pull_request_target` で **main 側のワークフローとスクリプトを実行** するため、PR 内でのガード変更はマージ後に初めて有効になる（ADR-0020）。このワークフローに PR 側のコードをビルド・実行するステップを追加してはならない。
 - **IPC Codegen (`.github/workflows/ipc-codegen.yml`)**: `penumbra_ipc` の生成物 `src/ipc_capnp.rs` を再生成し、スキーマと食い違えば失敗する（ADR-0054）。スキーマを変えたら `task ipc-codegen` の結果をコミットする。

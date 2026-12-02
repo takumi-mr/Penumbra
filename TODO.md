@@ -57,6 +57,7 @@
 > **Goal**: 既存OS上のヘッドレスプロセスとして、Capability検証・`OsCoreStore`・`ShadowBranch` 自動リベース・Wasm隔離・MCPルーター・Dual Projection の中核ループを完全動作させる。
 
 ### 完了済み
+
 - [x] **OCap / Macaroon Capability 層**（`capability.rs`）
   - [x] `SideEffectLevel`（`ReadOnly` / `Reversible` / `Irreversible`）3段階分類
   - [x] HMAC-SHA256 チェーン署名による `CapabilityToken` と単調縮小委譲 `attenuate()`
@@ -76,6 +77,7 @@
 - [x] 統合テスト＆Miri UB テスト（`core_integration.rs` / `miri_core.rs`）＋ブートデモ
 
 ### 残タスク（M1 拡張・実戦強化）
+
 - [x] `feat/cli-approval-console`: 対話型 CLI 承認コンソール（外部 MCP クライアント接続中に別ペイン/入力からリアルタイムに `ShadowBranch` 差分確認・Approve/Reject できる仕組み）
 - [x] `feat/wasm-component-wit`: Wasmtime Component Model / WIT インターフェース定義のサポート（`wit/penumbra-os.wit` の `agent` ワールド・`run_component_guest`・`bindgen!` 不使用の安全な手動結線、[ADR-0025](docs/adr/0025-wasm-component-model-without-bindgen.md)）
 - [x] `feat/vfs-cow-overlay`: VFS インメモリ CoW オーバーレイ（`VfsDomain` による `ShadowBranch` 隔離・自動リベース時の行単位3方向マージ・承認ゲート付きディスク読込/書出し、[ADR-0028](docs/adr/0028-vfs-cow-overlay-as-state-domain.md)）

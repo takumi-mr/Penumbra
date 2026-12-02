@@ -8,10 +8,10 @@ The tests in `tests/firecracker.rs` and `tests/microvm_backend.rs` boot real gue
 three files in one directory, and run only when `PENUMBRA_FIRECRACKER_DIR` points at it. Without
 the variable they pass as skipped. (`tests/api_protocol.rs` needs none of this.)
 
-| File | What |
-| --- | --- |
-| `firecracker` | the Firecracker executable |
-| `vmlinux` | a guest kernel |
+| File              | What                                            |
+| ----------------- | ----------------------------------------------- |
+| `firecracker`     | the Firecracker executable                      |
+| `vmlinux`         | a guest kernel                                  |
 | `rootfs.squashfs` | a root disk with Python 3 at `/usr/bin/python3` |
 
 The guest programs are Python code passed as the init's arguments on the kernel command line.

@@ -160,11 +160,11 @@ sudo ./target/debug/penumbrad --kms --kms-card /dev/dri/card1      # 出力先�
 
 ヘッドレスモード（ブートデモ・`--mcp-stdio`・`--interactive`・`--approve-console`・`--sync-listen`・`--sync-connect`）は、tokio ランタイムを起動する前に自プロセスを封鎖します（[ADR-0040](docs/adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)）。Landlock でファイルシステムアクセスを全面禁止し、seccomp-bpf で `exec`・`ptrace`・名前空間・マウントなどを拒否します。
 
-| オプション | 動作 |
-| :-- | :-- |
-| （指定なし）/ `--lockdown=best-effort` | カーネルが対応する範囲で適用し、未対応の機能は警告ログに出す |
-| `--lockdown=strict` | Landlock（ABI v3 以上）と seccomp を両方適用できなければ起動しない |
-| `--no-lockdown` / `--lockdown=off` | 封鎖しない（デバッグ用） |
+| オプション                             | 動作                                                               |
+| :------------------------------------- | :----------------------------------------------------------------- |
+| （指定なし）/ `--lockdown=best-effort` | カーネルが対応する範囲で適用し、未対応の機能は警告ログに出す       |
+| `--lockdown=strict`                    | Landlock（ABI v3 以上）と seccomp を両方適用できなければ起動しない |
+| `--no-lockdown` / `--lockdown=off`     | 封鎖しない（デバッグ用）                                           |
 
 同期のエッジは `--vfs-root` のディレクトリだけを読み書きできます（身元のファイルは封鎖の前に読み込みます）。
 
@@ -194,12 +194,13 @@ task miri     # Miri による未定義動作(UB)検査のみ実行
 ほかに `.github/workflows/os-image.yml` が PID 1 イメージを QEMU で起動し（`PID 1 Boot (QEMU)`）、`.github/workflows/ipc-codegen.yml` が `penumbra_ipc` の Cap'n Proto の生成コードがスキーマと一致することを確かめます（`Cap'n Proto Codegen`、ADR-0054）。
 
 ### GitHub リポジトリ推奨設定
+
 - **Settings → Branches → Branch protection rules (`main`)**:
-  - *Require a pull request before merging* を有効化
-  - *Require status checks to pass before merging* を有効化し、上記 4 ジョブを必須に設定
-  - *Allow squash merging* のみ有効化（PR タイトルを Conventional Commits 形式で統一し、`release-please` と連携）
+  - _Require a pull request before merging_ を有効化
+  - _Require status checks to pass before merging_ を有効化し、上記 4 ジョブを必須に設定
+  - _Allow squash merging_ のみ有効化（PR タイトルを Conventional Commits 形式で統一し、`release-please` と連携）
 - **Settings → Actions → General → Workflow permissions**:
-  - `release-please` が Release PR を作成できるよう *Allow GitHub Actions to create and approve pull requests* を有効化
+  - `release-please` が Release PR を作成できるよう _Allow GitHub Actions to create and approve pull requests_ を有効化
 
 ---
 
