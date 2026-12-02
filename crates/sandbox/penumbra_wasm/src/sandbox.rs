@@ -1,28 +1,17 @@
 use penumbra_capability::CapabilityToken;
 use penumbra_core::core_types::StateDomain;
-use penumbra_core::runtime_model::{BranchId, DispatchOutcome, StoreError};
+use penumbra_core::runtime_model::{BranchId, DispatchOutcome};
 use penumbra_store::StoreHandle;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use wasmtime::{Caller, Config, Engine, Linker, Module, Store, Trap};
 
-/// Wasm ホスト関数 `os_mcp.dispatch_action` の戻り値コード。
-pub const HOST_RC_OK: i32 = 0;
-pub const HOST_RC_AWAITING_APPROVAL: i32 = 1;
-pub const HOST_RC_MEMORY_OOB: i32 = -1;
-pub const HOST_RC_PARSE_ERROR: i32 = -2;
-pub const HOST_RC_CAPABILITY_DENIED: i32 = -3;
-pub const HOST_RC_GUARD_FAILED: i32 = -4;
-pub const HOST_RC_INTERNAL_ERROR: i32 = -5;
-
-/// `StoreError` をゲストへ返すホスト戻り値コードへ変換する（コアモジュール ABI と Component ABI で共通）。
-pub(crate) fn store_error_code(err: &StoreError) -> i32 {
-    match err {
-        StoreError::CapabilityDenied(_) => HOST_RC_CAPABILITY_DENIED,
-        StoreError::GuardFailed(_) => HOST_RC_GUARD_FAILED,
-        _ => HOST_RC_INTERNAL_ERROR,
-    }
-}
+// ホスト関数の戻り値コードはゲスト ABI 共通（microVM 層と同一、ADR-0066）。
+use penumbra_guest_abi::codes::store_error_code;
+pub use penumbra_guest_abi::codes::{
+    HOST_RC_AWAITING_APPROVAL, HOST_RC_CAPABILITY_DENIED, HOST_RC_GUARD_FAILED,
+    HOST_RC_INTERNAL_ERROR, HOST_RC_MEMORY_OOB, HOST_RC_OK, HOST_RC_PARSE_ERROR,
+};
 
 #[derive(Debug, Error)]
 pub enum WasmSandboxError {

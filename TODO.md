@@ -175,7 +175,8 @@
   - [ ] 残り: `penumbrad` をレジストリ経由にする、VFS・ネットワークのハンドルを `SandboxSpec` に加える、Component 経路のバックエンド越しのテスト
 - [x] `feat/hypervisor-probe`: Linux KVM の検出（`/dev/kvm` を封鎖前に開いて 10:232 の文字デバイスか確認）と、開いたデバイスをホストが保持する Capability として扱う（`penumbra_hal::hypervisor`、[ADR-0065](docs/adr/0065-hypervisor-probe-before-lockdown.md)）
   - [ ] 残り: macOS（Hypervisor.framework）と Windows（WHP）の検出（FFI の扱いの決定が必要）、検出結果を `SandboxRegistry` の状態に反映（microVM 層ができてから）、`penumbra_sys_abi` 経由でのデバイスの受け渡し
-- [ ] `feat/guest-sdk-abi`: ゲスト SDK（`penumbra:os` WIT と同じ呼び出しを、Wasm ではホスト関数、microVM では virtio-vsock 上の Cap'n Proto で運ぶ）とホスト側の代理
+- [x] `feat/guest-sdk-abi`: `penumbra_guest_abi`（共通の `McpGateway`・`ipc.capnp` の `Message` に載せたワイヤ形式・ホスト側の代理 `GuestProxy`・ゲスト SDK `GuestSdk`。Wasm の Component 経路は共通ゲートウェイを使う、[ADR-0066](docs/adr/0066-guest-abi-crate-and-wire-format.md)）
+  - [ ] 残り: virtio-vsock のトランスポート（microVM 層と一緒に）、コアモジュール経路を共通ゲートウェイへ、ワイヤ形式のバージョン、ゲストイメージ向けの SDK の配布
 - [ ] `feat/microvm-backend`: microVM 層。まず外部 VMM（Firecracker / Cloud Hypervisor）を API ソケットで操作し（封鎖前の起動または特権ランチャー）、`unsafe` を自前のコードに入れない。VFS は virtio-fs / virtio-blk で `ShadowBranch` に接続、ネットワークは無効か L7 ゲートウェイ経由。実装時に ADR
 - [ ] `feat/wasm-emulator-tier`: ハードウェア仮想化がない環境での OS 系処理の受け皿（Wasm 内の CPU エミュレータ、`research/linux-in-wasm` の方式 1）。遅さを明示し、配備によっては拒否
 - [ ] 層ごとの起動スナップショット（microVM のメモリの CoW 復元・Wasm の事前初期化）。層をまたいだ持ち運びはしない

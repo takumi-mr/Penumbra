@@ -9,13 +9,11 @@
 //! `Instance::get_typed_func` で WIT の関数シグネチャを手動で結線する。
 //! WIT 側を変更した場合は、本ファイルの `MCP_INTERFACE` / `func_wrap` の型を必ず同期すること。
 
-use crate::sandbox::{
-    HOST_RC_INTERNAL_ERROR, HOST_RC_PARSE_ERROR, WasmSandboxEngine, WasmSandboxError,
-    store_error_code,
-};
+use crate::sandbox::{WasmSandboxEngine, WasmSandboxError};
 use penumbra_capability::CapabilityToken;
 use penumbra_core::core_types::StateDomain;
-use penumbra_core::runtime_model::{BranchId, DispatchOutcome};
+use penumbra_core::runtime_model::BranchId;
+use penumbra_guest_abi::McpGateway;
 use penumbra_store::StoreHandle;
 use serde::{Deserialize, Serialize};
 use wasmtime::component::{Component, Linker};
@@ -53,78 +51,27 @@ pub struct ComponentRunReport {
 
 /// ホスト側のみに封じ込められる Component 実行コンテキスト。
 /// `CapabilityToken` は WIT のどの関数の引数・戻り値にも現れず、ゲストからは観測できない。
+/// 2 つの呼び出しの実装は microVM 層と共通のゲートウェイにある（ADR-0066）。
 struct ComponentHostState<D: StateDomain> {
-    agent_id: String,
-    bound_token: CapabilityToken,
-    active_branch: Option<BranchId>,
-    store_handle: StoreHandle<D>,
+    gateway: McpGateway<D>,
     rt_handle: tokio::runtime::Handle,
-    dispatched_count: u32,
-    last_outcome_json: Option<String>,
 }
 
 impl<D: StateDomain> ComponentHostState<D> {
     /// WIT `dispatch-action` の実装。
     fn dispatch_action(&mut self, tool: &str, args_json: &str) -> DispatchActionResult {
-        let args = if args_json.trim().is_empty() {
-            serde_json::json!({})
-        } else {
-            serde_json::from_str(args_json)
-                .map_err(|e| (HOST_RC_PARSE_ERROR, format!("invalid args-json: {e}")))?
-        };
-        let action = D::parse_mcp_call(tool, args)
-            .map_err(|e| (HOST_RC_PARSE_ERROR, format!("parse_mcp_call failed: {e}")))?;
-
-        self.dispatched_count += 1;
-        let dispatched = self.rt_handle.block_on(self.store_handle.dispatch_agent(
-            self.agent_id.clone(),
-            self.bound_token.clone(),
-            self.active_branch,
-            action,
-        ));
-
-        match dispatched {
-            Ok(outcome) => {
-                let awaiting_approval = match &outcome {
-                    DispatchOutcome::IsolatedInShadow { branch_id, .. } => {
-                        self.active_branch = Some(*branch_id);
-                        false
-                    }
-                    DispatchOutcome::AwaitingApproval { branch_id, .. } => {
-                        self.active_branch = Some(*branch_id);
-                        true
-                    }
-                    _ => false,
-                };
-                let outcome_json = serde_json::to_string(&outcome)
-                    .map_err(|e| (HOST_RC_INTERNAL_ERROR, e.to_string()))?;
-                self.last_outcome_json = Some(outcome_json.clone());
-                Ok((awaiting_approval, outcome_json))
-            }
-            Err(err) => Err((store_error_code(&err), err.to_string())),
+        match self
+            .rt_handle
+            .block_on(self.gateway.dispatch_action(tool, args_json))
+        {
+            Ok(reply) => Ok((reply.awaiting_approval, reply.outcome_json)),
+            Err(e) => Err((e.code, e.message)),
         }
     }
 
     /// WIT `read-state` の実装（アクティブな `ShadowBranch` があればその draft、なければ Main）。
     fn read_state(&self) -> String {
-        let snap = self.store_handle.read_view().snapshot();
-        let payload = match self
-            .active_branch
-            .and_then(|id| snap.shadow_branches.get(&id))
-        {
-            Some(branch) => serde_json::json!({
-                "revision": snap.revision.0,
-                "branch_id": branch.branch_id,
-                "state": branch.draft_state,
-                "computed": branch.draft_computed,
-            }),
-            None => serde_json::json!({
-                "revision": snap.revision.0,
-                "state": snap.main_state,
-                "computed": snap.main_computed,
-            }),
-        };
-        payload.to_string()
+        self.gateway.read_state()
     }
 }
 
@@ -186,13 +133,8 @@ impl WasmSandboxEngine {
             }
 
             let host_state = ComponentHostState {
-                agent_id,
-                bound_token,
-                active_branch: initial_branch,
-                store_handle,
+                gateway: McpGateway::new(agent_id, bound_token, initial_branch, store_handle),
                 rt_handle,
-                dispatched_count: 0,
-                last_outcome_json: None,
             };
             let mut store = Store::new(&engine, host_state);
             store
@@ -222,11 +164,12 @@ impl WasmSandboxEngine {
                 guest_result,
                 fuel_limit,
                 fuel_consumed: fuel_limit.saturating_sub(fuel_remaining),
-                active_branch: data.active_branch,
-                dispatched_count: data.dispatched_count,
+                active_branch: data.gateway.active_branch(),
+                dispatched_count: data.gateway.dispatched_count(),
                 last_outcome_json: data
-                    .last_outcome_json
-                    .and_then(|s| serde_json::from_str(&s).ok()),
+                    .gateway
+                    .last_outcome_json()
+                    .and_then(|s| serde_json::from_str(s).ok()),
             })
         })
         .await

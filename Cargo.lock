@@ -2250,6 +2250,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "penumbra_guest_abi"
+version = "0.1.0"
+dependencies = [
+ "capnp",
+ "penumbra_capability",
+ "penumbra_core",
+ "penumbra_demo",
+ "penumbra_hal",
+ "penumbra_ipc",
+ "penumbra_store",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "penumbra_hal"
 version = "0.1.0"
 dependencies = [
@@ -2474,6 +2490,7 @@ dependencies = [
  "penumbra_capability",
  "penumbra_core",
  "penumbra_demo",
+ "penumbra_guest_abi",
  "penumbra_hal",
  "penumbra_sandbox",
  "penumbra_store",
