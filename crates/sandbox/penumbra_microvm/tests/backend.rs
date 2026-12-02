@@ -278,6 +278,8 @@ fn spec(bytes: Vec<u8>, token: CapabilityToken, budget_ms: u64) -> SandboxSpec {
             cpu_budget: budget_ms,
         },
         entry: String::new(),
+        vfs: None,
+        network: None,
     }
 }
 

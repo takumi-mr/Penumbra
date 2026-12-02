@@ -1,8 +1,9 @@
 //! Wire format of the guest ABI. Pure logic, so it also runs under Miri.
 
 use penumbra_guest_abi::wire::{
-    MAX_MESSAGE_BYTES, Request, WireError, decode_dispatch_reply, decode_request_envelope,
-    decode_response, encode_dispatch_reply, encode_error, encode_ok, encode_request,
+    MAX_MESSAGE_BYTES, Request, WIRE_VERSION, WireError, decode_dispatch_reply,
+    decode_request_envelope, decode_response, encode_dispatch_reply, encode_error, encode_ok,
+    encode_request,
 };
 
 #[test]
@@ -13,6 +14,7 @@ fn requests_round_trip() {
     };
     for (id, req) in [(7, dispatch), (u64::MAX, Request::ReadState)] {
         let env = decode_request_envelope(&encode_request(id, &req)).expect("decode");
+        assert_eq!(env.wire_version, WIRE_VERSION);
         assert_eq!(env.request_id, id);
         assert_eq!(
             Request::from_parts(&env.method, &env.payload).expect("parts"),
@@ -113,6 +115,48 @@ fn bad_dispatch_payloads_and_unknown_methods_are_rejected() {
         Request::from_parts("fs.read", b""),
         Err(WireError::UnknownMethod("fs.read".into()))
     );
+}
+
+#[test]
+fn unsupported_wire_versions_are_rejected_for_requests_and_responses() {
+    use capnp::message::Builder;
+    use penumbra_ipc::ipc_capnp::message;
+
+    for bad_ver in [0, WIRE_VERSION + 1, u32::MAX] {
+        let req_bytes = {
+            let mut b = Builder::new_default();
+            let mut m = b.init_root::<message::Builder<'_>>();
+            m.set_request_id(1);
+            m.set_endpoint(bad_ver);
+            let mut r = m.init_body().init_request();
+            r.set_method("mcp.read-state");
+            r.set_payload(b"");
+            capnp::serialize::write_message_to_words(&b)
+        };
+        assert_eq!(
+            decode_request_envelope(&req_bytes),
+            Err(WireError::UnsupportedVersion {
+                expected: WIRE_VERSION,
+                got: bad_ver,
+            })
+        );
+
+        let resp_bytes = {
+            let mut b = Builder::new_default();
+            let mut m = b.init_root::<message::Builder<'_>>();
+            m.set_request_id(1);
+            m.set_endpoint(bad_ver);
+            m.init_body().init_response().set_ok(b"{}");
+            capnp::serialize::write_message_to_words(&b)
+        };
+        assert_eq!(
+            decode_response(&resp_bytes),
+            Err(WireError::UnsupportedVersion {
+                expected: WIRE_VERSION,
+                got: bad_ver,
+            })
+        );
+    }
 }
 
 #[test]

@@ -142,6 +142,8 @@ fn spec(manifest: Vec<u8>, token: CapabilityToken, budget_ms: u64) -> SandboxSpe
             cpu_budget: budget_ms,
         },
         entry: String::new(),
+        vfs: None,
+        network: None,
     }
 }
 

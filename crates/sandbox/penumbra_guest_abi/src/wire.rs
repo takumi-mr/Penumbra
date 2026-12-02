@@ -17,6 +17,10 @@ use thiserror::Error;
 pub const METHOD_DISPATCH_ACTION: &str = "mcp.dispatch-action";
 pub const METHOD_READ_STATE: &str = "mcp.read-state";
 
+/// Current wire protocol version, carried in `Message.endpoint` so incompatible guests and hosts
+/// fail fast without changing `ipc.capnp`.
+pub const WIRE_VERSION: u32 = 1;
+
 /// The largest message accepted from a peer.
 pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 
@@ -30,6 +34,8 @@ pub enum WireError {
     WrongKind { expected: &'static str },
     #[error("unknown method '{0}'")]
     UnknownMethod(String),
+    #[error("unsupported wire version {got} (expected {expected})")]
+    UnsupportedVersion { expected: u32, got: u32 },
 }
 
 fn malformed(e: impl std::fmt::Display) -> WireError {
@@ -43,9 +49,10 @@ pub enum Request {
     ReadState,
 }
 
-/// A request as it arrived: the id, the method name and the raw payload.
+/// A request as it arrived: the wire version, the id, the method name and the raw payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestEnvelope {
+    pub wire_version: u32,
     pub request_id: u64,
     pub method: String,
     pub payload: Vec<u8>,
@@ -132,6 +139,7 @@ pub fn encode_request(request_id: u64, request: &Request) -> Vec<u8> {
     {
         let mut msg = builder.init_root::<message::Builder<'_>>();
         msg.set_request_id(request_id);
+        msg.set_endpoint(WIRE_VERSION);
         let mut req = msg.init_body().init_request();
         req.set_method(method);
         req.set_payload(&payload);
@@ -142,12 +150,20 @@ pub fn encode_request(request_id: u64, request: &Request) -> Vec<u8> {
 /// Decodes the envelope of a request without interpreting the method.
 ///
 /// # Errors
-/// [`WireError::TooLarge`], [`WireError::Malformed`] or [`WireError::WrongKind`].
+/// [`WireError::TooLarge`], [`WireError::Malformed`], [`WireError::UnsupportedVersion`] or
+/// [`WireError::WrongKind`].
 pub fn decode_request_envelope(bytes: &[u8]) -> Result<RequestEnvelope, WireError> {
     let reader = read(bytes)?;
     let msg = reader
         .get_root::<message::Reader<'_>>()
         .map_err(malformed)?;
+    let wire_version = msg.get_endpoint();
+    if wire_version != WIRE_VERSION {
+        return Err(WireError::UnsupportedVersion {
+            expected: WIRE_VERSION,
+            got: wire_version,
+        });
+    }
     let request_id = msg.get_request_id();
     let message::body::Request(req) = msg.get_body().which().map_err(malformed)? else {
         return Err(WireError::WrongKind {
@@ -156,6 +172,7 @@ pub fn decode_request_envelope(bytes: &[u8]) -> Result<RequestEnvelope, WireErro
     };
     let req = req.map_err(malformed)?;
     Ok(RequestEnvelope {
+        wire_version,
         request_id,
         method: req
             .get_method()
@@ -174,6 +191,7 @@ pub fn encode_ok(request_id: u64, payload: &[u8]) -> Vec<u8> {
     {
         let mut msg = builder.init_root::<message::Builder<'_>>();
         msg.set_request_id(request_id);
+        msg.set_endpoint(WIRE_VERSION);
         msg.init_body().init_response().set_ok(payload);
     }
     to_bytes(&builder)
@@ -186,6 +204,7 @@ pub fn encode_error(request_id: u64, code: i32, text: &str) -> Vec<u8> {
     {
         let mut msg = builder.init_root::<message::Builder<'_>>();
         msg.set_request_id(request_id);
+        msg.set_endpoint(WIRE_VERSION);
         let mut err = msg.init_body().init_response().init_error();
         // The schema's code is 16 bits; the signed codes are small.
         err.set_code(u16::from_ne_bytes(
@@ -202,12 +221,20 @@ pub type DecodedResponse = (u64, Result<Vec<u8>, RemoteError>);
 /// Decodes a response.
 ///
 /// # Errors
-/// [`WireError::TooLarge`], [`WireError::Malformed`] or [`WireError::WrongKind`].
+/// [`WireError::TooLarge`], [`WireError::Malformed`], [`WireError::UnsupportedVersion`] or
+/// [`WireError::WrongKind`].
 pub fn decode_response(bytes: &[u8]) -> Result<DecodedResponse, WireError> {
     let reader = read(bytes)?;
     let msg = reader
         .get_root::<message::Reader<'_>>()
         .map_err(malformed)?;
+    let wire_version = msg.get_endpoint();
+    if wire_version != WIRE_VERSION {
+        return Err(WireError::UnsupportedVersion {
+            expected: WIRE_VERSION,
+            got: wire_version,
+        });
+    }
     let request_id = msg.get_request_id();
     let message::body::Response(resp) = msg.get_body().which().map_err(malformed)? else {
         return Err(WireError::WrongKind {

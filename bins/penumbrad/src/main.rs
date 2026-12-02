@@ -1,16 +1,23 @@
 use penumbra_capability::attestation::{ApprovalSigner, DeviceRegistry};
 use penumbra_capability::{CapabilityAuthority, CapabilityManifest, Caveat, SideEffectLevel};
 use penumbra_console::{ApprovalConsole, ApprovalConsoleServer, run_console_client};
+use penumbra_core::core_types::StateDomain;
 use penumbra_core::runtime_model::{DispatchOutcome, StoreEvent};
 use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
+use penumbra_hal::hypervisor::HypervisorStatus;
 use penumbra_hal::signer::SoftwareSigner;
 use penumbra_lockdown::{LockdownError, LockdownMode, LockdownPolicy};
 use penumbra_mcp::McpRouter;
+use penumbra_sandbox::{
+    EmulationPolicy, ImageFormat, SandboxError, SandboxImage, SandboxLimits, SandboxRegistry,
+    SandboxSpec, SandboxTier, TierAvailability, UnavailableBackend, WorkloadClass,
+};
 #[cfg(feature = "shell")]
 use penumbra_shell::run_mini_app_window;
-use penumbra_store::{OsCoreStore, StoreConfig};
-use penumbra_wasm::sandbox::{GuestRunConfig, WasmSandboxEngine, WasmSandboxError};
+use penumbra_store::{OsCoreStore, StoreConfig, StoreHandle};
+use penumbra_wasm::{PureWasmBackend, WasmSandboxEngine};
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -20,7 +27,7 @@ mod init;
 mod sync;
 
 /// `RUST_LOG` 未指定時のログフィルタ。`penumbrad` とリポジトリ内の全クレートを `info` で出力する。
-const DEFAULT_LOG_FILTER: &str = "penumbrad=info,penumbra_capability=info,penumbra_core=info,penumbra_store=info,penumbra_mcp=info,penumbra_wasm=info,penumbra_console=info,penumbra_shell=info,penumbra_net=info,penumbra_vfs=info,penumbra_lockdown=info,penumbra_sync=info";
+const DEFAULT_LOG_FILTER: &str = "penumbrad=info,penumbra_capability=info,penumbra_core=info,penumbra_store=info,penumbra_mcp=info,penumbra_sandbox=info,penumbra_microvm=info,penumbra_wasm=info,penumbra_console=info,penumbra_shell=info,penumbra_net=info,penumbra_vfs=info,penumbra_lockdown=info,penumbra_sync=info";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // PID 1（initramfs の /init）なら、封鎖より前に疑似ファイルシステムをマウントする（ADR-0046）
@@ -84,19 +91,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // 封鎖の前に検出し、開いたデバイスをホストが保持する。
     let hypervisor = penumbra_hal::hypervisor::probe();
     match &hypervisor.status {
-        penumbra_hal::hypervisor::HypervisorStatus::Available(kind) => {
+        HypervisorStatus::Available(kind) => {
             info!(%kind, "hardware virtualization available");
         }
-        penumbra_hal::hypervisor::HypervisorStatus::Unavailable { reason } => {
+        HypervisorStatus::Unavailable { reason } => {
             warn!(%reason, "hardware virtualization unavailable; the microVM sandbox tier is off");
         }
     }
-    // デバイスはプロセスの終わりまで保持する（microVM 層ができたら渡す）
+    let hypervisor_status = hypervisor.status;
+    // デバイスはプロセスの終わりまで保持する（microVM 層が使う）
     let hypervisor_device = hypervisor.device;
     info!(
         held = hypervisor_device.is_some(),
         "hypervisor device handle"
     );
+    let microvm_setup = MicroVmSetup::from_args(&args);
 
     // KMS モードの表示・入力デバイスは封鎖の前に開く（スレッドは作らない、ADR-0043）
     let kms_devices = if is_kms {
@@ -168,7 +177,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
             run_interactive_console(user_id, signer).await
         } else {
-            run_core_boot_demo(signer).await
+            run_core_boot_demo(signer, hypervisor_status, microvm_setup).await
         }
     })
 }
@@ -467,9 +476,109 @@ async fn run_interactive_console(
     Ok(())
 }
 
+/// Firecracker microVM 層の設定（`--firecracker-bin` / `--vm-images` / `--vm-work-root`）。
+/// 封鎖後の `exec` は禁止されているため（ADR-0040 / ADR-0067）、実 VM を起動するには
+/// `--no-lockdown` か将来の特権ランチャー経由で動かす必要がある。
+#[derive(Debug, Clone)]
+struct MicroVmSetup {
+    #[cfg_attr(not(unix), allow(dead_code))]
+    firecracker_bin: PathBuf,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    images_root: PathBuf,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    work_root: PathBuf,
+}
+
+impl MicroVmSetup {
+    fn from_args(args: &[String]) -> Option<Self> {
+        let firecracker_bin = PathBuf::from(arg_value(args, "--firecracker-bin")?);
+        let images_root = PathBuf::from(arg_value(args, "--vm-images")?);
+        let work_root = arg_value(args, "--vm-work-root")
+            .map_or_else(|| std::env::temp_dir().join("penumbra-vm"), PathBuf::from);
+        Some(Self {
+            firecracker_bin,
+            images_root,
+            work_root,
+        })
+    }
+}
+
+/// 検出済みのハイパーバイザ状態と VMM 設定から `SandboxRegistry` を構築する（ADR-0064 / ADR-0067）。
+fn build_sandbox_registry<D: StateDomain>(
+    store: StoreHandle<D>,
+    hypervisor_status: &HypervisorStatus,
+    microvm_setup: Option<MicroVmSetup>,
+) -> Result<SandboxRegistry, Box<dyn std::error::Error>> {
+    let mut registry = SandboxRegistry::new();
+    let engine = WasmSandboxEngine::new()?;
+    registry.register(Arc::new(PureWasmBackend::new(engine, store.clone())));
+
+    match hypervisor_status {
+        HypervisorStatus::Unavailable { reason } => {
+            registry.register(Arc::new(UnavailableBackend::new(
+                SandboxTier::HardwareMicroVm,
+                reason.clone(),
+            )));
+        }
+        HypervisorStatus::Available(_) => {
+            register_microvm_backend(&mut registry, store, microvm_setup);
+        }
+    }
+
+    for row in registry.status() {
+        match row.availability {
+            TierAvailability::Available => info!(tier = %row.tier, "sandbox tier available"),
+            TierAvailability::Unavailable { reason } => {
+                info!(tier = %row.tier, %reason, "sandbox tier unavailable");
+            }
+        }
+    }
+    Ok(registry)
+}
+
+#[cfg(unix)]
+fn register_microvm_backend<D: StateDomain>(
+    registry: &mut SandboxRegistry,
+    store: StoreHandle<D>,
+    setup: Option<MicroVmSetup>,
+) {
+    if let Some(setup) = setup {
+        let factory = Arc::new(penumbra_vmm_firecracker::FirecrackerFactory::new(
+            penumbra_vmm_firecracker::FirecrackerConfig {
+                binary: setup.firecracker_bin,
+                work_root: setup.work_root,
+            },
+        ));
+        registry.register(Arc::new(penumbra_microvm::MicroVmBackend::new(
+            factory,
+            store,
+            setup.images_root,
+        )));
+    } else {
+        registry.register(Arc::new(UnavailableBackend::new(
+            SandboxTier::HardwareMicroVm,
+            "hypervisor is available, but no VMM is configured (pass --firecracker-bin and --vm-images)",
+        )));
+    }
+}
+
+#[cfg(not(unix))]
+fn register_microvm_backend<D: StateDomain>(
+    registry: &mut SandboxRegistry,
+    _store: StoreHandle<D>,
+    _setup: Option<MicroVmSetup>,
+) {
+    registry.register(Arc::new(UnavailableBackend::new(
+        SandboxTier::HardwareMicroVm,
+        "Firecracker microVM backend is only supported on Unix hosts",
+    )));
+}
+
 /// Penumbra OS コアの4大原則を一気通貫で実証するブートデモ。
 async fn run_core_boot_demo(
     signer: Option<Arc<dyn ApprovalSigner>>,
+    hypervisor_status: HypervisorStatus,
+    microvm_setup: Option<MicroVmSetup>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     const APPROVER: &str = "takumi";
     println!("=== Penumbra AI-Native OS Core Runtime Boot Sequence ===");
@@ -486,7 +595,8 @@ async fn run_core_boot_demo(
         store_config(APPROVER, signer.as_ref()),
     );
     let mut events = store.subscribe_events();
-    let sandbox = WasmSandboxEngine::new()?;
+    let registry = build_sandbox_registry(store.clone(), &hypervisor_status, microvm_setup)?;
+    let wasm_backend = registry.select(WorkloadClass::ToolOrAgent, EmulationPolicy::Refuse)?;
 
     // 2. 事前宣言型 Capability マニフェストの承認
     let manifest = CapabilityManifest {
@@ -535,26 +645,28 @@ async fn run_core_boot_demo(
     "#,
         len = cmd_json.len()
     );
-    let module = sandbox.compile(guest_wat.as_bytes())?;
-    let report = sandbox
-        .run_guest(
-            module,
-            GuestRunConfig {
-                fuel_limit: 50_000,
-                agent_id: "wasm-draft-helper".to_string(),
-                bound_token: sub_token,
-                initial_branch: None,
-                entry_fn: "run".to_string(),
+    let session = wasm_backend
+        .start(SandboxSpec {
+            image: SandboxImage {
+                format: ImageFormat::WasmCoreModule,
+                bytes: guest_wat.into_bytes(),
             },
-            store.clone(),
-        )
+            agent_id: "wasm-draft-helper".to_string(),
+            token: sub_token,
+            initial_branch: None,
+            limits: SandboxLimits { cpu_budget: 50_000 },
+            entry: "run".to_string(),
+            vfs: None,
+            network: None,
+        })
         .await?;
+    let report = session.run().await?;
     let branch_id = report
         .active_branch
         .expect("Wasm guest created ShadowBranch");
     println!(
-        "[3] Wasm guest isolated action in ShadowBranch {:?} (fuel_consumed={}/{})",
-        branch_id.0, report.fuel_consumed, report.fuel_limit
+        "[3] Wasm guest isolated action in ShadowBranch {:?} (tier={}, cpu_consumed={}/{})",
+        branch_id.0, report.tier, report.cpu_consumed, report.cpu_budget
     );
     println!(
         "    Main release_note is still untouched: {:?}",
@@ -659,24 +771,26 @@ async fn run_core_boot_demo(
             )
         )
     "#;
-    let dos_mod = sandbox.compile(dos_wat.as_bytes())?;
-    let dos_res = sandbox
-        .run_guest(
-            dos_mod,
-            GuestRunConfig {
-                fuel_limit: 10_000,
-                agent_id: "agent-release-bot".to_string(),
-                bound_token: root_token,
-                initial_branch: None,
-                entry_fn: "run".to_string(),
+    let dos_session = wasm_backend
+        .start(SandboxSpec {
+            image: SandboxImage {
+                format: ImageFormat::WasmCoreModule,
+                bytes: dos_wat.as_bytes().to_vec(),
             },
-            store.clone(),
-        )
-        .await;
+            agent_id: "agent-release-bot".to_string(),
+            token: root_token,
+            initial_branch: None,
+            limits: SandboxLimits { cpu_budget: 10_000 },
+            entry: "run".to_string(),
+            vfs: None,
+            network: None,
+        })
+        .await?;
+    let dos_res = dos_session.run().await;
     match dos_res {
-        Err(WasmSandboxError::OutOfFuel { fuel_limit }) => {
+        Err(SandboxError::OutOfCpuBudget { limit }) => {
             println!(
-                "[9] Infinite-loop Wasm DoS blocked deterministically (OutOfFuel at limit={fuel_limit})"
+                "[9] Infinite-loop Wasm DoS blocked deterministically (OutOfCpuBudget at limit={limit})"
             );
         }
         other => println!("[9] Unexpected result: {other:?}"),

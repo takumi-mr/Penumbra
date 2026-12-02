@@ -181,6 +181,8 @@ impl<D: StateDomain> SandboxBackend for MicroVmBackend<D> {
                 initial_branch,
                 limits,
                 entry: _,
+                vfs: _,
+                network: _,
             } = spec;
             if image.format != ImageFormat::DiskImage {
                 return Err(SandboxError::UnsupportedImage {

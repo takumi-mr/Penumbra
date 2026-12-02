@@ -84,3 +84,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0075](0075-local-slm-offload-router.md) | Local SLM offload router for single-capability exploration and syntax checking | Accepted |
 | [0076](0076-multi-domain-saga-coordinator.md) | Multi-domain Saga coordinator with shadow staging and reverse compensation | Accepted |
 | [0077](0077-multi-language-and-block-ast-merge.md) | Multi-language Tree-sitter grammars (TOML, JSON, Markdown) and intra-function block merging in the VFS | Accepted |
+| [0078](0078-sandbox-spec-handles-wire-version-and-daemon-registry.md) | Sandbox attachment handles, guest ABI wire version 1, unified Wasm gateway, and `SandboxRegistry` in `penumbrad` | Accepted |
