@@ -1,4 +1,5 @@
 use crate::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
+use crate::history::Provenance;
 use crate::risk::{RiskAssessment, RiskFactor};
 use penumbra_capability::env::{Entropy, random_uuid};
 use penumbra_capability::{CapabilityError, CapabilityToken, SideEffectLevel};
@@ -96,6 +97,9 @@ pub struct ShadowBranch<D: StateDomain> {
     pub pending_effect: Option<PendingEffect<D>>,
     /// 動的リスク評価による直近の異常検知・エスカレーション結果。
     pub escalation: Option<RiskAssessment>,
+    /// このブランチを生んだ Capability の来歴ダイジェスト（`feat/vfs-history`、ADR-0081）。
+    /// 秘密（トークン署名・HMAC）は含まず、承認時にコミットへ記録する。
+    pub provenance: Provenance,
     pub diff: StateDiff,
     pub status: BranchStatus,
 }
@@ -111,6 +115,7 @@ impl<D: StateDomain> Clone for ShadowBranch<D> {
             action_log: self.action_log.clone(),
             pending_effect: self.pending_effect.clone(),
             escalation: self.escalation.clone(),
+            provenance: self.provenance.clone(),
             diff: self.diff.clone(),
             status: self.status.clone(),
         }
@@ -366,6 +371,8 @@ pub enum StoreError {
     ReplicationDiverged { revision: Revision },
     #[error("action denied by dynamic risk policy (score={score}): {reason}")]
     RiskPolicyDenied { score: u8, reason: String },
+    #[error("history operation failed: {0}")]
+    HistoryError(String),
     #[error("store event loop has shut down")]
     StoreClosed,
 }

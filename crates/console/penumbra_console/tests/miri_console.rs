@@ -96,6 +96,7 @@ fn miri_console_command_parsing_branch_resolution_and_formatting() {
                 factors: vec![RiskFactor::BaseActionRisk { score: 75 }],
                 summary: "escalated".to_string(),
             }),
+            provenance: penumbra_core::history::Provenance::default(),
             diff: diff.clone(),
             status: BranchStatus::AwaitingApproval,
         }),

@@ -103,6 +103,7 @@ fn miri_mini_app_pointer_routing_and_secure_chrome_exclusivity() {
             action_log: Vec::new(),
             pending_effect: None,
             escalation: None,
+            provenance: penumbra_core::history::Provenance::default(),
             diff: StateDiff::default(),
             status: BranchStatus::AwaitingApproval,
         }),

@@ -478,3 +478,24 @@ async fn replica_clock_follows_the_primary() {
     );
     assert_eq!(pair.sync().await, 0);
 }
+
+/// 履歴を持たないドメインは履歴操作を拒否し、承認でもリビジョンを余計に進めない（ADR-0081）。
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires the tokio runtime")]
+async fn domains_without_history_reject_history_operations() {
+    let pair = Pair::boot();
+    let before = pair.primary.snapshot().revision;
+    let err = pair
+        .primary
+        .commit_history("alice", None)
+        .await
+        .expect_err("no history in this domain");
+    assert!(matches!(err, StoreError::HistoryError(_)), "{err:?}");
+    let err = pair
+        .primary
+        .restore_history("alice", "ab".repeat(32), None)
+        .await
+        .expect_err("no history in this domain");
+    assert!(matches!(err, StoreError::HistoryError(_)), "{err:?}");
+    assert_eq!(pair.primary.snapshot().revision, before, "nothing changed");
+}

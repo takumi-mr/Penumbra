@@ -6,6 +6,7 @@
 //! Effect はプライマリでのみ実行され、その結果がログで届く。
 
 use crate::core_types::{HlcTimestamp, Revision, StateDomain};
+use crate::history::CommitMeta;
 use crate::runtime_model::{BranchId, EffectId};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,12 @@ pub enum MainChange<D: StateDomain> {
         effect_id: EffectId,
         result: D::EffectResult,
     },
+    /// 現在の作業状態をコミットとして封印した（`feat/vfs-history`、ADR-0081）。
+    /// レプリカは同じ `meta` で `D::seal_commit` を呼び、同じ履歴を再現する。
+    Commit { meta: CommitMeta },
+    /// 過去のコミットを復元する新しいコミットを作った（履歴は書き換えない）。
+    /// レプリカは `D::restore_commit` で同じ復元を再現する。
+    Restore { target_id: String, meta: CommitMeta },
 }
 
 impl<D: StateDomain> Clone for MainChange<D> {
@@ -64,6 +71,11 @@ impl<D: StateDomain> Clone for MainChange<D> {
             Self::EffectApplied { effect_id, result } => Self::EffectApplied {
                 effect_id: *effect_id,
                 result: result.clone(),
+            },
+            Self::Commit { meta } => Self::Commit { meta: meta.clone() },
+            Self::Restore { target_id, meta } => Self::Restore {
+                target_id: target_id.clone(),
+                meta: meta.clone(),
             },
         }
     }
@@ -91,6 +103,12 @@ impl<D: StateDomain> fmt::Debug for MainChange<D> {
                 .debug_struct("EffectApplied")
                 .field("effect_id", effect_id)
                 .field("result", result)
+                .finish(),
+            Self::Commit { meta } => f.debug_struct("Commit").field("meta", meta).finish(),
+            Self::Restore { target_id, meta } => f
+                .debug_struct("Restore")
+                .field("target_id", target_id)
+                .field("meta", meta)
                 .finish(),
         }
     }

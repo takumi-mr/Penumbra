@@ -22,6 +22,7 @@ use penumbra_capability::{
 };
 use penumbra_core::conflict::{LocalStamp, MergeReport, StampedAction, resolve_concurrent};
 use penumbra_core::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
+use penumbra_core::history::{CommitMeta, CommitOrigin, Provenance};
 use penumbra_core::merkle::MerkleIndex;
 use penumbra_core::replication::{
     MainChange, ReplicaApply, ReplicaSnapshot, ReplicationDelta, StoreRole,
@@ -98,6 +99,19 @@ pub enum Envelope<D: StateDomain> {
         effect_id: EffectId,
         reply: oneshot::Sender<Result<DispatchOutcome<D>, StoreError>>,
     },
+    /// 現在の作業状態をコミットとして封印する（人間の明示的コミット、`feat/vfs-history`）。
+    CommitHistory {
+        origin: Origin,
+        message: Option<String>,
+        reply: oneshot::Sender<Result<DispatchOutcome<D>, StoreError>>,
+    },
+    /// 過去のコミットを復元する新しいコミットを作る（巻き戻し、履歴は書き換えない）。
+    RestoreHistory {
+        origin: Origin,
+        target_id: String,
+        message: Option<String>,
+        reply: oneshot::Sender<Result<DispatchOutcome<D>, StoreError>>,
+    },
     /// プライマリの複製ログを 1 件適用する（レプリカのみ）。
     ApplyReplication {
         delta: Box<ReplicationDelta<D>>,
@@ -163,6 +177,24 @@ impl<D: StateDomain> std::fmt::Debug for Envelope<D> {
             Self::CancelEffect { effect_id, .. } => f
                 .debug_struct("CancelEffect")
                 .field("effect_id", effect_id)
+                .finish_non_exhaustive(),
+            Self::CommitHistory {
+                origin, message, ..
+            } => f
+                .debug_struct("CommitHistory")
+                .field("origin", origin)
+                .field("message", message)
+                .finish_non_exhaustive(),
+            Self::RestoreHistory {
+                origin,
+                target_id,
+                message,
+                ..
+            } => f
+                .debug_struct("RestoreHistory")
+                .field("origin", origin)
+                .field("target_id", target_id)
+                .field("message", message)
                 .finish_non_exhaustive(),
             Self::ApplyReplication { delta, .. } => f
                 .debug_struct("ApplyReplication")
@@ -518,6 +550,52 @@ impl<D: StateDomain> StoreHandle<D> {
         reply_rx.await.map_err(|_| StoreError::StoreClosed)?
     }
 
+    /// 人間の直接編集を溜めた作業状態を、明示的なコミット操作で確定する（`feat/vfs-history`、ADR-0081）。
+    ///
+    /// 履歴を持たないドメインでは `StoreError::HistoryError` を返す。
+    pub async fn commit_history(
+        &self,
+        user_id: impl Into<String>,
+        message: Option<String>,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(Envelope::CommitHistory {
+                origin: Origin::Human {
+                    user_id: user_id.into(),
+                },
+                message,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| StoreError::StoreClosed)?;
+        reply_rx.await.map_err(|_| StoreError::StoreClosed)?
+    }
+
+    /// 過去のコミットを復元する新しいコミットを作る（巻き戻し。履歴は書き換えない）。
+    ///
+    /// `target_id` はドメインが定めるコミット識別子（VFS では 64 桁の 16 進）。
+    pub async fn restore_history(
+        &self,
+        user_id: impl Into<String>,
+        target_id: impl Into<String>,
+        message: Option<String>,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(Envelope::RestoreHistory {
+                origin: Origin::Human {
+                    user_id: user_id.into(),
+                },
+                target_id: target_id.into(),
+                message,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| StoreError::StoreClosed)?;
+        reply_rx.await.map_err(|_| StoreError::StoreClosed)?
+    }
+
     /// イベントループへシャットダウンを通知する。
     pub async fn shutdown(&self) {
         let _ = self.tx.send(Envelope::Shutdown).await;
@@ -767,6 +845,23 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                         was_running,
                     }));
                 }
+                Envelope::CommitHistory {
+                    origin,
+                    message,
+                    reply,
+                } => {
+                    let result = self.handle_commit_history(&origin, message);
+                    let _ = reply.send(result);
+                }
+                Envelope::RestoreHistory {
+                    origin,
+                    target_id,
+                    message,
+                    reply,
+                } => {
+                    let result = self.handle_restore_history(&origin, target_id, message);
+                    let _ = reply.send(result);
+                }
                 Envelope::ApplyReplication { delta, reply } => {
                     let _ = reply.send(self.handle_apply_replication(*delta));
                 }
@@ -923,6 +1018,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                 action_log: Vec::new(),
                 pending_effect: None,
                 escalation: None,
+                provenance: Provenance::from_token(token, Some(agent_id.clone())),
                 diff: StateDiff::default(),
                 status: BranchStatus::Active,
             })
@@ -1137,6 +1233,8 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             MainChange::Action { action, .. } => D::action_meta(action).name,
             MainChange::BranchMerged { .. } => "branch_merged".to_string(),
             MainChange::EffectApplied { .. } => "effect_applied".to_string(),
+            MainChange::Commit { .. } => "commit".to_string(),
+            MainChange::Restore { .. } => "restore".to_string(),
         };
 
         // プライマリと同じ純粋遷移を再現する（Effect は起動しない）
@@ -1149,6 +1247,11 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                 }),
             MainChange::EffectApplied { result, .. } => {
                 D::apply_effect_result(&self.main_state, result)
+            }
+            MainChange::Commit { meta } => D::seal_commit(&self.main_state, &meta),
+            MainChange::Restore { target_id, meta } => {
+                D::restore_commit(&self.main_state, &target_id, &meta)
+                    .map_err(|_| StoreError::ReplicationDiverged { revision })?
             }
         };
         if let Some(expected) = expected_digest {
@@ -1268,8 +1371,11 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                         });
                     }
                 }
-                // Effect の結果はローカルのリソース競合判定には不要（リソースを持たない）
-                MainChange::EffectApplied { .. } => {}
+                // Effect の結果・コミットの封印/復元はリソースを持たず、ローカルの
+                // リソース競合判定には不要（ADR-0081）
+                MainChange::EffectApplied { .. }
+                | MainChange::Commit { .. }
+                | MainChange::Restore { .. } => {}
             }
         }
 
@@ -1421,6 +1527,33 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                 actions: merged_actions,
             },
         );
+
+        // 承認でコミットを封印する（`feat/vfs-history`、ADR-0081）。来歴ダイジェストには
+        // 起点エージェント・Capability・承認者・（不可逆なら）承認署名のダイジェストを記録する。
+        if D::SUPPORTS_HISTORY {
+            let mut provenance = branch.provenance.clone();
+            provenance.approver = Some(approver_user_id.to_string());
+            if let Some(attestation) = attestation {
+                provenance.approval_signature_digest =
+                    Some(approval_signature_digest(&attestation.signature));
+            }
+            self.hlc.tick(self.env.now_ms());
+            let meta = CommitMeta {
+                hlc: self.hlc,
+                origin: CommitOrigin::Agent {
+                    agent_id: branch.agent_id.clone(),
+                },
+                approver: Some(approver_user_id.to_string()),
+                provenance,
+                message: None,
+            };
+            let prev_commit_revision = self.revision;
+            self.main_state = D::seal_commit(&self.main_state, &meta);
+            self.main_computed = D::compute(&self.main_state);
+            self.revision = self.revision.next();
+            self.emit_replication(prev_commit_revision, MainChange::Commit { meta });
+        }
+
         self.shadow_branches.remove(&branch_id);
         self.approval_nonces.remove(&branch_id);
 
@@ -1470,6 +1603,111 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         Ok(DispatchOutcome::Rejected { branch_id })
     }
 
+    /// 履歴を持たないドメインへの履歴操作を拒否する（ADR-0081）。
+    fn ensure_history_supported() -> Result<(), StoreError> {
+        if D::SUPPORTS_HISTORY {
+            Ok(())
+        } else {
+            Err(StoreError::HistoryError(format!(
+                "domain '{}' does not keep a commit history",
+                D::domain_name()
+            )))
+        }
+    }
+
+    /// 現在の作業状態をコミットとして封印する（人間の明示的コミット、ADR-0081）。
+    fn handle_commit_history(
+        &mut self,
+        origin: &Origin,
+        message: Option<String>,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        self.ensure_primary()?;
+        Self::ensure_history_supported()?;
+        self.hlc.tick(self.env.now_ms());
+        let meta = self.commit_meta(origin, Provenance::default(), None, message);
+        let prev_revision = self.revision;
+        self.main_state = D::seal_commit(&self.main_state, &meta);
+        self.main_computed = D::compute(&self.main_state);
+        self.revision = self.revision.next();
+        self.emit_replication(prev_revision, MainChange::Commit { meta });
+        self.publish_snapshot();
+        let origin_label = match origin {
+            Origin::Human { user_id } => format!("Human:{user_id}"),
+            Origin::System => "System".to_string(),
+            Origin::Agent { agent_id, .. } => format!("Agent:{agent_id}"),
+        };
+        let _ = self.events_tx.send(StoreEvent::StateCommitted {
+            revision: self.revision,
+            origin_label,
+            action_name: "commit".to_string(),
+        });
+        Ok(DispatchOutcome::CommittedToMain {
+            revision: self.revision,
+            dispatched_effect: None,
+        })
+    }
+
+    /// 過去のコミットを復元する新しいコミットを作る（巻き戻し。履歴は書き換えない、ADR-0081）。
+    fn handle_restore_history(
+        &mut self,
+        origin: &Origin,
+        target_id: String,
+        message: Option<String>,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        self.ensure_primary()?;
+        Self::ensure_history_supported()?;
+        self.hlc.tick(self.env.now_ms());
+        let meta = self.commit_meta(origin, Provenance::default(), None, message);
+        let prev_revision = self.revision;
+        self.main_state = D::restore_commit(&self.main_state, &target_id, &meta)
+            .map_err(StoreError::HistoryError)?;
+        self.main_computed = D::compute(&self.main_state);
+        self.revision = self.revision.next();
+        self.emit_replication(prev_revision, MainChange::Restore { target_id, meta });
+        self.auto_rebase_all();
+        self.publish_snapshot();
+        let origin_label = match origin {
+            Origin::Human { user_id } => format!("Human:{user_id}"),
+            Origin::System => "System".to_string(),
+            Origin::Agent { agent_id, .. } => format!("Agent:{agent_id}"),
+        };
+        let _ = self.events_tx.send(StoreEvent::StateCommitted {
+            revision: self.revision,
+            origin_label,
+            action_name: "restore".to_string(),
+        });
+        Ok(DispatchOutcome::CommittedToMain {
+            revision: self.revision,
+            dispatched_effect: None,
+        })
+    }
+
+    /// `Origin` と来歴からコミットメタデータを組み立てる。
+    fn commit_meta(
+        &self,
+        origin: &Origin,
+        provenance: Provenance,
+        approver: Option<String>,
+        message: Option<String>,
+    ) -> CommitMeta {
+        let origin = match origin {
+            Origin::Human { user_id } => CommitOrigin::Human {
+                user_id: user_id.clone(),
+            },
+            Origin::System => CommitOrigin::System,
+            Origin::Agent { agent_id, .. } => CommitOrigin::Agent {
+                agent_id: agent_id.clone(),
+            },
+        };
+        CommitMeta {
+            hlc: self.hlc,
+            origin,
+            approver,
+            provenance,
+            message,
+        }
+    }
+
     fn handle_effect_completed(
         &mut self,
         effect_id: EffectId,
@@ -1490,6 +1728,17 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                         result: effect_result,
                     },
                 );
+                // Effect の結果でツリーが変わった場合（例: Mount の Loaded）は、System の
+                // コミットとして封印する（ADR-0081）。persisted のみ変わる Flushed は対象外。
+                if D::SUPPORTS_HISTORY && D::has_uncommitted_changes(&self.main_state) {
+                    self.hlc.tick(self.env.now_ms());
+                    let meta = CommitMeta::system(self.hlc);
+                    let prev_commit_revision = self.revision;
+                    self.main_state = D::seal_commit(&self.main_state, &meta);
+                    self.main_computed = D::compute(&self.main_state);
+                    self.revision = self.revision.next();
+                    self.emit_replication(prev_commit_revision, MainChange::Commit { meta });
+                }
                 self.auto_rebase_all();
                 self.publish_snapshot();
                 let _ = self.events_tx.send(StoreEvent::EffectCompleted {
@@ -1797,6 +2046,12 @@ fn state_digest<D: StateDomain>(state: &D::State) -> [u8; 32] {
     // （食い違いはレプリカ側で検出される）、イベントループを止めない
     let bytes = serde_json::to_vec(state).unwrap_or_default();
     Sha256::digest(bytes).into()
+}
+
+/// 承認署名（公開値）の SHA-256 ダイジェスト。署名そのものは履歴に残さない（ADR-0081）。
+fn approval_signature_digest(signature: &[u8; 64]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(signature).into()
 }
 
 /// Main 状態の Merkle ルート（`D::merkle_leaves` の投影、ADR-0062）。

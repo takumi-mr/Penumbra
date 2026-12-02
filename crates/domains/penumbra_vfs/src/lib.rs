@@ -12,6 +12,7 @@
 //! VFS 自身はホストのファイルシステムを直接使わない。
 
 pub mod ast_merge;
+pub mod history;
 pub mod merge;
 pub mod tree;
 
@@ -23,17 +24,20 @@ use penumbra_core::core_types::{
     ActionMeta, DiffEntry, DiffKind, McpToolSpec, StateDiff, StateDomain, TransitionOutput,
     ViewNodeIr,
 };
+use penumbra_core::history::CommitMeta;
 use penumbra_core::replication::{BulkEntry, ReplicaBulk};
 use penumbra_store::EffectExecutor;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 pub use ast_merge::{AstLanguage, AstMerger, merge_ast};
+pub use history::{Commit, CommitDag, CommitId};
 pub use merge::{LineMerger, MergeConflict, SemanticMerger, merger_for, three_way_merge};
 pub use penumbra_capability::storage::{
     LoadedTree, MAX_FILE_BYTES, MAX_LOAD_FILES, MAX_PATH_BYTES, MAX_PATH_DEPTH, normalize_path,
@@ -114,12 +118,16 @@ pub struct VfsState {
     /// 最後にディスクと同期した時点のパス → 内容ハッシュ。
     pub persisted: imbl::OrdMap<String, String>,
     /// ディレクトリハッシュ → [`TreeNode`]（変更のない部分木は `Arc` で共有）。
-    #[serde(skip)]
+    /// 履歴が過去のツリーを参照するためシリアライズする（ADR-0081）。blob の内容だけが
+    /// `ReplicaBulk` で別送される。
     pub trees: imbl::OrdMap<String, Arc<TreeNode>>,
     /// 内容ハッシュ → バイナリ blob（Content-Addressed）。3方向マージの共通祖先の参照にも使う。
     /// MCP スナップショットへ全文を載せないためシリアライズしない（内容は `vfs.read_file` で取得）。
     #[serde(skip)]
     pub blobs: imbl::OrdMap<String, Blob>,
+    /// Main のコミット DAG（`feat/vfs-history`、ADR-0081）。
+    #[serde(default)]
+    pub history: CommitDag,
 }
 
 impl VfsState {
@@ -164,7 +172,6 @@ impl VfsState {
         let mut next = self.clone();
         let hash = blob_hash(bytes);
         next.root_tree = tree::insert_path(&mut next.trees, &next.root_tree, path, hash.clone())?;
-        next.trees = tree::reachable_trees(&next.trees, &next.root_tree);
         next.blobs
             .entry(hash.clone())
             .or_insert_with(|| Blob::new(bytes));
@@ -176,37 +183,123 @@ impl VfsState {
         let mut next = self.clone();
         next.files.remove(path);
         next.root_tree = tree::remove_path(&mut next.trees, &next.root_tree, path);
-        next.trees = tree::reachable_trees(&next.trees, &next.root_tree);
         next
     }
 
-    /// `files` にも `persisted` にも参照されていない孤立 blob と、現在の `root_tree` から
-    /// 到達不能なディレクトリノードを除去する（純粋関数）。
+    /// `files` ・`persisted` ・履歴のどのツリーからも参照されていない孤立 blob と、
+    /// 現在の `root_tree` と全コミットのツリーから到達不能なディレクトリノードを除去する（純粋関数）。
     ///
     /// `imbl::OrdMap` と `Arc<TreeNode>` は構造共有しているため、GC 後も生きているエントリのメモリは再利用される。
     pub fn gc_blobs(&self) -> Self {
-        let reachable: std::collections::HashSet<&String> =
-            self.files.values().chain(self.persisted.values()).collect();
+        let reachable = self.reachable_blob_hashes();
         let mut next = self.clone();
         next.blobs = next
             .blobs
             .into_iter()
             .filter(|(hash, _)| reachable.contains(hash))
             .collect();
-        next.trees = tree::reachable_trees(&next.trees, &next.root_tree);
+        next.trees = self.reachable_trees_all();
         next
     }
 
     /// GC で解放される blob の（個数, 合計バイト数）を返す（非破壊的プレビュー）。
     pub fn unreachable_blobs(&self) -> (usize, usize) {
-        let reachable: std::collections::HashSet<&String> =
-            self.files.values().chain(self.persisted.values()).collect();
+        let reachable = self.reachable_blob_hashes();
         self.blobs
             .iter()
-            .filter(|(hash, _)| !reachable.contains(hash))
+            .filter(|(hash, _)| !reachable.contains(*hash))
             .fold((0usize, 0usize), |(count, bytes), (_, blob)| {
                 (count + 1, bytes + blob.len())
             })
+    }
+
+    /// 現在の作業ツリーと全コミットから到達可能な blob ハッシュ集合。
+    fn reachable_blob_hashes(&self) -> HashSet<String> {
+        let mut reachable: HashSet<String> = self
+            .files
+            .values()
+            .chain(self.persisted.values())
+            .cloned()
+            .collect();
+        reachable.extend(tree::blob_hashes_in_tree(&self.trees, &self.root_tree));
+        for root in self.history.reachable_root_trees() {
+            reachable.extend(tree::blob_hashes_in_tree(&self.trees, &root));
+        }
+        reachable
+    }
+
+    /// 現在の作業ツリーと全コミットから到達可能なディレクトリノードの集合。
+    fn reachable_trees_all(&self) -> imbl::OrdMap<String, Arc<TreeNode>> {
+        let mut kept = tree::reachable_trees(&self.trees, &self.root_tree);
+        for root in self.history.reachable_root_trees() {
+            for (hash, node) in tree::reachable_trees(&self.trees, &root) {
+                kept.entry(hash).or_insert(node);
+            }
+        }
+        kept
+    }
+
+    /// 現在の作業状態をコミットとして封印する（ADR-0081）。親は現在の head。
+    #[must_use]
+    pub fn seal_commit(&self, meta: &CommitMeta) -> Self {
+        let parents: Vec<CommitId> = self.history.head.clone().into_iter().collect();
+        let commit = Commit::new(parents, self.root_tree.clone(), meta);
+        let mut next = self.clone();
+        next.history = next.history.seal(commit);
+        next
+    }
+
+    /// 履歴の head に対して未コミットのツリー差分があるか。
+    #[must_use]
+    pub fn has_uncommitted_changes(&self) -> bool {
+        match self.history.head_commit() {
+            Some(head) => head.root_tree != self.root_tree,
+            None => self.root_tree != empty_tree_hash(),
+        }
+    }
+
+    /// 過去のコミット `target` のツリーを復元し、その復元を新しいコミットとして封印する
+    /// （履歴は書き換えない、ADR-0081）。
+    ///
+    /// # Errors
+    /// コミットが見つからない、またはそのツリーが `trees` に無い場合。
+    pub fn restore_commit(&self, target: &CommitId, meta: &CommitMeta) -> Result<Self, String> {
+        let commit = self
+            .history
+            .get(target)
+            .ok_or_else(|| format!("commit '{target}' not found"))?;
+        let root_tree = commit.root_tree.clone();
+        if !self.trees.contains_key(&root_tree) {
+            return Err(format!(
+                "commit '{target}' references missing tree {root_tree}"
+            ));
+        }
+        let files = tree::list_files(&self.trees, &root_tree);
+        let mut next = self.clone();
+        next.root_tree = root_tree;
+        next.files = files;
+        let parents: Vec<CommitId> = next.history.head.clone().into_iter().collect();
+        let restore_commit = Commit::new(parents, next.root_tree.clone(), meta);
+        next.history = next.history.seal(restore_commit);
+        Ok(next)
+    }
+
+    /// 履歴を head 側の直近 `keep` コミットに圧縮する（ADR-0081）。切り捨てたコミットだけが
+    /// 参照していたツリー・blob は `gc_blobs` で回収できる。それ以前の復元はできなくなる。
+    #[must_use]
+    pub fn compact_history(&self, keep: usize) -> Self {
+        let mut next = self.clone();
+        next.history = next.history.compact(keep);
+        next
+    }
+
+    /// head から到達不能なコミットを履歴から除去する（ADR-0081）。blob/ツリーは
+    /// `gc_blobs` が別途、到達性に基づいて回収する。
+    #[must_use]
+    pub fn gc_history(&self) -> Self {
+        let mut next = self.clone();
+        next.history = next.history.gc_unreachable();
+        next
     }
 }
 
@@ -223,6 +316,10 @@ pub struct VfsComputed {
     pub unreachable_blob_count: usize,
     /// 孤立 blob の合計バイト数。
     pub unreachable_blob_bytes: usize,
+    /// 履歴のコミット数。
+    pub commit_count: usize,
+    /// 未コミットのツリー差分があるか。
+    pub has_uncommitted_changes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,6 +357,10 @@ pub enum VfsAction {
     CommitToDisk {},
     /// 到達不能 blob と不要なディレクトリノードをメモリから除去する。
     GcBlobs {},
+    /// 履歴の head から到達不能なコミットを除去する。
+    GcHistory {},
+    /// Main のコミット DAG を古い順に列挙する（読み取り専用）。
+    ListCommits {},
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -402,6 +503,24 @@ os_ui_macros::define_dual_actions! {
             side_effect: SideEffectLevel::Reversible,
             guard: computed.unreachable_blob_count > 0,
             guard_reason: "no unreachable blobs to collect",
+            schema: json!({ "type": "object", "properties": {} }),
+        },
+        ListCommits {
+            tool: "vfs.list_commits",
+            label: "List Commits",
+            description: "List Main's commit history (id, parents, root tree, origin, approver) in oldest-first order.",
+            side_effect: SideEffectLevel::ReadOnly,
+            guard: true,
+            guard_reason: "always allowed",
+            schema: json!({ "type": "object", "properties": {} }),
+        },
+        GcHistory {
+            tool: "vfs.gc_history",
+            label: "GC Unreachable Commits",
+            description: "Drop commits that are unreachable from the history head (abandoned history).",
+            side_effect: SideEffectLevel::Reversible,
+            guard: computed.commit_count > 0,
+            guard_reason: "the VFS has no commit history",
             schema: json!({ "type": "object", "properties": {} }),
         },
     }
@@ -554,22 +673,48 @@ impl ReplicaBulk for VfsDomain {
             }
             blobs.insert(hash, Blob::new(entry.data));
         }
-        if let Some(missing) = state
-            .files
-            .values()
-            .chain(state.persisted.values())
-            .find(|hash| !blobs.contains_key(*hash))
-        {
-            return Err(format!("snapshot is missing blob {missing}"));
+
+        // 1. シリアライズされた各ツリーノードの整合性（ハッシュがキーと一致するか）
+        for (hash, node) in &state.trees {
+            let actual = node.hash();
+            if *hash != actual {
+                return Err(format!("tree node {hash} does not match its hash {actual}"));
+            }
         }
-        let (rebuilt_root, trees) = tree::rebuild_from_files(&state.files)?;
+
+        // 2. 現在の `files` から再構築したルートが `root_tree` と一致するか
+        let (rebuilt_root, _) = tree::rebuild_from_files(&state.files)?;
         if state.root_tree != rebuilt_root {
             return Err(format!(
                 "snapshot root_tree {} does not match rebuilt Merkle tree {rebuilt_root}",
                 state.root_tree
             ));
         }
-        state.trees = trees;
+
+        // 3. 現在のツリーと全コミットのツリーが `trees` に揃っているか
+        let mut required_roots: HashSet<String> = state.history.reachable_root_trees();
+        required_roots.insert(state.root_tree.clone());
+        if let Some(missing) = required_roots
+            .iter()
+            .find(|root| !state.trees.contains_key(*root))
+        {
+            return Err(format!("snapshot is missing tree {missing}"));
+        }
+
+        // 4. 現在のツリー・全コミットのツリー・files・persisted が参照する blob が揃っているか
+        let mut required_blobs: HashSet<String> = state
+            .files
+            .values()
+            .chain(state.persisted.values())
+            .cloned()
+            .collect();
+        for root in &required_roots {
+            required_blobs.extend(tree::blob_hashes_in_tree(&state.trees, root));
+        }
+        if let Some(missing) = required_blobs.iter().find(|h| !blobs.contains_key(*h)) {
+            return Err(format!("snapshot is missing blob {missing}"));
+        }
+
         state.blobs = blobs;
         Ok(state)
     }
@@ -581,6 +726,8 @@ impl StateDomain for VfsDomain {
     type Action = VfsAction;
     type Effect = VfsEffect;
     type EffectResult = VfsEffectResult;
+
+    const SUPPORTS_HISTORY: bool = true;
 
     fn domain_name() -> &'static str {
         "vfs"
@@ -595,6 +742,7 @@ impl StateDomain for VfsDomain {
             persisted: imbl::OrdMap::new(),
             trees,
             blobs: imbl::OrdMap::new(),
+            history: CommitDag::new(),
         }
     }
 
@@ -615,6 +763,8 @@ impl StateDomain for VfsDomain {
             pending_disk_changes: writes.len() + deletes.len(),
             unreachable_blob_count,
             unreachable_blob_bytes,
+            commit_count: state.history.len(),
+            has_uncommitted_changes: state.has_uncommitted_changes(),
         }
     }
 
@@ -699,6 +849,22 @@ impl StateDomain for VfsDomain {
                 0,
                 "GC unreachable blobs from the in-memory VFS".to_string(),
             ),
+            VfsAction::ListCommits {} => meta(
+                "vfs.list_commits",
+                "/vfs/history".to_string(),
+                SideEffectLevel::ReadOnly,
+                0,
+                0,
+                "List Main's commit history".to_string(),
+            ),
+            VfsAction::GcHistory {} => meta(
+                "vfs.gc_history",
+                "/vfs/history".to_string(),
+                SideEffectLevel::Reversible,
+                0,
+                0,
+                "Drop commits unreachable from the history head".to_string(),
+            ),
         }
     }
 
@@ -741,9 +907,11 @@ impl StateDomain for VfsDomain {
                     Err(format!("mount root '{root}' must be an absolute path"))
                 }
             }
-            VfsAction::ListFiles { .. } | VfsAction::CommitToDisk {} | VfsAction::GcBlobs {} => {
-                Ok(())
-            }
+            VfsAction::ListFiles { .. }
+            | VfsAction::CommitToDisk {}
+            | VfsAction::GcBlobs {}
+            | VfsAction::ListCommits {}
+            | VfsAction::GcHistory {} => Ok(()),
         }
     }
 
@@ -852,6 +1020,44 @@ impl StateDomain for VfsDomain {
                     read_result: Some(serde_json::json!({
                         "collected_blobs": count,
                         "freed_bytes": bytes,
+                    })),
+                }
+            }
+            VfsAction::ListCommits {} => {
+                let commits: Vec<_> = state
+                    .history
+                    .ordered_commits()
+                    .into_iter()
+                    .map(|c| {
+                        json!({
+                            "id": c.id.as_str(),
+                            "parents": c.parents.iter().map(CommitId::as_str).collect::<Vec<_>>(),
+                            "root_tree": c.root_tree,
+                            "hlc": {
+                                "physical_ms": c.hlc.physical_ms,
+                                "logical": c.hlc.logical,
+                                "node_id": c.hlc.node_id,
+                            },
+                            "origin": c.origin.label(),
+                            "approver": c.approver,
+                            "message": c.message,
+                        })
+                    })
+                    .collect();
+                unchanged(Some(json!({
+                    "head": state.history.head.as_ref().map(CommitId::as_str),
+                    "commits": commits,
+                })))
+            }
+            VfsAction::GcHistory {} => {
+                let new_state = state.gc_history();
+                let before = state.history.len();
+                let after = new_state.history.len();
+                TransitionOutput {
+                    new_state,
+                    pending_effect: None,
+                    read_result: Some(serde_json::json!({
+                        "removed_commits": before.saturating_sub(after),
                     })),
                 }
             }
@@ -985,6 +1191,8 @@ impl StateDomain for VfsDomain {
                     "mount",
                     "commit_to_disk",
                     "gc_blobs",
+                    "list_commits",
+                    "gc_history",
                 ]
                 .contains(k)
             })
@@ -1007,8 +1215,14 @@ impl StateDomain for VfsDomain {
     fn merkle_leaves(state: &Self::State) -> Vec<penumbra_core::MerkleLeaf> {
         use penumbra_core::MerkleLeaf;
 
-        let mut leaves =
-            Vec::with_capacity(3 + state.files.len() + state.persisted.len() + state.blobs.len());
+        let mut leaves = Vec::with_capacity(
+            3 + state.files.len()
+                + state.persisted.len()
+                + state.blobs.len()
+                + state.trees.len()
+                + state.history.len()
+                + 1,
+        );
         match &state.mount_root {
             Some(root) => leaves.push(MerkleLeaf::from_bytes("vfs:mount_root", root.as_bytes())),
             None => leaves.push(MerkleLeaf::new("vfs:mount_root", [0; 32])),
@@ -1017,6 +1231,26 @@ impl StateDomain for VfsDomain {
             "vfs:root_tree",
             state.root_tree.as_bytes(),
         ));
+        // 履歴の head ポインタと全コミット（来歴ダイジェストを含む内容全体を葉に載せる）
+        match &state.history.head {
+            Some(head) => leaves.push(MerkleLeaf::from_bytes(
+                "vfs:history:head",
+                head.as_str().as_bytes(),
+            )),
+            None => leaves.push(MerkleLeaf::new("vfs:history:head", [0; 32])),
+        }
+        for commit in state.history.commits.values() {
+            let bytes = serde_json::to_vec(commit.as_ref()).unwrap_or_default();
+            leaves.push(MerkleLeaf::from_bytes(
+                format!("vfs:history:commit:{}", commit.id.as_str()),
+                &bytes,
+            ));
+        }
+        // 履歴を含む全ディレクトリノード（ツリー構造）を葉に載せる
+        for (hash, node) in &state.trees {
+            let bytes = serde_json::to_vec(node.as_ref()).unwrap_or_default();
+            leaves.push(MerkleLeaf::from_bytes(format!("vfs:tree:{hash}"), &bytes));
+        }
         for (path, hash) in &state.files {
             // パス → 実内容（バイナリ対応 blob）を指す葉。blob が欠けている場合も内容ハッシュが変わる
             let content = state.blobs.get(hash).map_or(&[][..], Blob::as_bytes);
@@ -1043,6 +1277,23 @@ impl StateDomain for VfsDomain {
             ));
         }
         leaves
+    }
+
+    fn has_uncommitted_changes(state: &Self::State) -> bool {
+        state.has_uncommitted_changes()
+    }
+
+    fn seal_commit(state: &Self::State, meta: &CommitMeta) -> Self::State {
+        state.seal_commit(meta)
+    }
+
+    fn restore_commit(
+        state: &Self::State,
+        target_id: &str,
+        meta: &CommitMeta,
+    ) -> Result<Self::State, String> {
+        let target = CommitId::from_hex(target_id)?;
+        state.restore_commit(&target, meta)
     }
 }
 

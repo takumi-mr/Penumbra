@@ -213,4 +213,37 @@ pub trait StateDomain: Send + Sync + 'static {
     fn merkle_leaves(state: &Self::State) -> Vec<crate::merkle::MerkleLeaf> {
         crate::merkle::default_merkle_leaves::<Self>(state)
     }
+
+    /// このドメインが追記型のコミット履歴を持つか（既定は `false`、ADR-0081）。
+    ///
+    /// `false` のドメインでは、ストアは承認・Effect 結果の適用でコミットを封印せず、
+    /// `Commit` / `Restore` の複製ログも出さない（リビジョンや複製ログは従来どおり）。
+    const SUPPORTS_HISTORY: bool = false;
+
+    /// 現在の作業状態が履歴の先頭（head）に対して未コミットの差分を持つか
+    /// （`feat/vfs-history`、ADR-0081）。
+    ///
+    /// 既定は `false`（履歴を持たないドメイン）。履歴を持つドメインは、Effect の結果適用後に
+    /// ツリーが変わった場合などに `true` を返し、ストアが `seal_commit` を呼ぶ契機にする。
+    fn has_uncommitted_changes(_state: &Self::State) -> bool {
+        false
+    }
+
+    /// 現在の作業状態を新しいコミットとして封印する（追記型履歴、`feat/vfs-history`、ADR-0081）。
+    ///
+    /// `meta` はストアが所有するメタデータ（HLC・起点・承認者・来歴ダイジェスト）。既定は
+    /// 状態をそのまま返す（履歴を持たないドメインは何も変えない）。
+    fn seal_commit(state: &Self::State, _meta: &crate::history::CommitMeta) -> Self::State {
+        state.clone()
+    }
+
+    /// 過去のコミット（`target_id`）を復元し、その復元を「新しいコミット」として封印する
+    /// （履歴は書き換えない、`feat/vfs-history`、ADR-0081）。既定は未対応として `Err`。
+    fn restore_commit(
+        _state: &Self::State,
+        _target_id: &str,
+        _meta: &crate::history::CommitMeta,
+    ) -> Result<Self::State, String> {
+        Err("history restore is not supported by this domain".to_string())
+    }
 }

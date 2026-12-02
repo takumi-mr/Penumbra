@@ -162,7 +162,7 @@
 > **Goal**: Git をコアに埋め込まず、コアの状態管理（内容アドレスの不変状態・`ShadowBranch`・承認）をそのまま来歴付きのバージョン履歴に拡張し、Git は外向きのプロトコルとして話す。AI に Git を操作させない。
 
 - [x] `feat/vfs-merkle-tree`: VFS をバイナリ対応の Merkle ツリー（バイト列の blob・名前で引くディレクトリのツリー、変わらない部分木は共有）にする。パス単位の API とマージ規則はそのまま。内部の ID は SHA-256（[ADR-0079](docs/adr/0079-binary-safe-vfs-merkle-tree.md)）
-- [ ] `feat/vfs-history`: Main のコミット DAG（親・ルートツリー・HLC・起点・承認者・来歴のダイジェスト）。承認されたブランチのマージでコミットを作り、人間の直接編集は作業中の状態として溜めて明示的なコミット操作で確定。巻き戻しは過去のツリーを復元する新しいコミット（履歴は書き換えない）。複製・圧縮・GC と `feat/merkle-hlc-sync` との統合
+- [x] `feat/vfs-history`: Main のコミット DAG（親・ルートツリー・HLC・起点・承認者・来歴のダイジェスト）。承認されたブランチのマージでコミットを作り、人間の直接編集は作業中の状態として溜めて明示的なコミット操作で確定。巻き戻しは過去のツリーを復元する新しいコミット（履歴は書き換えない）。複製・圧縮・GC と `feat/merkle-hlc-sync` との統合
 - [ ] `feat/git-export`: Git 形式のオブジェクトと SHA-1 の ID への変換（対応表を持つ）、packfile、Smart HTTP での push を承認付きの `Irreversible` な Effect として実行。認証情報はホスト側の Capability。自作か gitoxide（`gix`）かは実装時の ADR で決める
 - [ ] `feat/git-import`: fetch / clone で外部の履歴を VFS の履歴へ取り込む（取り込み元の ID と作者を保持）
 - [ ] （後で）Linux 互換サンドボックス（MicroVM・virtio-fs）ができたら、既存ツール向けに作業ツリーを投影し、変更を編集とコミットとして記録する
