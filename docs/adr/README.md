@@ -80,3 +80,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0071](0071-physical-io-as-typed-hardware-endpoints.md) | Physical I/O as typed hardware endpoints, with the approval gate as the safety interlock | Proposed |
 | [0072](0072-positioning-as-a-trusted-control-plane-for-agents.md) | Position Penumbra as a trusted control plane for autonomous agents, starting with safe development and deployment for other systems | Proposed |
 | [0073](0073-credential-injection-and-guest-egress.md) | Hold credentials on the host and inject them at egress; give microVM guests network access only through the guest ABI | Proposed |
+| [0074](0074-self-extension-through-system-generations.md) | Extend the OS the way it deploys anything else, through approved system generations, and keep the trusted base out of reach | Proposed |
