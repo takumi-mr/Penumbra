@@ -81,7 +81,7 @@
 - [x] `feat/vfs-cow-overlay`: VFS インメモリ CoW オーバーレイ（`VfsDomain` による `ShadowBranch` 隔離・自動リベース時の行単位3方向マージ・承認ゲート付きディスク読込/書出し、[ADR-0028](docs/adr/0028-vfs-cow-overlay-as-state-domain.md)）
 - [x] `feat/vfs-ast-merge`: Tree-sitter による AST 意味単位マージ（Rust の `.rs` を項目・型メンバ・関数ブロック内の文単位で3方向マージし、TOML・JSON・Markdown もテーブル・オブジェクト・セクション/リスト単位で再帰統合、できなければ行単位に戻す。C ツールチェーンが必要、[ADR-0058](docs/adr/0058-ast-semantic-merge-with-tree-sitter.md) / [ADR-0077](docs/adr/0077-multi-language-and-block-ast-merge.md)）
 - [x] `feat/vfs-blob-gc`: VFS の到達不能 blob のガベージコレクション
-- [ ] `feat/multi-domain-saga`: 複数 `OsCoreStore` ドメイン間の補償トランザクション（Saga パターン）調停
+- [x] `feat/multi-domain-saga`: 複数 `OsCoreStore` ドメイン間の補償トランザクション（Saga パターン）調停（`penumbra_core::saga` の純粋回復計画と `penumbra_store::saga::SagaCoordinator`、`ShadowBranch` 隔離ステージング・承認署名連動コミット・コミット/非同期 `Effect` 失敗時の逆順補償、[ADR-0076](docs/adr/0076-multi-domain-saga-coordinator.md)）
 - [x] `feat/risk-escalation`: 未知外部宛先・異常値検知に基づく動的リスクエスカレーションと自動承認ポリシー
 
 ---
@@ -114,7 +114,8 @@
 - [ ] `feat/legacy-a11y-bridge`: レガシー GUI アプリ向けアクセシビリティツリー（AT-SPI）→ MCP 自動ブリッジ
 - [x] `feat/buildroot-image`: 最小 Linux カーネル＋PID 1 initramfs イメージ生成と QEMU 起動検証（純 Nix の flake で実装。`penumbrad` をヘッドレスの musl 静的バイナリとして `/init` に置き、封鎖下でブートデモを完走して電源を切る、[ADR-0046](docs/adr/0046-pid1-image-with-nix.md)）
   - 残り: KMS コンポジタを PID 1 で動かす（virtio-gpu・Mesa を含むイメージ）、seccomp 許可リストの採取、aarch64 イメージ、実機ブート
-- [ ] `feat/local-slm-offload`: 単一 Capability 内の反復探索・構文チェックをローカル軽量 SLM へオフロードするルーター機構
+- [x] `feat/local-slm-offload`: 単一 Capability 内の反復探索・構文チェックをローカル軽量 SLM へオフロードするルーター機構（`penumbra_mcp::slm` / `syntax`、Macaroon 単一スコープ縮小委譲と不可逆・ワイルドカード拒否、ステップ上限付きインプロセス反復ループ、純粋構文・スキーマチェッカ、`os.describe_tool` オンデマンドスキーマ取得、[ADR-0075](docs/adr/0075-local-slm-offload-router.md)）
+  - 残り: 実ローカル推論ランタイム（`penumbra_ipc` または隔離ワーカー経由）の `LocalSlmBackend` 実装、`penumbra_vfs` の Tree-sitter パーサの `SyntaxChecker` 結線
 
 ---
 

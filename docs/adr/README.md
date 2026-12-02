@@ -81,4 +81,6 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0072](0072-positioning-as-a-trusted-control-plane-for-agents.md) | Position Penumbra as a trusted control plane for autonomous agents, starting with safe development and deployment for other systems | Proposed |
 | [0073](0073-credential-injection-and-guest-egress.md) | Hold credentials on the host and inject them at egress; give microVM guests network access only through the guest ABI | Proposed |
 | [0074](0074-self-extension-through-system-generations.md) | Extend the OS the way it deploys anything else, through approved system generations, and keep the trusted base out of reach | Proposed |
+| [0075](0075-local-slm-offload-router.md) | Local SLM offload router for single-capability exploration and syntax checking | Accepted |
+| [0076](0076-multi-domain-saga-coordinator.md) | Multi-domain Saga coordinator with shadow staging and reverse compensation | Accepted |
 | [0077](0077-multi-language-and-block-ast-merge.md) | Multi-language Tree-sitter grammars (TOML, JSON, Markdown) and intra-function block merging in the VFS | Accepted |
