@@ -7,17 +7,26 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-penumbra_capability = { path = "../../core/penumbra_capability" }
-penumbra_core = { path = "../../core/penumbra_core" }
+penumbra_capability = { path = "../../core/penumbra_capability", optional = true }
+penumbra_core = { path = "../../core/penumbra_core", optional = true }
 penumbra_ipc = { path = "../../ipc/penumbra_ipc" }
-penumbra_store = { path = "../../runtime/penumbra_store" }
+penumbra_store = { path = "../../runtime/penumbra_store", optional = true }
 capnp.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 
+[features]
+default = ["host"]
+# `host`: the gateway and proxy, which need the store. A guest binary turns this off.
+host = ["dep:penumbra_capability", "dep:penumbra_core", "dep:penumbra_store"]
+
 [dev-dependencies]
+penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_core = { path = "../../core/penumbra_core" }
+penumbra_store = { path = "../../runtime/penumbra_store" }
 penumbra_demo = { path = "../../domains/penumbra_demo" }
 penumbra_hal = { path = "../../hal/penumbra_hal", default-features = false }
+penumbra_vfs = { path = "../../domains/penumbra_vfs" }
 tokio.workspace = true
 
 [lints]

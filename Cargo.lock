@@ -920,7 +920,7 @@ dependencies = [
  "bitvec",
  "cfg-if",
  "libc",
- "nix",
+ "nix 0.29.0",
 ]
 
 [[package]]
@@ -1694,6 +1694,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "memoffset"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
+dependencies = [
+ "autocfg",
+]
+
+[[package]]
 name = "metal"
 version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1796,6 +1805,19 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+]
+
+[[package]]
+name = "nix"
+version = "0.31.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -2260,9 +2282,19 @@ dependencies = [
  "penumbra_hal",
  "penumbra_ipc",
  "penumbra_store",
+ "penumbra_vfs",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "penumbra_guest_agent"
+version = "0.1.0"
+dependencies = [
+ "penumbra_guest_abi",
+ "rustix 1.1.6",
+ "vsock",
 ]
 
 [[package]]
@@ -2505,12 +2537,14 @@ name = "penumbra_vmm_firecracker"
 version = "0.1.0"
 dependencies = [
  "penumbra_capability",
+ "penumbra_core",
  "penumbra_demo",
  "penumbra_guest_abi",
  "penumbra_hal",
  "penumbra_microvm",
  "penumbra_sandbox",
  "penumbra_store",
+ "penumbra_vfs",
  "serde_json",
  "tokio",
 ]
@@ -3852,6 +3886,16 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vsock"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b7d4dba01e366e2ffbdf0700b1876f747c548db72dced534de41c54945c0148"
+dependencies = [
+ "libc",
+ "nix 0.31.4",
+]
 
 [[package]]
 name = "walkdir"

@@ -1,33 +1,9 @@
 use crate::codes::{HOST_RC_INTERNAL_ERROR, HOST_RC_PARSE_ERROR, store_error_code};
+use crate::types::{DispatchReply, GatewayError};
 use penumbra_capability::CapabilityToken;
 use penumbra_core::core_types::StateDomain;
 use penumbra_core::runtime_model::{BranchId, DispatchOutcome};
 use penumbra_store::StoreHandle;
-
-/// A successful `dispatch-action`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DispatchReply {
-    /// The action froze its branch and waits for human approval.
-    pub awaiting_approval: bool,
-    /// The serialized `DispatchOutcome`.
-    pub outcome_json: String,
-}
-
-/// A failed call: a code from [`crate::codes`] and a message.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GatewayError {
-    pub code: i32,
-    pub message: String,
-}
-
-impl GatewayError {
-    fn new(code: i32, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-        }
-    }
-}
 
 /// The host-side implementation of `penumbra:os/mcp`, for one guest.
 ///

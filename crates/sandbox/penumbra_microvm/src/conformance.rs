@@ -59,11 +59,12 @@ impl GuestFixture {
             memory_mib: 256,
             kernel: self.kernel.clone(),
             boot_args: (self.boot_args)(program),
-            root_disk: DiskSpec {
+            initrd: None,
+            root_disk: Some(DiskSpec {
                 id: "rootfs".into(),
                 path: self.rootfs.clone(),
                 read_only: true,
-            },
+            }),
             extra_disks: Vec::new(),
             vsock: true,
         }
@@ -226,7 +227,9 @@ pub async fn bad_configurations_are_rejected(
     )?;
 
     let mut missing_disk = good.clone();
-    missing_disk.root_disk.path = PathBuf::from("/definitely/not/a/disk");
+    if let Some(disk) = missing_disk.root_disk.as_mut() {
+        disk.path = PathBuf::from("/definitely/not/a/disk");
+    }
     ensure(
         factory.create(missing_disk).await.is_err(),
         "a missing root disk must be rejected",
@@ -243,13 +246,31 @@ pub async fn bad_configurations_are_rejected(
     )?;
 
     let mut duplicate = good.clone();
-    duplicate.extra_disks.push(good.root_disk.clone());
+    duplicate.extra_disks.extend(good.root_disk.clone());
     ensure(
         matches!(
             factory.create(duplicate).await,
             Err(VmmError::InvalidConfig(_))
         ),
         "a duplicate disk id must be InvalidConfig",
+    )?;
+
+    let mut nothing_to_boot = good.clone();
+    nothing_to_boot.root_disk = None;
+    nothing_to_boot.initrd = None;
+    ensure(
+        matches!(
+            factory.create(nothing_to_boot).await,
+            Err(VmmError::InvalidConfig(_))
+        ),
+        "a VM with no root disk and no initrd must be InvalidConfig",
+    )?;
+
+    let mut missing_initrd = good.clone();
+    missing_initrd.initrd = Some(PathBuf::from("/definitely/not/an/initrd"));
+    ensure(
+        factory.create(missing_initrd).await.is_err(),
+        "a missing initrd must be rejected",
     )?;
 
     let mut no_vsock = good;

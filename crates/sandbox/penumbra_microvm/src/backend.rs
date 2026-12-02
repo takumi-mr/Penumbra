@@ -42,7 +42,12 @@ fn default_memory_mib() -> u32 {
 #[serde(deny_unknown_fields)]
 pub struct MicroVmManifest {
     pub kernel: String,
-    pub rootfs: String,
+    /// The root disk. A manifest needs this, `initrd`, or both.
+    #[serde(default)]
+    pub rootfs: Option<String>,
+    /// An initial RAM file system, for guests that run entirely from memory.
+    #[serde(default)]
+    pub initrd: Option<String>,
     #[serde(default)]
     pub extra_disks: Vec<String>,
     pub boot_args: String,
@@ -81,12 +86,26 @@ impl MicroVmManifest {
                 read_only: true,
             })
         };
+        if self.rootfs.is_none() && self.initrd.is_none() {
+            return Err(SandboxError::ImageRejected(
+                "a manifest needs a rootfs, an initrd, or both".into(),
+            ));
+        }
         Ok(VmConfig {
             vcpus: self.vcpus,
             memory_mib: self.memory_mib,
             kernel: store_path(root, &self.kernel)?,
             boot_args: self.boot_args.clone(),
-            root_disk: disk("rootfs".into(), &self.rootfs)?,
+            initrd: self
+                .initrd
+                .as_deref()
+                .map(|name| store_path(root, name))
+                .transpose()?,
+            root_disk: self
+                .rootfs
+                .as_deref()
+                .map(|name| disk("rootfs".into(), name))
+                .transpose()?,
             extra_disks: self
                 .extra_disks
                 .iter()
