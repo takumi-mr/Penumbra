@@ -177,9 +177,9 @@ fn unavailable_backend_reports_reason_in_registry_status() {
 fn vfs_and_network_handles_default_to_least_privilege() {
     let vfs = penumbra_sandbox::VfsHandle::default();
     assert!(vfs.read_only);
-    assert!(vfs.mount_prefix.is_empty());
+    assert_eq!(vfs.mount_prefix, "");
 
     let net = penumbra_sandbox::NetworkHandle::default();
-    assert!(net.allowed_hosts.is_empty());
+    assert_eq!(net.allowed_hosts, Vec::<String>::new());
     assert!(net.gateway_id.is_none());
 }
