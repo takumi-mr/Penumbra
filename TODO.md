@@ -1,6 +1,6 @@
 # Penumbra — Milestone & TODO Tracker
 
-本ファイルは、[architecture_docs_part1.md](architecture_docs_part1.md) 〜 [architecture_docs_part4.md](architecture_docs_part4.md) に定義された 5 段階ロードマップの進捗・残タスク・完了条件（DoD）を管理する。
+本ファイルは、[docs/architecture_docs_part1.md](docs/architecture_docs_part1.md) 〜 [docs/architecture_docs_part4.md](docs/architecture_docs_part4.md) に定義された 5 段階ロードマップの進捗・残タスク・完了条件（DoD）を管理する。
 すべての機能開発は [AGENTS.md](AGENTS.md) に従い、作業ブランチ＋PR（`task verify` 通過）単位で進める。
 
 ---

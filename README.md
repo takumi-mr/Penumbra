@@ -2,7 +2,7 @@
 
 **Penumbra** は、AI エージェントが MCP（Model Context Protocol）および型付き RPC を通じてシステムを自律操作することを第一級（First-Class）の前提として設計された、100% Safe Rust（`unsafe_code = "forbid"`）ベースの AI ネイティブ OS プロジェクトです。
 
-詳細な全体設計は [architecture_docs_part1.md](architecture_docs_part1.md) 〜 [architecture_docs_part4.md](architecture_docs_part4.md)、進捗とロードマップは [TODO.md](TODO.md)、開発ルールは [AGENTS.md](AGENTS.md) を参照してください。
+アーキテクチャの全体像は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) に 1 ページでまとまっています。詳細な全体設計は [docs/architecture_docs_part1.md](docs/architecture_docs_part1.md) 〜 [docs/architecture_docs_part4.md](docs/architecture_docs_part4.md)、個々の設計判断は [docs/adr/](docs/adr/README.md)、進捗とロードマップは [TODO.md](TODO.md)、開発ルールは [AGENTS.md](AGENTS.md) を参照してください。
 
 ---
 
@@ -35,19 +35,27 @@ Penumbra/
 ├── .github/workflows/
 │   ├── ci.yml                         # Format / Clippy / Test & Build / Miri UB Check
 │   └── release-please.yml             # 自動SemVer & CHANGELOG・Release PR生成
-├── architecture_docs_part1..4.md      # 総合アーキテクチャ設計書 (v1.0)
+├── docs/
+│   ├── ARCHITECTURE.md               # アーキテクチャ概要（1 ページ総覧）
+│   ├── architecture_docs_part1..4.md  # 総合アーキテクチャ設計書 (v1.0)
+│   └── adr/                          # Architecture Decision Records (ADR-0000〜)
 ├── crates/
 │   ├── core/                          # 純粋コア（tokio・I/O・描画系に非依存、ADR-0030）
 │   │   ├── penumbra_capability/       # Macaroon CapabilityToken・縮小委譲・Manifest
 │   │   ├── penumbra_core/             # StateDomain trait・HLC・ShadowBranch・Snapshot・RiskPolicy
 │   │   └── penumbra_sys_abi/          # 安全な OS システム ABI（no_std・Capability ハンドル、ADR-0055）。ホスト実装は penumbra_hal::sys_abi
-│   ├── runtime/penumbra_store/        # 単一イベントループ OsCoreStore・EffectExecutor・自動リベース・Rayon/ArcSwap workers
-│   ├── domains/penumbra_vfs/          # VFS CoW オーバーレイ（VfsDomain・3方向マージ：Rust は Tree-sitter の AST 意味単位、ほかは行単位）
+│   ├── runtime/penumbra_store/        # 単一イベントループ OsCoreStore・EffectExecutor・自動リベース・TenantRegistry（マルチテナント）・Saga 補償トランザクション
+│   ├── domains/penumbra_vfs/          # VFS CoW オーバーレイ（VfsDomain・3方向マージ：Rust は Tree-sitter の AST 意味単位、TOML/JSON/Markdown は構造単位、ほかは行単位）・到達不能 blob GC・Merkle 差分葉
 │   ├── domains/penumbra_demo/         # リファレンスドメイン (WorkspaceDomain)・純粋コアのテストの土台
-│   ├── sandbox/penumbra_wasm/         # Wasmtime Fuel制限・Capabilityホスト封じ込め・Component Model（wit/）
+│   ├── sandbox/penumbra_sandbox/     # SandboxBackend 抽象化（2 ティア共通のインターフェース、ADR-0064）
+│   ├── sandbox/penumbra_wasm/        # PureWasm ティア：Wasmtime Fuel制限・Capabilityホスト封じ込め・Component Model（wit/）
+│   ├── sandbox/penumbra_microvm/      # microVM ティア：VMM 非依存のハードウェア仮想化サンドボックス（ADR-0067）
+│   ├── sandbox/penumbra_vmm_firecracker/  # Firecracker VMM 実装（プラットフォームのクレート）
+│   ├── sandbox/penumbra_guest_abi/   # ティア非依存ゲスト ABI・Cap'n Proto ワイヤー（ADR-0066）
+│   ├── sandbox/penumbra_guest_agent/ # ゲスト内エージェント・VFS 作業コピー同期（ADR-0068）
 │   ├── mcp/penumbra_mcp/              # JSON-RPC 2.0 MCPルーター・動的ツールフィルタリング
 │   ├── net/penumbra_net/              # Semantic L7 Gateway（TLS 終端・メソッド/引数単位の Capability 検証・.proto → MCP）
-│   ├── net/penumbra_sync/             # エッジ・クラウド間同期（QUIC 3 ストリーム・Protobuf・証明書ピン留め相互 TLS）
+│   ├── net/penumbra_sync/             # エッジ・クラウド間同期（QUIC 3 ストリーム・Protobuf・証明書ピン留め相互 TLS・Merkle 差分検証・HLC 競合解決、ADR-0044/0045/0062）
 │   ├── net/penumbra_transport/        # トランスポートの Capability（ストリーム・QUIC 用 UDP のトレイト、プロセス内実装、ADR-0050）
 │   ├── ipc/penumbra_ipc/              # 共有メモリのリング上のゼロコピー IPC（Cap'n Proto、ADR-0054）。ipc/penumbra_ipc_codegen は生成ツール
 │   ├── console/penumbra_console/      # ループバック限定の対話型承認コンソール
@@ -58,6 +66,7 @@ Penumbra/
 │   ├── hal/penumbra_hal/              # 最小 HAL：承認署名デバイス（ADR-0041）・DRM/KMS 出力・evdev 物理入力（ADR-0042 / ADR-0056）・sys_abi のホスト実装
 │   ├── hal/penumbra_hal_net/          # ホストのネットワーク（TCP・QUIC 用 UDP、プラットフォームのクレート、ADR-0050）
 │   └── os_ui_macros/                  # Dual Projection Procedural Macro
+├── flake.nix / os/                    # PID 1 イメージ（最小カーネル＋initramfs）の Nix ビルドと QEMU 起動検証（ADR-0046）
 └── bins/
     └── penumbrad/                     # 統合バイナリ（ブートデモ・--mcp-stdio・承認コンソール・ミニアプリ・エッジ/クラウド同期）
         ├── src/main.rs
