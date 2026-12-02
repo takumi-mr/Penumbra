@@ -58,7 +58,7 @@ fn working_edits_stay_uncommitted_until_sealed() {
     assert_eq!(sealed.history.len(), 1);
     let head = sealed.history.head_commit().expect("head");
     assert_eq!(head.root_tree, sealed.root_tree);
-    assert!(head.parents.is_empty());
+    assert_eq!(head.parents, Vec::<CommitId>::new());
     assert_eq!(head.origin.label(), "human:alice");
 }
 
@@ -144,7 +144,7 @@ fn compact_detaches_the_oldest_retained_parent() {
     let s = three_commits().compact_history(2);
     let chain = s.history.ordered_commits();
     assert_eq!(chain.len(), 2);
-    assert!(chain[0].parents.is_empty());
+    assert_eq!(chain[0].parents, Vec::<CommitId>::new());
     assert_eq!(chain[1].parents, vec![chain[0].id.clone()]);
     assert_eq!(s.history.head.as_ref(), Some(&chain[1].id));
     assert!(three_commits().compact_history(0).history.is_empty());
