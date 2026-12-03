@@ -303,7 +303,7 @@ async fn bearer_credentials_are_applied_too() {
         .advertise("origin", GitService::UploadPack)
         .await
         .expect("advertise");
-    assert!(!advert.is_empty());
+    assert_ne!(advert.len(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
