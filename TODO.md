@@ -191,6 +191,10 @@
   - [x] バイナリ・大きなツリー・増分同期（ベースラインはハッシュのみ・1 ファイルずつ・変更分だけ読む `workspace::sync`・ゲストエージェントの複数ツール実行、[ADR-0083](docs/adr/0083-binary-and-incremental-guest-working-copy-sync.md)）。実 VM で確認
   - [ ] 残り: ゲストで動く汎用ツール（コンパイラ・シェル）のイメージ、ゲストのネットワーク（L7 ゲートウェイ経由）、一覧のページング（4 MiB を超えるツリー）、作業コピーの永続化（ディスク）
 - [ ] `feat/wasm-emulator-tier`: ハードウェア仮想化がない環境での OS 系処理の受け皿（Wasm 内の CPU エミュレータ、`research/linux-in-wasm` の方式 1）。遅さを明示し、配備によっては拒否
+  - [x] 第 1 段階（受け皿）: 配備側が渡すエミュレータの Wasm モジュールを `EmulatedWasm` 層として実行（ホスト ABI `penumbra_emu_v1`、Capability はホスト側、Fuel・実時間・メモリ・コンソールの上限、`--emulator-module`、[ADR-0090](docs/adr/0090-emulator-tier-hosting-an-external-wasm-emulator.md)）
+  - [ ] 第 2 段階: 実エミュレータの選定と移植（TinyEMU / v86 を ABI v1 へ、または container2wasm 向けの WASI アダプタ。別 ADR）、起動時間・速度・メモリの計測
+  - [ ] 第 3 段階: microVM 層と共通のイメージマニフェスト（大きなファイルをストレージ Capability 経由で読む）、注入された `Environment` による時刻・乱数の import
+  - [ ] 第 4 段階: ゲストエージェントの VFS 作業コピー同期（`VfsHandle`）、L7 ゲートウェイ経由のネットワーク、`penumbrad` から OS 系処理を実行する経路と許可の指定
 - [ ] 層ごとの起動スナップショット（microVM のメモリの CoW 復元・Wasm の事前初期化）。層をまたいだ持ち運びはしない
 
 ---

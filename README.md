@@ -48,7 +48,7 @@ Penumbra/
 │   ├── domains/penumbra_vfs/          # VFS CoW オーバーレイ（VfsDomain・3方向マージ：Rust は Tree-sitter の AST 意味単位、TOML/JSON/Markdown は構造単位、ほかは行単位）・到達不能 blob GC・Merkle 差分葉
 │   ├── domains/penumbra_demo/         # リファレンスドメイン (WorkspaceDomain)・純粋コアのテストの土台
 │   ├── sandbox/penumbra_sandbox/     # SandboxBackend 抽象化（2 ティア共通のインターフェース、ADR-0064）
-│   ├── sandbox/penumbra_wasm/        # PureWasm ティア：Wasmtime Fuel制限・Capabilityホスト封じ込め・Component Model（wit/）
+│   ├── sandbox/penumbra_wasm/        # PureWasm ティア（Wasmtime Fuel制限・Capabilityホスト封じ込め・Component Model（wit/））と、エミュレータ層の受け皿（ADR-0090）
 │   ├── sandbox/penumbra_microvm/      # microVM ティア：VMM 非依存のハードウェア仮想化サンドボックス（ADR-0067）
 │   ├── sandbox/penumbra_vmm_firecracker/  # Firecracker VMM 実装（プラットフォームのクレート）
 │   ├── sandbox/penumbra_guest_abi/   # ティア非依存ゲスト ABI・Cap'n Proto ワイヤー（ADR-0066）

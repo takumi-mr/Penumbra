@@ -326,6 +326,7 @@ impl<D: StateDomain> SandboxSession for MicroVmSession<D> {
                 last_response_json: gateway
                     .last_outcome_json()
                     .and_then(|s| serde_json::from_str(s).ok()),
+                console: None,
             })
         })
     }

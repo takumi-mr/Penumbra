@@ -56,6 +56,8 @@ impl SandboxBackend for UnavailableBackend {
 pub struct TierStatus {
     pub tier: SandboxTier,
     pub availability: TierAvailability,
+    /// [`SandboxTier::caveat`], carried with the status so that displays cannot omit it.
+    pub caveat: Option<String>,
 }
 
 /// The backends of a deployment and the rule that picks one for a workload.
@@ -85,6 +87,7 @@ impl SandboxRegistry {
             .map(|b| TierStatus {
                 tier: b.tier(),
                 availability: b.availability(),
+                caveat: b.tier().caveat().map(String::from),
             })
             .collect();
         rows.sort_by_key(|r| r.tier);
