@@ -168,6 +168,7 @@ impl<D: StateDomain> SandboxSession for WasmSession<D> {
                         active_branch: report.active_branch,
                         dispatched_count: report.dispatched_count,
                         last_response_json: report.last_response_json,
+                        console: None,
                     })
                 }
                 Program::Component { component, config } => {
@@ -184,6 +185,7 @@ impl<D: StateDomain> SandboxSession for WasmSession<D> {
                         active_branch: report.active_branch,
                         dispatched_count: report.dispatched_count,
                         last_response_json: report.last_outcome_json,
+                        console: None,
                     })
                 }
             }

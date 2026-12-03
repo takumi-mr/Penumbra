@@ -5,8 +5,8 @@
 //! [`SandboxSession`]. The `CapabilityToken` in the spec stays on the host side of every tier
 //! (AGENTS.md invariant 1); guests never see it.
 //!
-//! This crate has no async runtime and no sandbox engine. The Wasmtime tier lives in
-//! `penumbra_wasm`; a microVM tier will be added behind the same trait.
+//! This crate has no async runtime and no sandbox engine. The Wasmtime and emulator tiers live
+//! in `penumbra_wasm`, the microVM tier in `penumbra_microvm`.
 
 mod registry;
 mod spec;
@@ -43,6 +43,8 @@ pub enum SandboxError {
     ImageRejected(String),
     #[error("guest ran out of CPU budget (limit: {limit})")]
     OutOfCpuBudget { limit: u64 },
+    #[error("guest exceeded its wall-clock limit of {limit_ms} ms")]
+    DeadlineExceeded { limit_ms: u64 },
     #[error("guest trapped: {0}")]
     GuestTrapped(String),
     #[error("sandbox backend failure: {0}")]

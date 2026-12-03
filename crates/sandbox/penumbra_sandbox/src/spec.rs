@@ -23,6 +23,21 @@ impl std::fmt::Display for SandboxTier {
     }
 }
 
+impl SandboxTier {
+    /// What people and agents must know before relying on this tier, if anything. Shown with the
+    /// tier status, so no one assumes near-native speed where there is none (ADR-0060).
+    #[must_use]
+    pub fn caveat(self) -> Option<&'static str> {
+        match self {
+            Self::EmulatedWasm => Some(
+                "emulated CPU: tens to over a hundred times slower than native, used only \
+                 when the emulation policy allows it",
+            ),
+            Self::HardwareMicroVm | Self::PureWasm => None,
+        }
+    }
+}
+
 /// What kind of work is being run; this, not the image, picks the tier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkloadClass {
@@ -62,7 +77,7 @@ pub enum ImageFormat {
     WasmCoreModule,
     /// A Wasm component for the `penumbra:os` `agent` world (ADR-0025).
     WasmComponent,
-    /// A disk image for a microVM (the future microVM tier).
+    /// A native image, for the microVM and emulator tiers. Each backend defines its bytes.
     DiskImage,
 }
 
@@ -76,7 +91,8 @@ pub struct SandboxImage {
 /// Resource limits of one session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SandboxLimits {
-    /// Deterministic CPU budget. Wasm fuel on the Wasm tiers; wall-clock ms on microVM.
+    /// CPU budget. Deterministic Wasm fuel on the Wasm tiers (on the emulator tier it is spent by
+    /// the emulator's own instructions); wall-clock ms on microVM.
     pub cpu_budget: u64,
 }
 
@@ -145,4 +161,6 @@ pub struct SandboxReport {
     pub active_branch: Option<BranchId>,
     pub dispatched_count: u32,
     pub last_response_json: Option<serde_json::Value>,
+    /// The end of the console output, on tiers that return it (the emulator tier).
+    pub console: Option<String>,
 }

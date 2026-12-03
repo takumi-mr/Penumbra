@@ -16,6 +16,34 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// 起動時の引数で指定されたファイル（サンドボックスのモジュールなど）を `max_bytes` まで読み込む。
+/// 封鎖の前に呼ぶ。
+///
+/// # Errors
+/// 開けない・通常ファイルでない・`max_bytes` を超える場合。
+pub fn read_startup_file(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
+    // FIFO などを開くと止まるため、開く前に種類を確かめる
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+    let mut bytes = Vec::new();
+    // 読み込み中に伸びても上限を超えて確保しない
+    io::Read::read_to_end(
+        &mut io::Read::take(fs::File::open(path)?, max_bytes.saturating_add(1)),
+        &mut bytes,
+    )?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is larger than {max_bytes} bytes", path.display()),
+        ));
+    }
+    Ok(bytes)
+}
+
 /// 許可したホストディレクトリの配下だけを読み書きするストレージ。
 #[derive(Debug, Clone)]
 pub struct HostDirectoryStorage {
