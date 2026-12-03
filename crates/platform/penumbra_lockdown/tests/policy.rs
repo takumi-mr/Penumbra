@@ -34,6 +34,7 @@ fn default_policy_allows_no_paths() {
             tcp_bind_ports: Vec::new(),
             tcp_connect_ports: Vec::new(),
             allow_power_off: false,
+            syscall_allowlist: false,
         }
     );
 }
@@ -84,6 +85,25 @@ fn display_session_allows_only_devices_and_driver_files() {
 }
 
 #[test]
+fn the_syscall_allowlist_is_opt_in() {
+    assert!(!LockdownPolicy::deny_all_filesystem(LockdownMode::Strict).syscall_allowlist);
+    assert!(!LockdownPolicy::display_session(LockdownMode::Strict).syscall_allowlist);
+    let pid1 = LockdownPolicy::deny_all_filesystem(LockdownMode::Strict)
+        .with_power_off()
+        .with_syscall_allowlist();
+    assert!(pid1.syscall_allowlist && pid1.allow_power_off);
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn non_linux_strict_with_the_allowlist_is_rejected() {
+    let err =
+        apply(&LockdownPolicy::deny_all_filesystem(LockdownMode::Strict).with_syscall_allowlist())
+            .expect_err("no seccomp off Linux");
+    assert!(matches!(err, LockdownError::StrictUnsatisfied(_)), "{err}");
+}
+
+#[test]
 fn power_off_is_opt_in() {
     assert!(!LockdownPolicy::deny_all_filesystem(LockdownMode::Strict).allow_power_off);
     assert!(!LockdownPolicy::display_session(LockdownMode::Strict).allow_power_off);
@@ -102,6 +122,7 @@ fn off_mode_reports_disabled() {
             landlock: LandlockState::Disabled,
             landlock_net: LandlockState::Disabled,
             seccomp: SeccompState::Disabled,
+            seccomp_allowlist: false,
         }
     );
     assert!(!report.is_fully_enforced());
@@ -114,6 +135,7 @@ fn fully_enforced_requires_both_layers() {
         landlock: LandlockState::FullyEnforced,
         landlock_net: LandlockState::FullyEnforced,
         seccomp: SeccompState::Enforced,
+        seccomp_allowlist: false,
     };
     assert!(report.is_fully_enforced());
     report.landlock = LandlockState::PartiallyEnforced;

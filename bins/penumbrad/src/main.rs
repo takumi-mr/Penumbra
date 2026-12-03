@@ -132,8 +132,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             // 同期のエッジがマウントする --vfs-root だけは読み書きを許可する
             policy.read_write_paths.extend(sync_paths.iter().cloned());
+            // PID 1 イメージでは、そのイメージで採取したシステムコールの許可リストも重ねる（ADR-0085）
             if init::is_pid1() {
-                policy.with_power_off()
+                policy.with_power_off().with_syscall_allowlist()
             } else {
                 policy
             }
