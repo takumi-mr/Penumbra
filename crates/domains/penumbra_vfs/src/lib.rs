@@ -12,6 +12,7 @@
 //! VFS 自身はホストのファイルシステムを直接使わない。
 
 pub mod ast_merge;
+pub mod git;
 pub mod history;
 pub mod merge;
 pub mod tree;
@@ -26,6 +27,7 @@ use penumbra_core::core_types::{
 };
 use penumbra_core::history::CommitMeta;
 use penumbra_core::replication::{BulkEntry, ReplicaBulk};
+use penumbra_git::GitRemote;
 use penumbra_store::EffectExecutor;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -37,6 +39,7 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 pub use ast_merge::{AstLanguage, AstMerger, merge_ast};
+pub use git::{GitLinks, GitObject, GitObjectKind, ImportReport, PushPlan};
 pub use history::{Commit, CommitDag, CommitId};
 pub use merge::{LineMerger, MergeConflict, SemanticMerger, merger_for, three_way_merge};
 pub use penumbra_capability::storage::{
@@ -128,6 +131,9 @@ pub struct VfsState {
     /// Main のコミット DAG（`feat/vfs-history`、ADR-0081）。
     #[serde(default)]
     pub history: CommitDag,
+    /// Git ids of commits and what each remote last had (`feat/git-export`、ADR-0082)。
+    #[serde(default)]
+    pub git: GitLinks,
 }
 
 impl VfsState {
@@ -240,8 +246,15 @@ impl VfsState {
     }
 
     /// 現在の作業状態をコミットとして封印する（ADR-0081）。親は現在の head。
+    ///
+    /// head からツリーが変わっていなければ何もしない（ADR-0082）。承認は変更の有無に関わらず
+    /// 封印を要求するが、Git の push / fetch のように状態を変えない承認が空のコミットを積むと、
+    /// 履歴の head が動いて Git との対応表と食い違ってしまうため。
     #[must_use]
     pub fn seal_commit(&self, meta: &CommitMeta) -> Self {
+        if !self.has_uncommitted_changes() {
+            return self.clone();
+        }
         let parents: Vec<CommitId> = self.history.head.clone().into_iter().collect();
         let commit = Commit::new(parents, self.root_tree.clone(), meta);
         let mut next = self.clone();
@@ -361,6 +374,16 @@ pub enum VfsAction {
     GcHistory {},
     /// Main のコミット DAG を古い順に列挙する（読み取り専用）。
     ListCommits {},
+    /// 履歴の head をホストが知る Git リモート（別名）へ push する。承認が必要。
+    GitPush {
+        remote: String,
+        branch: String,
+    },
+    /// Git リモート（別名）の履歴を取り込み、Main を早送りする。承認が必要。
+    GitFetch {
+        remote: String,
+        branch: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -372,6 +395,26 @@ pub enum VfsEffect {
         root: String,
         writes: Vec<(String, Vec<u8>)>,
         deletes: Vec<String>,
+    },
+    /// Git リモートへ push する（認証情報はホストの `GitRemote` が持ち、ここには現れない）。
+    GitPush {
+        remote: String,
+        ref_name: String,
+        /// リモートの ref が今指しているはずの Git コミット ID（`None` = まだ存在しない）。
+        expected: Option<String>,
+        new_tip: String,
+        /// 記録するコミットの対応表（自分の ID, Git の ID）。
+        links: Vec<(String, String)>,
+        objects: Vec<GitObject>,
+    },
+    /// Git リモートから fetch する。
+    GitFetch {
+        remote: String,
+        ref_name: String,
+        /// すでに持っているリモート側のコミット（Git の ID）。
+        base: Option<String>,
+        /// 計画時の履歴の head（自分の ID）。
+        expected_head: Option<String>,
     },
 }
 
@@ -386,6 +429,20 @@ pub enum VfsEffectResult {
     Flushed {
         written: Vec<(String, String)>,
         deleted: Vec<String>,
+    },
+    GitPushed {
+        remote: String,
+        ref_name: String,
+        new_tip: String,
+        links: Vec<(String, String)>,
+    },
+    /// `objects` が空なら、リモートは `tip` から進んでいない。
+    GitFetched {
+        remote: String,
+        ref_name: String,
+        tip: String,
+        expected_head: Option<String>,
+        objects: Vec<GitObject>,
     },
 }
 
@@ -514,6 +571,38 @@ os_ui_macros::define_dual_actions! {
             guard_reason: "always allowed",
             schema: json!({ "type": "object", "properties": {} }),
         },
+        GitPush {
+            tool: "vfs.git_push",
+            label: "Push to Git Remote (Irreversible)",
+            description: "Push Main's committed history to a Git remote by alias. The host holds the URL and credentials. Requires human approval.",
+            side_effect: SideEffectLevel::Irreversible,
+            guard: computed.commit_count > 0,
+            guard_reason: "there is no committed history to push",
+            schema: json!({
+                "type": "object",
+                "required": ["remote", "branch"],
+                "properties": {
+                    "remote": { "type": "string", "description": "Remote alias configured on the host" },
+                    "branch": { "type": "string", "description": "Branch name, for example main" }
+                }
+            }),
+        },
+        GitFetch {
+            tool: "vfs.git_fetch",
+            label: "Fetch from Git Remote (Irreversible)",
+            description: "Import a Git remote's branch into Main's history and fast-forward to it. Requires human approval.",
+            side_effect: SideEffectLevel::Irreversible,
+            guard: !computed.has_uncommitted_changes,
+            guard_reason: "commit or discard the uncommitted changes before fetching",
+            schema: json!({
+                "type": "object",
+                "required": ["remote", "branch"],
+                "properties": {
+                    "remote": { "type": "string", "description": "Remote alias configured on the host" },
+                    "branch": { "type": "string", "description": "Branch name, for example main" }
+                }
+            }),
+        },
         GcHistory {
             tool: "vfs.gc_history",
             label: "GC Unreachable Commits",
@@ -581,6 +670,23 @@ fn resolve_write_bytes(
         }
     };
     Ok((path, final_bytes))
+}
+
+/// Git の push / fetch の宛先（リモートの別名とブランチ名）を検査する。
+///
+/// 別名は URL ではなくホストが知る名前でなければならない（認証情報と宛先はホストが決める）。
+fn check_git_target(remote: &str, branch: &str) -> Result<(), String> {
+    let alias_ok = !remote.is_empty()
+        && remote.len() <= 64
+        && remote
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if !alias_ok {
+        return Err(format!(
+            "remote '{remote}' must be an alias of letters, digits, '.', '_' or '-'"
+        ));
+    }
+    penumbra_git::object::check_branch_name(branch).map_err(|e| e.to_string())
 }
 
 fn decode_base64(path: &str, encoded: &str) -> Result<Vec<u8>, String> {
@@ -743,6 +849,7 @@ impl StateDomain for VfsDomain {
             trees,
             blobs: imbl::OrdMap::new(),
             history: CommitDag::new(),
+            git: GitLinks::default(),
         }
     }
 
@@ -857,6 +964,28 @@ impl StateDomain for VfsDomain {
                 0,
                 "List Main's commit history".to_string(),
             ),
+            VfsAction::GitPush { remote, branch } => ActionMeta {
+                external_destination: Some(format!("git:{remote}")),
+                ..meta(
+                    "vfs.git_push",
+                    format!("/vfs/git/{remote}/{branch}"),
+                    SideEffectLevel::Irreversible,
+                    5,
+                    85,
+                    format!("Push history to Git remote '{remote}' branch '{branch}'"),
+                )
+            },
+            VfsAction::GitFetch { remote, branch } => ActionMeta {
+                external_destination: Some(format!("git:{remote}")),
+                ..meta(
+                    "vfs.git_fetch",
+                    format!("/vfs/git/{remote}/{branch}"),
+                    SideEffectLevel::Irreversible,
+                    3,
+                    60,
+                    format!("Fetch Git remote '{remote}' branch '{branch}' into history"),
+                )
+            },
             VfsAction::GcHistory {} => meta(
                 "vfs.gc_history",
                 "/vfs/history".to_string(),
@@ -906,6 +1035,16 @@ impl StateDomain for VfsDomain {
                 } else {
                     Err(format!("mount root '{root}' must be an absolute path"))
                 }
+            }
+            VfsAction::GitPush { remote, branch } => {
+                check_git_target(remote, branch)?;
+                state
+                    .plan_git_push(remote, &format!("refs/heads/{branch}"))
+                    .map(|_| ())
+            }
+            VfsAction::GitFetch { remote, branch } => {
+                check_git_target(remote, branch)?;
+                state.check_git_fetch(remote, &format!("refs/heads/{branch}"))
             }
             VfsAction::ListFiles { .. }
             | VfsAction::CommitToDisk {}
@@ -1011,6 +1150,40 @@ impl StateDomain for VfsDomain {
                     read_result: None,
                 }
             }
+            VfsAction::GitPush { remote, branch } => {
+                let ref_name = format!("refs/heads/{branch}");
+                match state.plan_git_push(remote, &ref_name) {
+                    Ok(plan) => TransitionOutput {
+                        new_state: state.clone(),
+                        pending_effect: Some(VfsEffect::GitPush {
+                            remote: remote.clone(),
+                            ref_name,
+                            expected: plan.expected,
+                            new_tip: plan.new_tip,
+                            links: plan.links,
+                            objects: plan.objects,
+                        }),
+                        read_result: None,
+                    },
+                    Err(_) => unchanged(None),
+                }
+            }
+            VfsAction::GitFetch { remote, branch } => {
+                let ref_name = format!("refs/heads/{branch}");
+                if state.check_git_fetch(remote, &ref_name).is_err() {
+                    return unchanged(None);
+                }
+                TransitionOutput {
+                    new_state: state.clone(),
+                    pending_effect: Some(VfsEffect::GitFetch {
+                        remote: remote.clone(),
+                        base: state.git.remote_tip(remote, &ref_name).cloned(),
+                        expected_head: state.history.head.as_ref().map(|h| h.as_str().to_string()),
+                        ref_name,
+                    }),
+                    read_result: None,
+                }
+            }
             VfsAction::GcBlobs {} => {
                 let (count, bytes) = state.unreachable_blobs();
                 let new_state = state.gc_blobs();
@@ -1087,6 +1260,35 @@ impl StateDomain for VfsDomain {
                 }
                 for path in deleted {
                     next.persisted.remove(&path);
+                }
+            }
+            VfsEffectResult::GitPushed {
+                remote,
+                ref_name,
+                new_tip,
+                links,
+            } => {
+                next = next.record_git_push(&remote, &ref_name, &new_tip, &links);
+            }
+            VfsEffectResult::GitFetched {
+                remote,
+                ref_name,
+                tip,
+                expected_head,
+                objects,
+            } => {
+                // 計画後に履歴が動いた場合は何も取り込まない（純粋関数なので失敗は返せない）。
+                // パックの完全性は実行側が事前に検証している。
+                if !objects.is_empty() {
+                    if let Ok((imported, _report)) = next.apply_git_fetch(
+                        &remote,
+                        &ref_name,
+                        &tip,
+                        expected_head.as_deref(),
+                        &objects,
+                    ) {
+                        next = imported;
+                    }
                 }
             }
         }
@@ -1194,6 +1396,8 @@ impl StateDomain for VfsDomain {
                     "gc_blobs",
                     "list_commits",
                     "gc_history",
+                    "git_push",
+                    "git_fetch",
                 ]
                 .contains(k)
             })
@@ -1247,6 +1451,11 @@ impl StateDomain for VfsDomain {
                 &bytes,
             ));
         }
+        // Git の対応表とリモートの最終位置
+        leaves.push(MerkleLeaf::from_bytes(
+            "vfs:git:links",
+            &serde_json::to_vec(&state.git).unwrap_or_default(),
+        ));
         // 履歴を含む全ディレクトリノード（ツリー構造）を葉に載せる
         for (hash, node) in &state.trees {
             let bytes = serde_json::to_vec(node.as_ref()).unwrap_or_default();
@@ -1305,6 +1514,7 @@ impl StateDomain for VfsDomain {
 #[derive(Debug, Default, Clone)]
 pub struct VfsContext {
     storage: Option<Arc<dyn TreeStorage>>,
+    git_remote: Option<Arc<dyn GitRemote>>,
 }
 
 impl VfsContext {
@@ -1313,7 +1523,21 @@ impl VfsContext {
     pub fn with_storage(storage: Arc<dyn TreeStorage>) -> Self {
         Self {
             storage: Some(storage),
+            git_remote: None,
         }
+    }
+
+    /// Git リモートへの到達を許可する（URL と認証情報はホストの実装が持つ、ADR-0082）。
+    #[must_use]
+    pub fn with_git_remote(mut self, remote: Arc<dyn GitRemote>) -> Self {
+        self.git_remote = Some(remote);
+        self
+    }
+
+    /// 許可された Git リモート（なければ `None`）。
+    #[must_use]
+    pub fn git_remote(&self) -> Option<&Arc<dyn GitRemote>> {
+        self.git_remote.as_ref()
     }
 
     /// 許可されたストレージ（なければ `None`）。
@@ -1326,6 +1550,9 @@ impl VfsContext {
 /// ストレージ Capability が渡されていないときのエラーメッセージ。
 pub const NO_STORAGE_GRANTED: &str = "no storage capability granted to the VFS";
 
+/// Git リモートの Capability が渡されていないときのエラーメッセージ。
+pub const NO_GIT_REMOTE_GRANTED: &str = "no git remote capability granted to the VFS";
+
 impl EffectExecutor for VfsDomain {
     type Context = VfsContext;
 
@@ -1334,6 +1561,21 @@ impl EffectExecutor for VfsDomain {
         effect: Self::Effect,
         cancel: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<Self::EffectResult, String>> + Send>> {
+        if matches!(
+            effect,
+            VfsEffect::GitPush { .. } | VfsEffect::GitFetch { .. }
+        ) {
+            return Box::pin(async move {
+                let remote = ctx
+                    .git_remote
+                    .clone()
+                    .ok_or_else(|| NO_GIT_REMOTE_GRANTED.to_string())?;
+                tokio::select! {
+                    () = cancel.cancelled() => Err("git operation cancelled".to_string()),
+                    result = run_git_effect(remote, effect) => result,
+                }
+            });
+        }
         Box::pin(async move {
             let storage = ctx
                 .storage
@@ -1363,9 +1605,92 @@ impl EffectExecutor for VfsDomain {
                         deleted: deletes,
                     })
                 }
+                VfsEffect::GitPush { .. } | VfsEffect::GitFetch { .. } => {
+                    Err("git effects run on the async path".to_string())
+                }
             })
             .await
             .map_err(|e| format!("vfs disk worker failed: {e}"))?
         })
+    }
+}
+
+/// Git の push / fetch を、渡されたリモートの Capability 越しに実行する。
+async fn run_git_effect(
+    remote: Arc<dyn GitRemote>,
+    effect: VfsEffect,
+) -> Result<VfsEffectResult, String> {
+    use penumbra_git::client::{PushRequest, fetch, push};
+    use penumbra_git::object::ObjectId;
+
+    let parse = |hex: &str| ObjectId::from_hex(hex).map_err(|e| e.to_string());
+    match effect {
+        VfsEffect::GitPush {
+            remote: alias,
+            ref_name,
+            expected,
+            new_tip,
+            links,
+            objects,
+        } => {
+            let request = PushRequest {
+                remote: alias.clone(),
+                ref_name: ref_name.clone(),
+                expected: expected.as_deref().map(parse).transpose()?,
+                new_tip: parse(&new_tip)?,
+                objects: objects.iter().map(GitObject::to_raw).collect(),
+            };
+            push(remote.as_ref(), request)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(VfsEffectResult::GitPushed {
+                remote: alias,
+                ref_name,
+                new_tip,
+                links,
+            })
+        }
+        VfsEffect::GitFetch {
+            remote: alias,
+            ref_name,
+            base,
+            expected_head,
+        } => {
+            let base_id = base.as_deref().map(parse).transpose()?;
+            let fetched = fetch(remote.as_ref(), &alias, &ref_name, base_id)
+                .await
+                .map_err(|e| e.to_string())?;
+            let Some(fetched) = fetched else {
+                return Ok(VfsEffectResult::GitFetched {
+                    tip: base.unwrap_or_default(),
+                    remote: alias,
+                    ref_name,
+                    expected_head,
+                    objects: Vec::new(),
+                });
+            };
+            let mut total = 0usize;
+            let mut objects = Vec::with_capacity(fetched.objects.len());
+            for raw in fetched.objects {
+                total = total.saturating_add(raw.data.len());
+                if total > git::MAX_IMPORT_BYTES {
+                    return Err(format!(
+                        "fetched objects exceed {} bytes",
+                        git::MAX_IMPORT_BYTES
+                    ));
+                }
+                objects.extend(GitObject::from_raw(raw));
+            }
+            Ok(VfsEffectResult::GitFetched {
+                remote: alias,
+                ref_name,
+                tip: fetched.tip.to_hex(),
+                expected_head,
+                objects,
+            })
+        }
+        VfsEffect::LoadFromDisk { .. } | VfsEffect::FlushToDisk { .. } => {
+            Err("not a git effect".to_string())
+        }
     }
 }

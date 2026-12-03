@@ -136,6 +136,18 @@ impl Commit {
                 push_field(&mut out, agent_id.as_bytes());
             }
             CommitOrigin::System => out.push(2),
+            CommitOrigin::Imported {
+                source,
+                git_id,
+                author,
+                committer,
+            } => {
+                out.push(3);
+                push_field(&mut out, source.as_bytes());
+                push_field(&mut out, git_id.as_bytes());
+                push_field(&mut out, author.as_bytes());
+                push_field(&mut out, committer.as_bytes());
+            }
         }
         push_opt_str(&mut out, approver);
         // provenance（来歴ダイジェスト）

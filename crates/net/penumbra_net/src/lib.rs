@@ -6,6 +6,7 @@
 //!   認可済みの HTTP/1.1・HTTP/2（gRPC）通信を `hyper` で中継する。
 
 pub mod gateway;
+pub mod git_remote;
 pub mod mcp_gen;
 pub mod policy;
 pub mod proto;
@@ -15,6 +16,7 @@ pub use gateway::{
     GatewayConfig, GatewayHandle, GatewayServerError, HEADER_CALLER_SUBJECT,
     HEADER_CAPABILITY_TOKEN, SemanticL7Gateway, build_tls_server_config, encode_capability_header,
 };
+pub use git_remote::{GitCredential, GitRemoteRule, Secret, SmartHttpRemote, TlsSettings};
 pub use mcp_gen::generate_mcp_tools;
 pub use policy::{
     ArgConstraint, AuthorizedCall, GatewayError, L7CheckRequest, L7PolicyEngine, L7Protocol,

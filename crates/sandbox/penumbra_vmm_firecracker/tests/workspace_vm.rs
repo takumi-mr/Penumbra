@@ -137,6 +137,7 @@ async fn fixture(files: &[(&str, &str)]) -> Option<Fixture> {
             "vfs.list_files",
             "vfs.read_file",
             "vfs.write_file",
+            "vfs.write_binary_file",
             "vfs.delete_file",
         ]
         .into_iter()
@@ -276,5 +277,49 @@ async fn a_read_only_token_lets_the_vm_read_but_every_change_is_refused() {
         fx.store.snapshot().main_state.content("a.txt"),
         Some("a\n"),
         "Main is untouched"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(miri, ignore = "spawns processes")]
+async fn tools_run_in_turn_on_binary_files_and_a_sync_reads_only_what_changed() {
+    let Some(fx) = fixture(&[("notes.txt", NOTES)]).await else {
+        return;
+    };
+    // `AAEC/w==` is the bytes 0, 1, 2, 255: not UTF-8.
+    fx.store
+        .dispatch_human(
+            "human",
+            VfsAction::WriteBinaryFile {
+                path: "data.bin".into(),
+                content_base64: "AAEC/w==".into(),
+                base_hash: None,
+            },
+        )
+        .await
+        .expect("seed binary");
+    let report = run(&fx, "binary noop", fx.token.clone()).await;
+    assert_eq!(report.outcome, Ok(()), "the guest finished cleanly");
+    // First sync: a listing and two reads. `binary`: two writes. Second sync: a listing and no
+    // read, because the host has what the guest pushed. `noop`: nothing.
+    assert_eq!(report.dispatched_count, 6);
+
+    let branch: BranchId = report.active_branch.expect("a branch");
+    let snap = fx.store.snapshot();
+    let draft = &snap
+        .shadow_branches
+        .get(&branch)
+        .expect("branch")
+        .draft_state;
+    assert_eq!(
+        draft.content_bytes("data.bin"),
+        Some(&[255_u8, 2, 1, 0][..])
+    );
+    let all: Vec<u8> = (0..=255).collect();
+    assert_eq!(draft.content_bytes("bytes.bin"), Some(&all[..]));
+    assert_eq!(draft.content("notes.txt"), Some(NOTES));
+    assert_eq!(
+        snap.main_state.content_bytes("data.bin"),
+        Some(&[0_u8, 1, 2, 255][..])
     );
 }

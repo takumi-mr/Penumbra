@@ -137,6 +137,7 @@
         for marker in \
           "mode=strict" \
           "seccomp=Enforced" \
+          "landlock_net=FullyEnforced" \
           "[7] Approval without a device signature is refused" \
           "[8] Async Effect" \
           "=== Penumbra Core Demo Finished Cleanly ===" \

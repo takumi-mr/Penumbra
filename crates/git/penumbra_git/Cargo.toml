@@ -1,0 +1,19 @@
+[package]
+name = "penumbra_git"
+description = "Pure Git interop: object formats, SHA-1 ids, packfiles, pkt-line and the Smart HTTP client protocol behind a host-held remote capability."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+# Invariant (ADR-0082): this crate is pure. It owns the Git formats and the wire protocol, and
+# reaches a remote only through the `GitRemote` capability, so it has no async runtime, socket,
+# TLS or file-system dependency. Credentials live behind that capability, never in this crate.
+[dependencies]
+sha1.workspace = true
+flate2.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

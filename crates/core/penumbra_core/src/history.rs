@@ -24,6 +24,18 @@ pub enum CommitOrigin {
     Agent { agent_id: String },
     /// An OS-internal transition (effect result applied, etc.).
     System,
+    /// A commit fetched from an external Git remote (ADR-0082). It keeps the remote's own id and
+    /// the author and committer lines as Git wrote them, so it can be recognized and re-exported.
+    Imported {
+        /// The remote alias it was fetched from.
+        source: String,
+        /// The commit's Git (SHA-1) id.
+        git_id: String,
+        /// The `author` line: `Name <email> <seconds> <zone>`.
+        author: String,
+        /// The `committer` line.
+        committer: String,
+    },
 }
 
 impl CommitOrigin {
@@ -34,6 +46,9 @@ impl CommitOrigin {
             Self::Human { user_id } => format!("human:{user_id}"),
             Self::Agent { agent_id } => format!("agent:{agent_id}"),
             Self::System => "system".to_string(),
+            Self::Imported { source, git_id, .. } => {
+                format!("imported:{source}:{}", &git_id[..12.min(git_id.len())])
+            }
         }
     }
 }

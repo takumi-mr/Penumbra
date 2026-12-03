@@ -12,6 +12,13 @@ pub const HOST_RC_UNKNOWN_METHOD: i32 = -6;
 /// The request carried a wire format version this host does not support.
 pub const HOST_RC_UNSUPPORTED_VERSION: i32 = -7;
 
+/// A local file was over the VFS's size limit, so the guest's sync did not send it. Set by the
+/// guest, never by a host.
+pub const SYNC_RC_FILE_TOO_LARGE: i32 = -100;
+/// A local file was outside the prefix the working copy was pulled from, so the guest's sync did
+/// not send it. Set by the guest, never by a host.
+pub const SYNC_RC_OUTSIDE_PREFIX: i32 = -101;
+
 /// Maps a store error to the code returned to the guest.
 #[cfg(feature = "host")]
 #[must_use]

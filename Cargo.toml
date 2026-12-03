@@ -6,6 +6,7 @@ members = [
     "crates/core/penumbra_sys_abi",
     "crates/runtime/penumbra_store",
     "crates/domains/penumbra_vfs",
+    "crates/git/penumbra_git",
     "crates/domains/penumbra_demo",
     "crates/net/penumbra_net",
     "crates/net/penumbra_sync",
@@ -51,6 +52,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 hmac = "0.12"
 sha2 = "0.10"
+sha1 = "0.10"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 hex = "0.4"
 uuid = { version = "1", features = ["v4", "serde"] }
 thiserror = "2"
