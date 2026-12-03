@@ -20,11 +20,13 @@ pub(crate) fn apply(policy: &LockdownPolicy) -> Result<LockdownReport, LockdownE
     }
 
     let landlock = apply_landlock(policy)?;
-    let seccomp = crate::seccomp::apply(policy.allow_power_off)?;
+    let (seccomp, seccomp_allowlist) =
+        crate::seccomp::apply(policy.allow_power_off, policy.syscall_allowlist)?;
     Ok(LockdownReport {
         mode: policy.mode,
         landlock,
         seccomp,
+        seccomp_allowlist,
     })
 }
 

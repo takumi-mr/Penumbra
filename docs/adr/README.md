@@ -88,3 +88,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0079](0079-binary-safe-vfs-merkle-tree.md) | Binary-safe VFS with a SHA-256 Merkle directory tree | Accepted |
 | [0080](0080-prettier-for-markdown-formatting.md) | Format Markdown documentation with Prettier in local tasks and CI | Accepted |
 | [0081](0081-vfs-commit-dag-history.md) | Retained commit DAG for Main, as VFS-native history | Accepted |
+| [0085](0085-seccomp-allowlist-for-the-pid1-image.md) | A seccomp allowlist for the PID 1 image | Accepted |

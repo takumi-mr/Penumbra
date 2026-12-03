@@ -4,7 +4,8 @@
 //!   ヘッドレスのランタイム（ストア・MCP・Wasm・承認コンソール）は起動後にファイルを使わないため、
 //!   既定では許可パスなし（＝ファイルアクセス全面禁止）で適用する。
 //! - **seccomp-bpf**: 権限昇格・サンドボックス脱出・カーネル改変に使われるシステムコールを
-//!   拒否リストで `EPERM` にする。許可リスト方式は PID 1 化（Milestone 3 のイメージ生成）で導入する。
+//!   拒否リストで `EPERM` にする。PID 1 イメージでは、それに加えて許可リスト（そのイメージで採取した
+//!   システムコールだけを通し、ほかは `ENOSYS`）を重ねる（`LockdownPolicy::syscall_allowlist`、ADR-0085）。
 //!
 //! 封鎖はプロセス単位で取り消せない。**スレッドを生成する前**（tokio ランタイム構築前）に
 //! `apply` を呼ぶこと。複数スレッドが存在する場合は `LockdownError::MultiThreaded` を返す。
@@ -77,6 +78,10 @@ pub struct LockdownPolicy {
     /// 電源オフ（`reboot(LINUX_REBOOT_CMD_POWER_OFF)`）だけを許す。PID 1 として動き、
     /// 処理の終わりにマシンを止める必要があるときに使う（ADR-0046）。再起動や kexec は拒否のまま。
     pub allow_power_off: bool,
+    /// 拒否リストに加えて、PID 1 イメージで採取したシステムコールの許可リストを適用する（`x86_64` のみ、
+    /// ADR-0085）。一覧にないシステムコールは `ENOSYS` になる。libc・カーネル・依存クレートが固定された
+    /// PID 1 イメージ専用で、開発機では使わない（ADR-0040）。
+    pub syscall_allowlist: bool,
 }
 
 impl LockdownPolicy {
@@ -93,6 +98,13 @@ impl LockdownPolicy {
     #[must_use]
     pub fn with_power_off(mut self) -> Self {
         self.allow_power_off = true;
+        self
+    }
+
+    /// システムコールの許可リストを適用したポリシーを返す（PID 1 用、ADR-0085）。
+    #[must_use]
+    pub fn with_syscall_allowlist(mut self) -> Self {
+        self.syscall_allowlist = true;
         self
     }
 
@@ -133,6 +145,7 @@ impl LockdownPolicy {
             ]),
             read_write_paths: paths(&["/dev/dri", "/dev/input"]),
             allow_power_off: false,
+            syscall_allowlist: false,
         }
     }
 }
@@ -169,6 +182,8 @@ pub struct LockdownReport {
     pub mode: LockdownMode,
     pub landlock: LandlockState,
     pub seccomp: SeccompState,
+    /// seccomp の許可リスト（ADR-0085）を適用したか。
+    pub seccomp_allowlist: bool,
 }
 
 impl LockdownReport {
@@ -183,8 +198,8 @@ impl fmt::Display for LockdownReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "mode={}, landlock={:?}, seccomp={:?}",
-            self.mode, self.landlock, self.seccomp
+            "mode={}, landlock={:?}, seccomp={:?}, seccomp_allowlist={}",
+            self.mode, self.landlock, self.seccomp, self.seccomp_allowlist
         )
     }
 }
@@ -216,11 +231,14 @@ pub fn apply(policy: &LockdownPolicy) -> Result<LockdownReport, LockdownError> {
             mode: LockdownMode::Off,
             landlock: LandlockState::Disabled,
             seccomp: SeccompState::Disabled,
+            seccomp_allowlist: false,
         });
     }
 
     let report = apply_platform(policy)?;
-    if policy.mode == LockdownMode::Strict && !strict_satisfied(report) {
+    if policy.mode == LockdownMode::Strict
+        && (!strict_satisfied(report) || policy.syscall_allowlist && !report.seccomp_allowlist)
+    {
         return Err(LockdownError::StrictUnsatisfied(report));
     }
     Ok(report)
@@ -247,5 +265,6 @@ fn apply_platform(policy: &LockdownPolicy) -> Result<LockdownReport, LockdownErr
         mode: policy.mode,
         landlock: LandlockState::Unsupported,
         seccomp: SeccompState::Unsupported,
+        seccomp_allowlist: false,
     })
 }
