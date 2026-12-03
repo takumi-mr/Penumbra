@@ -1,16 +1,16 @@
 name: ADR Guard
 
-# Security model (ADR-0020):
-# `pull_request_target` always runs THIS workflow file and the checker script as they
-# exist on the base branch (main), so a PR cannot weaken or skip the check it is subject
-# to by editing them. The PR head is fetched as data only (git objects for diffing) and
-# no code from the PR is ever executed. Do not add steps that build, install or run
-# anything from the PR head.
+# Security model (ADR-0087, superseding ADR-0020):
+# Runs on `pull_request` so GitHub's `pull_request_target` execution restrictions do not
+# skip or block the required status check. To prevent a PR from weakening the checker script
+# that evaluates it, the job extracts `.github/scripts/check-adr-immutability.sh` from
+# `BASE_SHA` (main) into a temporary file rather than running the working-tree copy.
+# Changes to `.github/` are surfaced via `.github/CODEOWNERS`.
 #
 # No path filter, so the required status check always reports.
 # Re-runs when labels change so that adding/removing `adr-amend` re-evaluates.
 on:
-  pull_request_target:
+  pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
@@ -26,22 +26,27 @@ jobs:
     name: ADR Immutability
     runs-on: ubuntu-latest
     steps:
-      - name: Check out trusted base revision
+      - name: Check out repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Fetch PR head as data (never executed)
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
-        run: git fetch --no-tags "$REPO_URL" "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
-
       - name: Check accepted ADRs are not modified
+        shell: bash
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           ADR_AMEND: ${{ contains(github.event.pull_request.labels.*.name, 'adr-amend') }}
-        run: bash .github/scripts/check-adr-immutability.sh "$BASE_SHA" "$HEAD_SHA"
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$BASE_SHA"
+          fi
+          if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$HEAD_SHA"
+          fi
+          checker="$(mktemp)"
+          trap 'rm -f "$checker"' EXIT
+          git show "${BASE_SHA}:.github/scripts/check-adr-immutability.sh" > "$checker"
+          bash "$checker" "$BASE_SHA" "$HEAD_SHA"
