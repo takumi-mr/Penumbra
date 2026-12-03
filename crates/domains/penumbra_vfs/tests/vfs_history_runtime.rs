@@ -11,11 +11,14 @@ use penumbra_core::approval::{ApproverKind, PolicyEvaluationRecord, PolicyVerdic
 use penumbra_core::core_types::Revision;
 use penumbra_core::history::CommitOrigin;
 use penumbra_core::replication::{MainChange, ReplicaApply, StoreRole};
+use penumbra_core::runtime_model::StoreEvent;
 use penumbra_core::runtime_model::{DispatchOutcome, StoreError};
 use penumbra_hal::signer::SoftwareSigner;
+use penumbra_hal::storage::HostDirectoryStorage;
 use penumbra_store::{OsCoreStore, StoreConfig, StoreHandle};
-use penumbra_vfs::{VfsAction, VfsDomain, content_hash};
+use penumbra_vfs::{VfsAction, VfsContext, VfsDomain, content_hash};
 use std::sync::Arc;
+use std::time::Duration;
 
 fn boot(role: StoreRole) -> (StoreHandle<VfsDomain>, CapabilityToken) {
     let auth = Arc::new(CapabilityAuthority::new_ephemeral(
@@ -289,7 +292,8 @@ async fn supervisor_agent_and_human_attested_approvals_record_typed_provenance_a
         .register_signer("alice", &alice)
         .expect("register alice");
 
-    let (primary, _) = OsCoreStore::<VfsDomain>::spawn_with_config(
+    let storage = HostDirectoryStorage::new(std::env::temp_dir()).expect("grant temp dir");
+    let (primary, _) = OsCoreStore::<VfsDomain>::spawn_with_context(
         auth.clone(),
         1,
         64,
@@ -298,6 +302,7 @@ async fn supervisor_agent_and_human_attested_approvals_record_typed_provenance_a
             approval_devices: devices,
             ..StoreConfig::default()
         },
+        VfsContext::with_storage(Arc::new(storage)),
     );
     let (replica, _) = OsCoreStore::<VfsDomain>::spawn_with_config(
         auth.clone(),
@@ -332,23 +337,93 @@ async fn supervisor_agent_and_human_attested_approvals_record_typed_provenance_a
     });
 
     // 1. Human device-signed irreversible VFS commit records device_id & signature_digest.
-    let temp = std::env::temp_dir().join("penumbra_vfs_approval_proof_test");
-    let irrev_out = primary
+    //    An approval seals a commit only when the tree changed (ADR-0082), so the branch writes a
+    //    file and then commits it to a mounted directory: the write changes the tree.
+    let dir = std::env::temp_dir().join(format!(
+        "penumbra_vfs_approval_proof_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    std::fs::create_dir_all(&dir).expect("create mount dir");
+    let mut events = primary.subscribe_events();
+    let DispatchOutcome::CommittedToMain {
+        dispatched_effect: Some(load_id),
+        ..
+    } = primary
+        .dispatch_human(
+            "alice",
+            VfsAction::Mount {
+                root: dir.to_string_lossy().into_owned(),
+            },
+        )
+        .await
+        .expect("human mount")
+    else {
+        panic!("a human mount dispatches a load effect");
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match events.recv().await {
+                Ok(StoreEvent::EffectCompleted { effect_id, .. }) if effect_id == load_id => {
+                    break;
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => panic!("events closed"),
+            }
+        }
+    })
+    .await
+    .expect("the mount completes");
+
+    let staged = primary
         .dispatch_agent(
             "vfs-worker",
             worker_token.clone(),
             None,
-            VfsAction::Mount {
-                root: temp.to_string_lossy().into_owned(),
-            },
+            write("to-disk.txt", "staged", None),
         )
         .await
-        .expect("mount request");
+        .expect("worker write");
+    let irrev_out = primary
+        .dispatch_agent(
+            "vfs-worker",
+            worker_token.clone(),
+            Some(branch_of(&staged)),
+            VfsAction::CommitToDisk {},
+        )
+        .await
+        .expect("commit to disk request");
     let irrev_branch = branch_of(&irrev_out);
-    primary
+    let DispatchOutcome::Approved {
+        dispatched_effect: Some(flush_id),
+        ..
+    } = primary
         .approve_branch_with_signer("alice", irrev_branch, None, &alice)
         .await
-        .expect("human attested mount");
+        .expect("human attested commit to disk")
+    else {
+        panic!("the approval dispatches the disk write");
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match events.recv().await {
+                Ok(StoreEvent::EffectCompleted { effect_id, .. }) if effect_id == flush_id => {
+                    break;
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => panic!("events closed"),
+            }
+        }
+    })
+    .await
+    .expect("the disk write completes");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("to-disk.txt")).expect("written to disk"),
+        "staged"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 
     let snap_human = primary.snapshot();
     let head_human = snap_human.main_state.history.head_commit().expect("head1");
