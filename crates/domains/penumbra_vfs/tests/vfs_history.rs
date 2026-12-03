@@ -1,11 +1,15 @@
 //! VFS のコミット DAG（`feat/vfs-history`、ADR-0081）の純粋ロジックテスト（Miri 検査対象）。
 //! 封印・巻き戻し（追記型）・GC/圧縮・レプリカ復元の整合性を、正常系と拒否系の両方で検証する。
 
+use penumbra_core::approval::{
+    ApprovalRecord, ApproverKind, PolicyEvaluationRecord, PolicyVerdict,
+};
 use penumbra_core::core_types::{HlcTimestamp, StateDomain};
 use penumbra_core::history::{CommitMeta, CommitOrigin, Provenance};
 use penumbra_core::replication::ReplicaBulk;
 use penumbra_vfs::{CommitId, VfsAction, VfsDomain, VfsState, content_hash};
 use std::sync::Arc;
+use uuid::Uuid;
 
 fn hlc(ms: u64) -> HlcTimestamp {
     HlcTimestamp {
@@ -227,5 +231,113 @@ fn list_commits_is_a_read_only_projection_of_the_history() {
     assert_eq!(
         value["head"].as_str(),
         s.history.head.as_ref().map(CommitId::as_str)
+    );
+}
+
+#[test]
+fn approval_records_affect_commit_id_and_survive_bulk_and_merkle() {
+    let base_record = ApprovalRecord {
+        approver_kind: ApproverKind::Agent,
+        approver_id: "supervisor".to_string(),
+        approver_token_id: Some(Uuid::from_u128(0x1001)),
+        approver_scope_digest: Some([0x22; 32]),
+        device_id: None,
+        signature_digest: None,
+        policy_evaluation: Some(PolicyEvaluationRecord {
+            policy_id: "default".to_string(),
+            policy_version: "1.0.0".to_string(),
+            inputs_digest: [0x33; 32],
+            verdict: PolicyVerdict::Approve,
+            rationale: "safe".to_string(),
+        }),
+        escalated: false,
+    };
+
+    let mut base_prov = Provenance::default();
+    base_prov.record_approval(base_record.clone(), "agent:supervisor".to_string());
+
+    let seal_with = |prov: Provenance| -> VfsState {
+        let meta = CommitMeta {
+            hlc: hlc(5),
+            origin: CommitOrigin::Agent {
+                agent_id: "worker".to_string(),
+            },
+            approver: prov.approver.clone(),
+            provenance: prov,
+            message: None,
+        };
+        write(&VfsDomain::initial_state(), "p.txt", "data").seal_commit(&meta)
+    };
+
+    let s_base = seal_with(base_prov.clone());
+    let base_head = s_base.history.head.clone().expect("head");
+
+    // Mutate each approval record / policy evaluation field and ensure CommitId changes.
+    let mut r_kind = base_record.clone();
+    r_kind.approver_kind = ApproverKind::Human;
+    let mut r_id = base_record.clone();
+    r_id.approver_id = "other-supervisor".to_string();
+    let mut r_tok = base_record.clone();
+    r_tok.approver_token_id = Some(Uuid::from_u128(0x1002));
+    let mut r_scope = base_record.clone();
+    r_scope.approver_scope_digest = Some([0x23; 32]);
+    let mut r_dev = base_record.clone();
+    r_dev.device_id = Some("dev-1".to_string());
+    let mut r_sig = base_record.clone();
+    r_sig.signature_digest = Some([0x44; 32]);
+    let mut r_esc = base_record.clone();
+    r_esc.escalated = true;
+    let mut r_pol_id = base_record.clone();
+    r_pol_id.policy_evaluation.as_mut().expect("pe").policy_id = "strict".to_string();
+    let mut r_pol_ver = base_record.clone();
+    r_pol_ver
+        .policy_evaluation
+        .as_mut()
+        .expect("pe")
+        .policy_version = "2.0.0".to_string();
+    let mut r_pol_inputs = base_record.clone();
+    r_pol_inputs
+        .policy_evaluation
+        .as_mut()
+        .expect("pe")
+        .inputs_digest = [0x99; 32];
+    let mut r_pol_verd = base_record.clone();
+    r_pol_verd.policy_evaluation.as_mut().expect("pe").verdict = PolicyVerdict::Escalate;
+    let mut r_pol_rat = base_record.clone();
+    r_pol_rat.policy_evaluation.as_mut().expect("pe").rationale = "different".to_string();
+
+    for variant in [
+        r_kind,
+        r_id,
+        r_tok,
+        r_scope,
+        r_dev,
+        r_sig,
+        r_esc,
+        r_pol_id,
+        r_pol_ver,
+        r_pol_inputs,
+        r_pol_verd,
+        r_pol_rat,
+    ] {
+        let mut p = Provenance::default();
+        p.record_approval(variant, "agent:supervisor".to_string());
+        let s_var = seal_with(p);
+        assert_ne!(s_var.history.head.as_ref(), Some(&base_head));
+        assert_ne!(
+            VfsDomain::merkle_leaves(&s_base),
+            VfsDomain::merkle_leaves(&s_var)
+        );
+    }
+
+    // Round-trip through serde_json and ReplicaBulk::restore_bulk
+    let entries = VfsDomain::bulk_entries(&s_base);
+    let json = serde_json::to_string(&s_base).expect("serialize");
+    let decoded: VfsState = serde_json::from_str(&json).expect("deserialize");
+    let restored = VfsDomain::restore_bulk(decoded, entries).expect("restore bulk");
+    assert_eq!(restored.history, s_base.history);
+    assert_eq!(
+        VfsDomain::merkle_leaves(&restored),
+        VfsDomain::merkle_leaves(&s_base)
     );
 }

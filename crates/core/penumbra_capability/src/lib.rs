@@ -13,12 +13,31 @@ use crate::env::Environment;
 
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use thiserror::Error;
 use uuid::Uuid;
 
 type HmacSha256 = Hmac<Sha256>;
+
+/// 特権承認アクション：`ShadowBranch` の承認。ワイルドカード `"*"` からは絶対に付与されない（ADR-0061）。
+pub const ACTION_APPROVE_BRANCH: &str = "approve_branch";
+/// 特権承認アクション：`ShadowBranch` の却下。ワイルドカード `"*"` からは絶対に付与されない（ADR-0061）。
+pub const ACTION_REJECT_BRANCH: &str = "reject_branch";
+
+/// 与えられたアクション名がブランチ承認／却下の特権アクションかどうかを返す。
+#[must_use]
+pub fn is_approval_action(action: &str) -> bool {
+    matches!(action, ACTION_APPROVE_BRANCH | ACTION_REJECT_BRANCH)
+}
+
+fn action_set_permits(allowed: &BTreeSet<String>, action: &str) -> bool {
+    if is_approval_action(action) {
+        allowed.contains(action)
+    } else {
+        allowed.contains("*") || allowed.contains(action)
+    }
+}
 
 /// すべての操作（MCP Tool / RPC / UI Action）に付与される副作用の3段階分類。
 /// 順序は権限の厳しさ（ReadOnly < Reversible < Irreversible）に対応する。
@@ -58,6 +77,10 @@ pub enum Caveat {
     MaxEffectBudget(u32),
     /// 委譲先のサブエージェントIDを束縛する。
     BoundSubject(String),
+    /// 承認者が承認可能な動的リスクスコアの上限（0〜100）をさらに引き下げる。
+    MaxRiskScore(u8),
+    /// 承認を許可する状態ドメイン名（`StateDomain::domain_name()`）の集合をさらに絞り込む。
+    AllowedDomains(BTreeSet<String>),
 }
 
 /// 暗号署名チェーン（Macaroon 構造）を持つ Object-Capability トークン。
@@ -97,6 +120,10 @@ pub enum CapabilityError {
     BudgetExceeded { used: u32, cost: u32, limit: u32 },
     #[error("subject mismatch: expected '{expected}', got '{actual}'")]
     SubjectMismatch { expected: String, actual: String },
+    #[error("domain '{domain}' is not permitted by capability token")]
+    DomainNotPermitted { domain: String },
+    #[error("risk score {score} exceeds permitted maximum {max}")]
+    RiskScoreExceeded { score: u8, max: u8 },
     #[error("invalid attenuation: {0}")]
     InvalidAttenuation(String),
 }
@@ -123,6 +150,8 @@ pub struct EffectiveGrant {
     pub resource_prefix: String,
     pub max_side_effect: SideEffectLevel,
     pub max_effect_budget: u32,
+    pub max_risk_score: u8,
+    pub allowed_domains: Option<BTreeSet<String>>,
 }
 
 impl CapabilityToken {
@@ -164,17 +193,43 @@ impl CapabilityToken {
                 }
             }
             Caveat::AllowedActions(actions) => {
-                if !current.allowed_actions.contains("*") {
-                    for a in actions {
-                        if !current.allowed_actions.contains(a) {
-                            return Err(CapabilityError::InvalidAttenuation(format!(
-                                "cannot add unpermitted action '{a}'"
-                            )));
+                for a in actions {
+                    if a == "*" {
+                        if !current.allowed_actions.contains("*") {
+                            return Err(CapabilityError::InvalidAttenuation(
+                                "cannot introduce wildcard action '*'".to_string(),
+                            ));
                         }
+                    } else if !action_set_permits(&current.allowed_actions, a) {
+                        return Err(CapabilityError::InvalidAttenuation(format!(
+                            "cannot add unpermitted action '{a}'"
+                        )));
                     }
                 }
             }
             Caveat::BoundSubject(_) => {}
+            Caveat::MaxRiskScore(score) => {
+                if *score > current.max_risk_score {
+                    return Err(CapabilityError::InvalidAttenuation(format!(
+                        "cannot widen max risk score from {} to {}",
+                        current.max_risk_score, score
+                    )));
+                }
+            }
+            Caveat::AllowedDomains(domains) => {
+                if domains.is_empty() {
+                    return Err(CapabilityError::InvalidAttenuation(
+                        "allowed_domains caveat must not be empty".to_string(),
+                    ));
+                }
+                if let Some(cur) = &current.allowed_domains {
+                    if !domains.is_subset(cur) {
+                        return Err(CapabilityError::InvalidAttenuation(
+                            "cannot add unpermitted domain in attenuation".to_string(),
+                        ));
+                    }
+                }
+            }
         }
 
         let prev_sig =
@@ -197,6 +252,8 @@ impl CapabilityToken {
             resource_prefix: self.resource_prefix.clone(),
             max_side_effect: self.max_side_effect,
             max_effect_budget: self.max_effect_budget,
+            max_risk_score: 100,
+            allowed_domains: None,
         };
 
         for caveat in &self.caveats {
@@ -205,15 +262,17 @@ impl CapabilityToken {
                     grant.max_side_effect = grant.max_side_effect.min(*lvl);
                 }
                 Caveat::AllowedActions(actions) => {
-                    if grant.allowed_actions.contains("*") {
-                        grant.allowed_actions.clone_from(actions);
-                    } else {
-                        grant.allowed_actions = grant
-                            .allowed_actions
-                            .intersection(actions)
-                            .cloned()
-                            .collect();
-                    }
+                    grant.allowed_actions = actions
+                        .iter()
+                        .filter(|a| {
+                            if a.as_str() == "*" {
+                                grant.allowed_actions.contains("*")
+                            } else {
+                                action_set_permits(&grant.allowed_actions, a)
+                            }
+                        })
+                        .cloned()
+                        .collect();
                 }
                 Caveat::ResourcePrefix(prefix) => {
                     if prefix.starts_with(&grant.resource_prefix) {
@@ -232,9 +291,32 @@ impl CapabilityToken {
                 Caveat::BoundSubject(subj) => {
                     grant.subject.clone_from(subj);
                 }
+                Caveat::MaxRiskScore(score) => {
+                    grant.max_risk_score = grant.max_risk_score.min(*score);
+                }
+                Caveat::AllowedDomains(domains) => {
+                    grant.allowed_domains = Some(match &grant.allowed_domains {
+                        None => domains.clone(),
+                        Some(cur) => cur.intersection(domains).cloned().collect(),
+                    });
+                }
             }
         }
         grant
+    }
+
+    /// 秘密情報（署名・HMAC）を除いたスコープ定義の SHA-256 ダイジェストを返す。
+    #[must_use]
+    pub fn scope_digest(&self) -> [u8; 32] {
+        let scope = serde_json::json!({
+            "allowed_actions": self.allowed_actions,
+            "resource_prefix": self.resource_prefix,
+            "max_side_effect": self.max_side_effect,
+            "max_effect_budget": self.max_effect_budget,
+            "expires_at_ms": self.expires_at_ms,
+            "caveats": self.caveats,
+        });
+        Sha256::digest(scope.to_string().as_bytes()).into()
     }
 
     /// 指定アクション・副作用レベルがこのトークンの実効権限に含まれるか簡易チェックする。
@@ -247,7 +329,7 @@ impl CapabilityToken {
         if side_effect > grant.max_side_effect {
             return false;
         }
-        grant.allowed_actions.contains("*") || grant.allowed_actions.contains(action)
+        action_set_permits(&grant.allowed_actions, action)
     }
 }
 
@@ -280,6 +362,9 @@ impl CapabilityManifest {
         }
         if self.max_effect_budget > 20 {
             score += 10;
+        }
+        if self.requested_actions.iter().any(|a| is_approval_action(a)) {
+            score += 20;
         }
         score.min(100) as u8
     }
@@ -406,7 +491,7 @@ impl CapabilityAuthority {
         }
 
         // 5. 許可アクション検証
-        if !grant.allowed_actions.contains("*") && !grant.allowed_actions.contains(req.action) {
+        if !action_set_permits(&grant.allowed_actions, req.action) {
             return Err(CapabilityError::ActionNotPermitted {
                 action: req.action.to_string(),
             });

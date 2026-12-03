@@ -122,6 +122,7 @@ fn export_records_provenance_digests_and_no_secrets() {
             scope_digest: Some([0xab; 32]),
             approver: Some("carol".to_string()),
             approval_signature_digest: Some([0xcd; 32]),
+            approvals: Vec::new(),
         },
         message: None,
     };

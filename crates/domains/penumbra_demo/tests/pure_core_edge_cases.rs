@@ -757,10 +757,12 @@ fn envelope_debug_never_exposes_reply_channels() {
         ),
         (
             Envelope::ApproveBranch {
-                approver_user_id: "human".to_string(),
                 branch_id,
                 expected_base_revision: Some(Revision(1)),
-                attestation: None,
+                proof: penumbra_core::ApprovalProof::Human {
+                    user_id: "human".to_string(),
+                    attestation: None,
+                },
                 reply: tx2,
             },
             "ApproveBranch",

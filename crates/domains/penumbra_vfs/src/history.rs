@@ -8,6 +8,7 @@
 //! Main は単一ライタなので履歴は線形（各コミットの親は head 1 つ）だが、モデルは将来の
 //! マージ（親 2 つ）を許容する。
 
+use penumbra_core::approval::ApproverKind;
 use penumbra_core::core_types::HlcTimestamp;
 use penumbra_core::history::{CommitMeta, CommitOrigin, Provenance};
 use serde::{Deserialize, Serialize};
@@ -156,6 +157,30 @@ impl Commit {
         push_opt_bytes32(&mut out, provenance.scope_digest.as_ref());
         push_opt_str(&mut out, provenance.approver.as_deref());
         push_opt_bytes32(&mut out, provenance.approval_signature_digest.as_ref());
+        out.extend_from_slice(&(provenance.approvals.len() as u64).to_be_bytes());
+        for rec in &provenance.approvals {
+            out.push(match rec.approver_kind {
+                ApproverKind::Human => 0,
+                ApproverKind::Agent => 1,
+            });
+            push_field(&mut out, rec.approver_id.as_bytes());
+            push_opt_uuid(&mut out, rec.approver_token_id.as_ref());
+            push_opt_bytes32(&mut out, rec.approver_scope_digest.as_ref());
+            push_opt_str(&mut out, rec.device_id.as_deref());
+            push_opt_bytes32(&mut out, rec.signature_digest.as_ref());
+            match &rec.policy_evaluation {
+                None => out.push(0),
+                Some(pe) => {
+                    out.push(1);
+                    push_field(&mut out, pe.policy_id.as_bytes());
+                    push_field(&mut out, pe.policy_version.as_bytes());
+                    out.extend_from_slice(&pe.inputs_digest);
+                    out.push(pe.verdict.as_u8());
+                    push_field(&mut out, pe.rationale.as_bytes());
+                }
+            }
+            out.push(u8::from(rec.escalated));
+        }
         // message
         push_opt_str(&mut out, message);
         CommitId::from_bytes(&Sha256::digest(out).into())

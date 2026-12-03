@@ -10,6 +10,7 @@
 //! (`penumbra_vfs::history` for the VFS) because the domain owns the root-tree representation,
 //! garbage collection and Merkle leaves. Here we keep only the metadata that the store owns.
 
+use crate::approval::ApprovalRecord;
 use crate::core_types::HlcTimestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -68,10 +69,13 @@ pub struct Provenance {
     /// SHA-256 of the token's non-secret scope: allowed actions, resource prefix, side-effect
     /// ceiling, effect budget, expiry and caveats (never the signature).
     pub scope_digest: Option<[u8; 32]>,
-    /// The human who approved the change, if separate from the origin.
+    /// The human or supervisor label that approved the change, if separate from the origin.
     pub approver: Option<String>,
     /// SHA-256 of the approval signature bytes, for irreversible changes (ADR-0041).
     pub approval_signature_digest: Option<[u8; 32]>,
+    /// Typed records for every approval proof accepted for this commit (ADR-0061 / ADR-0086).
+    #[serde(default)]
+    pub approvals: Vec<ApprovalRecord>,
 }
 
 impl Provenance {
@@ -81,24 +85,24 @@ impl Provenance {
         token: &penumbra_capability::CapabilityToken,
         agent_id: Option<String>,
     ) -> Self {
-        use sha2::{Digest, Sha256};
-        let scope = serde_json::json!({
-            "allowed_actions": token.allowed_actions,
-            "resource_prefix": token.resource_prefix,
-            "max_side_effect": token.max_side_effect,
-            "max_effect_budget": token.max_effect_budget,
-            "expires_at_ms": token.expires_at_ms,
-            "caveats": token.caveats,
-        });
-        let scope_digest = Some(Sha256::digest(scope.to_string().as_bytes()).into());
         Self {
             agent_id,
             token_id: Some(token.id),
             subject: Some(token.subject.clone()),
-            scope_digest,
+            scope_digest: Some(token.scope_digest()),
             approver: None,
             approval_signature_digest: None,
+            approvals: Vec::new(),
         }
+    }
+
+    /// Record an accepted approval proof onto this provenance block.
+    pub fn record_approval(&mut self, record: ApprovalRecord, approver_label: String) {
+        self.approver = Some(approver_label);
+        if let Some(sig) = record.signature_digest {
+            self.approval_signature_digest = Some(sig);
+        }
+        self.approvals.push(record);
     }
 }
 

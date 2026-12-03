@@ -7,6 +7,7 @@
 // マクロ生成コード（`os_ui_macros`）が `::penumbra_core::SideEffectLevel` で参照できるよう再エクスポートする（ADR-0032）。
 pub use penumbra_capability::SideEffectLevel;
 
+pub mod approval;
 pub mod conflict;
 pub mod core_types;
 pub mod history;
@@ -15,6 +16,10 @@ pub mod replication;
 pub mod risk;
 pub mod runtime_model;
 pub mod saga;
+
+pub use approval::{
+    ApprovalProof, ApprovalRecord, ApproverKind, PolicyEvaluationRecord, PolicyVerdict,
+};
 
 pub use conflict::{
     ConflictReport, ConflictSide, LocalStamp, MergeReport, RemoteAdmission, StampedAction,
