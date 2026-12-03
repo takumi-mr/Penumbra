@@ -2,7 +2,7 @@
 
 This directory records Penumbra's architecturally significant decisions. See [ADR-0000](0000-record-architecture-decisions.md) for the process and [ADR-0022](0022-criteria-for-writing-an-adr.md) for when an ADR is required, and copy [`template.md`](template.md) to write a new ADR.
 
-Rules: ADRs are written in **English**, one decision per file, with the sections Status / Context / Decision / Consequences, kept concise. An accepted ADR is not rewritten; it is superseded by a new one. CI enforces this ([ADR-0020](0020-run-adr-guard-from-base-via-pull-request-target.md)): only the Status line of an accepted ADR may change, to `Deprecated` or `Superseded by ADR-XXXX`. Typo and link fixes require the `adr-amend` PR label. Run `task adr-check` locally.
+Rules: ADRs are written in **English**, one decision per file, with the sections Status / Context / Decision / Consequences, kept concise. An accepted ADR is not rewritten; it is superseded by a new one. CI enforces this ([ADR-0087](0087-run-adr-guard-on-pull-request-with-base-script.md)): only the Status line of an accepted ADR may change, to `Deprecated` or `Superseded by ADR-XXXX`. Typo and link fixes require the `adr-amend` PR label. Run `task adr-check` locally.
 
 | ADR | Title | Status |
 | :-- | :---- | :----- |
@@ -26,7 +26,7 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0017](0017-wgpu-three-layer-compositor.md) | `wgpu` three-layer instanced compositor | Accepted |
 | [0018](0018-enforce-adr-immutability-in-ci.md) | Enforce ADR immutability in CI | Superseded by 0020 |
 | [0019](0019-scene-ir-builder-with-spoof-rejection.md) | Scene IR builder with Secure Chrome spoof rejection and safe instance encoding | Accepted |
-| [0020](0020-run-adr-guard-from-base-via-pull-request-target.md) | Run ADR Guard from the base branch via `pull_request_target` | Accepted |
+| [0020](0020-run-adr-guard-from-base-via-pull-request-target.md) | Run ADR Guard from the base branch via `pull_request_target` | Superseded by 0087 |
 | [0021](0021-claude-md-as-symlink-to-agents-md.md) | `CLAUDE.md` as a symlink to `AGENTS.md` | Accepted |
 | [0022](0022-criteria-for-writing-an-adr.md) | Criteria for writing an ADR | Accepted |
 | [0023](0023-headless-wgpu-compositor-and-wgsl-shader.md) | Headless `wgpu` three-layer compositor and WGSL hatching shader | Accepted |
@@ -89,3 +89,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0080](0080-prettier-for-markdown-formatting.md) | Format Markdown documentation with Prettier in local tasks and CI | Accepted |
 | [0081](0081-vfs-commit-dag-history.md) | Retained commit DAG for Main, as VFS-native history | Accepted |
 | [0082](0082-git-export-and-import-with-a-self-written-protocol-layer.md) | Git export and import with a self-written protocol layer behind a host-held remote capability | Accepted |
+| [0087](0087-run-adr-guard-on-pull-request-with-base-script.md) | Run ADR Guard on `pull_request` using the base-branch checker script | Accepted |
