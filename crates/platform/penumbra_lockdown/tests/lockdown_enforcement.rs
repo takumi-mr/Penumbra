@@ -55,6 +55,10 @@ mod linux {
             "display_session_allows_drivers_but_not_user_data",
             display_session_allows_drivers_but_not_user_data,
         ),
+        (
+            "syscall_allowlist_runs_the_runtime_and_refuses_the_rest",
+            syscall_allowlist_runs_the_runtime_and_refuses_the_rest,
+        ),
         ("tcp_follows_the_policy_ports", tcp_follows_the_policy_ports),
     ];
 
@@ -307,6 +311,42 @@ mod linux {
         );
         // seccomp も同じ拒否リスト
         assert_eperm(Command::new("/bin/true").status(), "exec /bin/true");
+    }
+
+    /// PID 1 の許可リスト（ADR-0085）：ランタイムが使うものは動き、一覧にないものは ENOSYS
+    /// （拒否リストにも一致するものも、最後に入れた許可リストの ENOSYS になる）。
+    fn syscall_allowlist_runs_the_runtime_and_refuses_the_rest(_dir: &Path) {
+        let report = apply(
+            &LockdownPolicy::deny_all_filesystem(LockdownMode::Strict).with_syscall_allowlist(),
+        );
+        if cfg!(not(target_arch = "x86_64")) {
+            // 採取したのは x86_64 だけなので、ほかでは strict が満たせない
+            assert!(
+                matches!(report, Err(LockdownError::StrictUnsatisfied(_))),
+                "{report:?}"
+            );
+            return;
+        }
+        let report = report.expect("strict lockdown with the allowlist");
+        assert!(report.seccomp_allowlist, "{report}");
+        assert!(report.to_string().contains("seccomp_allowlist=true"));
+
+        // スレッド・同期・出力は使える
+        let handle = std::thread::spawn(|| 21 * 2);
+        assert_eq!(handle.join().expect("thread"), 42);
+        println!("stdout still works");
+
+        // 一覧にない socket は ENOSYS（PID 1 のランタイムはソケットを使わない）
+        let enosys = Some(rustix::io::Errno::NOSYS.raw_os_error());
+        let err = TcpListener::bind("127.0.0.1:0").expect_err("socket is not allowed");
+        assert_eq!(err.raw_os_error(), enosys, "{err}");
+        let err = netlink_socket().expect_err("netlink socket");
+        assert_eq!(err.raw_os_error(), enosys, "{err}");
+        // 子プロセスは作れない（`CLONE_THREAD` のない clone が ENOSYS。exec まで行かない）
+        let err = Command::new("/bin/true")
+            .status()
+            .expect_err("no process can be started");
+        assert_eq!(err.raw_os_error(), enosys, "{err}");
     }
 
     fn tcp_follows_the_policy_ports(_dir: &Path) {

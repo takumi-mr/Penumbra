@@ -2,12 +2,21 @@
 //!
 //! 既定動作は許可（`Allow`）とし、権限昇格・サンドボックス脱出・カーネル改変・
 //! 他プロセスへの干渉に使われるシステムコールだけを `EPERM` で拒否する。
-//! ヘッドレスのランタイムはこれらを一切使わない。許可リスト方式は PID 1 化の段階で導入する。
+//! ヘッドレスのランタイムはこれらを一切使わない。
+//!
+//! PID 1 イメージでは、その上に許可リスト（`allowlist`、ADR-0085）を重ねる。一覧は、イメージと同じ
+//! musl の静的バイナリでブートデモを `strace -f` し、封鎖後に呼ばれたシステムコールを採取したもの。
+//! 一覧にないシステムコールは `ENOSYS`（libc が古い呼び出しへフォールバックできる）。引数の検査
+//! （`clone` のフラグ・`socket` のファミリ・`ioctl`・`reboot` のコマンド）は拒否リストが引き続き行う。
 
 use crate::{LockdownError, SeccompState};
 
+/// 拒否リストを適用し、`allowlist` なら許可リストも重ねる。戻り値の `bool` は許可リストを適用したか。
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-pub(crate) fn apply(allow_power_off: bool) -> Result<SeccompState, LockdownError> {
+pub(crate) fn apply(
+    allow_power_off: bool,
+    allowlist: bool,
+) -> Result<(SeccompState, bool), LockdownError> {
     use rules::Rules;
     use seccompiler::{BpfProgram, SeccompAction, SeccompFilter, TargetArch};
 
@@ -31,16 +40,41 @@ pub(crate) fn apply(allow_power_off: bool) -> Result<SeccompState, LockdownError
         SeccompAction::Errno(errno(libc::EPERM)),
     )?;
 
+    // 許可リスト：一致したら許可、それ以外は ENOSYS（x86_64 のみ。採取したのがそのアーキテクチャ）
+    let allowed = match (allowlist, rules::allowlist().map_err(|e| err(&e))?) {
+        (true, Some(rules)) => Some(
+            SeccompFilter::new(
+                rules,
+                SeccompAction::Errno(errno(libc::ENOSYS)),
+                SeccompAction::Allow,
+                arch,
+            )
+            .and_then(TryInto::<BpfProgram>::try_into)
+            .map_err(|e| err(&e))?,
+        ),
+        _ => None,
+    };
+
     // TSYNC で全スレッドへ適用する（apply 時点で単一スレッドであることは確認済み）。
+    // 許可リストは `seccomp` 自体を許さないので最後に入れる。同じ ERRNO が複数のフィルタから返るときは
+    // 後に入れたものが優先されるため、拒否リストにあって許可リストにないものは ENOSYS になる。
+    // 許可リストにあって拒否リストが引数で拒否するもの（`clone` の名前空間フラグ・`reboot` の
+    // 電源オフ以外）は、ALLOW より ERRNO が強いので EPERM のまま。
     seccompiler::apply_filter_all_threads(&clone3).map_err(|e| err(&e))?;
     seccompiler::apply_filter_all_threads(&denylist).map_err(|e| err(&e))?;
-    Ok(SeccompState::Enforced)
+    if let Some(allowed) = &allowed {
+        seccompiler::apply_filter_all_threads(allowed).map_err(|e| err(&e))?;
+    }
+    Ok((SeccompState::Enforced, allowed.is_some()))
 }
 
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 #[allow(clippy::unnecessary_wraps)]
-pub(crate) fn apply(_allow_power_off: bool) -> Result<SeccompState, LockdownError> {
-    Ok(SeccompState::Unsupported)
+pub(crate) fn apply(
+    _allow_power_off: bool,
+    _allowlist: bool,
+) -> Result<(SeccompState, bool), LockdownError> {
+    Ok((SeccompState::Unsupported, false))
 }
 
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
@@ -120,6 +154,96 @@ mod rules {
         #[cfg(target_arch = "x86_64")]
         libc::SYS_uselib,
     ];
+
+    /// PID 1 イメージの許可リスト（x86_64、ADR-0085）。
+    ///
+    /// イメージと同じ musl 静的バイナリ（`nix build .#penumbrad`）のブートデモを `strace -f` で 3 回
+    /// 実行し、seccomp の適用後に呼ばれたものを採取した。採取した一覧を変えるときは同じ手順で
+    /// 取り直し、`nix build .#checks.x86_64-linux.boot` で確かめる。
+    #[cfg(target_arch = "x86_64")]
+    const ALLOWED: &[libc::c_long] = &[
+        // ── 採取したもの ──
+        // メモリ（アロケータ・スタック・Wasmtime の線形メモリ）
+        libc::SYS_brk,
+        libc::SYS_mmap,
+        libc::SYS_mprotect,
+        libc::SYS_munmap,
+        libc::SYS_memfd_create,
+        // スレッドと同期（tokio のワーカー。`clone` は `CLONE_THREAD` 付きだけを許す。下の `allowlist`）
+        libc::SYS_futex,
+        libc::SYS_gettid,
+        libc::SYS_prctl,
+        libc::SYS_sched_getaffinity,
+        libc::SYS_sched_yield,
+        libc::SYS_exit,
+        libc::SYS_exit_group,
+        // シグナル（スタックオーバーフロー検出の代替スタック）
+        libc::SYS_rt_sigaction,
+        libc::SYS_rt_sigprocmask,
+        libc::SYS_sigaltstack,
+        // イベントループ
+        libc::SYS_epoll_create1,
+        libc::SYS_epoll_ctl,
+        libc::SYS_epoll_pwait,
+        libc::SYS_eventfd2,
+        // ファイルディスクリプタ（開く可否は Landlock が決める。ここで ENOSYS にすると
+        // 標準ライブラリの EACCES 前提の処理と食い違う）
+        libc::SYS_open,
+        libc::SYS_close,
+        libc::SYS_fcntl,
+        libc::SYS_write,
+        // 乱数（注入されたエントロピー、ADR-0048）
+        libc::SYS_getrandom,
+        // ── PID 1 の終わり（電源オフ、ADR-0046。コマンドは拒否リストが検査する） ──
+        libc::SYS_sync,
+        libc::SYS_reboot,
+        // ── 採取した環境では呼ばれなかったが、同じコードが別の環境で呼ぶもの ──
+        // vDSO が使えないクロックソース（QEMU の TCG など）での時刻取得と待機
+        libc::SYS_clock_gettime,
+        libc::SYS_clock_nanosleep,
+        libc::SYS_nanosleep,
+        // musl の malloc が大きな領域を伸縮・返却するとき
+        libc::SYS_mremap,
+        libc::SYS_madvise,
+        // `open` の代わりに `openat` を使う libc、eventfd の読み出し、シグナルハンドラからの復帰
+        libc::SYS_openat,
+        libc::SYS_read,
+        libc::SYS_rt_sigreturn,
+        // パニック時の abort（自分自身への SIGABRT）
+        libc::SYS_getpid,
+        libc::SYS_tgkill,
+        // glibc のスレッド開始（rseq の登録に失敗すると glibc は異常終了する）と、エラー表示の writev。
+        // イメージは musl だが、許可リストを libc に依存させない
+        libc::SYS_rseq,
+        libc::SYS_set_robust_list,
+        libc::SYS_writev,
+    ];
+
+    /// aarch64 では採取していないので、許可リストはない。
+    #[cfg(not(target_arch = "x86_64"))]
+    const ALLOWED: &[libc::c_long] = &[];
+
+    /// 許可リストのルール集合。採取していないアーキテクチャでは `None`。
+    ///
+    /// 一覧のものは無条件に許可し、`clone` は `CLONE_THREAD` 付き（スレッドの作成）だけを許可する。
+    /// PID 1 のランタイムは子プロセスを作らないので、fork 相当の `clone` は ENOSYS になる。
+    pub(super) fn allowlist() -> Result<Option<Rules>, BackendError> {
+        if ALLOWED.is_empty() {
+            return Ok(None);
+        }
+        let mut rules: Rules = ALLOWED.iter().map(|&nr| (nr, Vec::new())).collect();
+        let thread = to_u64(libc::CLONE_THREAD);
+        rules.insert(
+            libc::SYS_clone,
+            vec![SeccompRule::new(vec![cond(
+                0,
+                SeccompCmpArgLen::Qword,
+                SeccompCmpOp::MaskedEq(thread),
+                thread,
+            )?])?],
+        );
+        Ok(Some(rules))
+    }
 
     /// 新しい名前空間を作る `clone` フラグ。
     const NAMESPACE_CLONE_FLAGS: &[libc::c_int] = &[
