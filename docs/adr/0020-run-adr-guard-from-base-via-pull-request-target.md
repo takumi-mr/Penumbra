@@ -1,6 +1,6 @@
 # ADR-0020: Run ADR Guard from the base branch via `pull_request_target`
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0087](0087-run-adr-guard-on-pull-request-with-base-script.md)
 - **Date:** 2026-11-30
 - **Related:** supersedes ADR-0018, ADR-0000, `.github/workflows/adr-guard.yml`, `.github/scripts/check-adr-immutability.sh`, `.github/CODEOWNERS`
 

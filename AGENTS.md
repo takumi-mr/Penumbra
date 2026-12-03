@@ -155,7 +155,7 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 ### CI / Release Please ワークフロー
 
 - **CI (`.github/workflows/ci.yml`)**: `main` への push および PR 作成時に `Format Check` / `Clippy Lint` / `Test & Build` / `Miri UB Check` の4ジョブを並列実行する。GitHub のブランチ保護でこれらを必須ステータスチェックに設定する。
-- **ADR Guard (`.github/workflows/adr-guard.yml`)**: すべての PR（docs のみの変更を含む）で `ADR Immutability` ジョブを実行し、`Accepted` ADR の改変を拒否する（§7）。これも必須ステータスチェックに設定する。`pull_request_target` で **main 側のワークフローとスクリプトを実行** するため、PR 内でのガード変更はマージ後に初めて有効になる（ADR-0020）。このワークフローに PR 側のコードをビルド・実行するステップを追加してはならない。
+- **ADR Guard (`.github/workflows/adr-guard.yml`)**: すべての PR（docs のみの変更を含む）で `ADR Immutability` ジョブを実行し、`Accepted` ADR の改変を拒否する（§7）。これも必須ステータスチェックに設定する。`pull_request` トリガーで動作しつつ、`BASE_SHA`（`main`）側の `.github/scripts/check-adr-immutability.sh` を `git show` で一時ファイルへ取り出して実行するため、PR 内でのチェックスクリプト変更はマージ後に初めて有効になる（[ADR-0087](docs/adr/0087-run-adr-guard-on-pull-request-with-base-script.md)）。
 - **IPC Codegen (`.github/workflows/ipc-codegen.yml`)**: `penumbra_ipc` の生成物 `src/ipc_capnp.rs` を再生成し、スキーマと食い違えば失敗する（ADR-0054）。スキーマを変えたら `task ipc-codegen` の結果をコミットする。
 - **Release Please (`.github/workflows/release-please.yml`)**: `main` へのマージ時に `release-please-config.json` と `.release-please-manifest.json` に従い、Conventional Commits からバージョン判定・`CHANGELOG.md` 更新・Release PR 作成を自動実行する。
 
@@ -194,7 +194,7 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
   - **Decision**（決定事項）: 何を決めたか（主な却下案とその理由を含む）
   - **Consequences**（影響/結果）: 良い影響・悪い影響・残課題
 - **タイミング**: ADR は、その決定を実装・反映する PR と **同じ PR** に含める。決定のみを先に合意する場合は `docs/` ブランチで `Proposed` として提出する。
-- **不変性（CI で強制）**: `Accepted` の ADR は編集・削除・リネームしない。決定を変更する場合は新しい ADR を作成し、旧 ADR は Status 行のみを `Superseded by ADR-XXXX` または `Deprecated` に更新する。これは CI の `ADR Guard / ADR Immutability` ジョブ（[ADR-0020](docs/adr/0020-run-adr-guard-from-base-via-pull-request-target.md)）で自動検証され、違反する PR はマージできない。
+- **不変性（CI で強制）**: `Accepted` の ADR は編集・削除・リネームしない。決定を変更する場合は新しい ADR を作成し、旧 ADR は Status 行のみを `Superseded by ADR-XXXX` または `Deprecated` に更新する。これは CI の `ADR Guard / ADR Immutability` ジョブ（[ADR-0087](docs/adr/0087-run-adr-guard-on-pull-request-with-base-script.md)）で自動検証され、違反する PR はマージできない。
   - 誤字・リンク切れの修正に限り、PR に **`adr-amend` ラベル** を付けると `Accepted` ADR の本文編集が許可される（警告として記録される）。削除・リネームはラベルがあっても不可。
   - ローカルでは `task adr-check` で同じ検証を実行できる。
 - **設計書との関係**: `architecture_docs_part*.md` は目標設計の記述、ADR は個々の判断とその理由・設計書からの逸脱の記録とする。ADR が設計書と食い違う場合は、設計書の更新も同じ PR で行う。
