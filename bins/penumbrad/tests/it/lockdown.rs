@@ -110,3 +110,41 @@ fn mcp_stdio_serves_requests_under_strict_lockdown() {
         "{stdout}"
     );
 }
+
+/// 承認コンソールのアドレスにポートがなければ、封鎖を組み立てる前に起動を拒否する（ADR-0084）。
+#[test]
+#[cfg_attr(miri, ignore = "spawns the penumbrad binary")]
+fn an_approval_address_without_a_port_is_rejected_before_startup() {
+    let out = penumbrad(&["--mcp-stdio", "--approval-addr", "localhost"], "");
+    let stderr = text(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        stderr.contains("--approval-addr: 'localhost' has no port"),
+        "{stderr}"
+    );
+}
+
+/// 封鎖の報告にネットワークの Landlock（ABI v4）の状態が入り、指定したポートでは承認コンソールが
+/// 待ち受けられる（ADR-0084）。
+#[cfg(target_os = "linux")]
+#[test]
+#[cfg_attr(miri, ignore = "spawns the penumbrad binary")]
+fn the_approval_console_binds_its_allowed_port_under_lockdown() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .expect("probe a free port")
+        .port();
+    let addr = format!("127.0.0.1:{port}");
+    let request = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        "\n"
+    );
+    let out = penumbrad(&["--mcp-stdio", "--approval-addr", &addr], request);
+    let stderr = text(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("landlock_net="), "{stderr}");
+    assert!(
+        stderr.contains(&format!("Approval Console listening on {addr}")),
+        "{stderr}"
+    );
+}

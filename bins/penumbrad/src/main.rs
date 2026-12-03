@@ -139,6 +139,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 policy
             }
         };
+        // TCP は承認コンソールのポートだけを許可する（Landlock ABI v4、ADR-0084）
+        let (tcp_bind, tcp_connect) = tcp_ports(&args, is_mcp_stdio || sync_setup.is_some())
+            .unwrap_or_else(|e| init::fatal(e));
+        let policy = |mode| {
+            let mut policy = policy(mode);
+            policy.tcp_bind_ports.clone_from(&tcp_bind);
+            policy.tcp_connect_ports.clone_from(&tcp_connect);
+            policy
+        };
         if let Err(e) = lockdown_mode(&args).and_then(|mode| apply_lockdown(&policy(mode))) {
             init::fatal(e);
         }
@@ -162,11 +171,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(setup) = sync_setup {
             let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
             let approval_addr =
-                arg_value(&args, "--approval-addr").unwrap_or_else(|| "127.0.0.1:0".to_string());
+                arg_value(&args, "--approval-addr").unwrap_or_else(|| DEFAULT_APPROVAL_ADDR.into());
             run_sync(setup, user_id, approval_addr, signer).await
         } else if is_mcp_stdio {
             let approval_addr =
-                arg_value(&args, "--approval-addr").unwrap_or_else(|| "127.0.0.1:0".to_string());
+                arg_value(&args, "--approval-addr").unwrap_or_else(|| DEFAULT_APPROVAL_ADDR.into());
             let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
             run_mcp_stdio(approval_addr, user_id, signer).await
         } else if let Some(addr) = arg_value(&args, "--approve-console") {
@@ -248,6 +257,35 @@ pub(crate) fn arg_value(args: &[String], flag: &str) -> Option<String> {
 
 /// `--no-lockdown` / `--lockdown=<off|best-effort|strict>` / `--lockdown <mode>` を解釈する。
 /// 指定がなければ `best-effort`（ADR-0040）。
+/// 承認コンソールの既定の待ち受けアドレス（ループバックの一時ポート）。
+const DEFAULT_APPROVAL_ADDR: &str = "127.0.0.1:0";
+
+/// 封鎖後に使う TCP のポート：`(bind, connect)`（ADR-0084）。
+///
+/// - `--mcp-stdio` と同期モードは承認コンソールを `--approval-addr` で待ち受ける（既定は一時ポート `0`）。
+/// - `--approve-console <addr>` はそのポートへ接続する。
+///
+/// それ以外のモードは TCP を使わないので、どちらも空（すべて拒否）。同期の QUIC は UDP なので
+/// Landlock の対象外。
+fn tcp_ports(args: &[String], serves_console: bool) -> Result<(Vec<u16>, Vec<u16>), String> {
+    if serves_console {
+        let addr =
+            arg_value(args, "--approval-addr").unwrap_or_else(|| DEFAULT_APPROVAL_ADDR.into());
+        return Ok((vec![port_of(&addr, "--approval-addr")?], Vec::new()));
+    }
+    if let Some(addr) = arg_value(args, "--approve-console") {
+        return Ok((Vec::new(), vec![port_of(&addr, "--approve-console")?]));
+    }
+    Ok((Vec::new(), Vec::new()))
+}
+
+/// `host:port` / `[v6]:port` のポート。
+fn port_of(addr: &str, flag: &str) -> Result<u16, String> {
+    addr.rsplit_once(':')
+        .and_then(|(_, port)| port.parse().ok())
+        .ok_or_else(|| format!("{flag}: '{addr}' has no port"))
+}
+
 fn lockdown_mode(args: &[String]) -> Result<LockdownMode, LockdownError> {
     if args.iter().any(|a| a == "--no-lockdown") {
         return Ok(LockdownMode::Off);

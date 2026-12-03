@@ -5,7 +5,8 @@
 //! the guest ABI, and restarts the VM. Every change reaches the host as its own checked call and
 //! lands in a `ShadowBranch`; the agent holds no capability, only a connection.
 //!
-//! The tool is the first argument after `--` on the kernel command line. These are small tools
+//! The tools are the arguments after `--` on the kernel command line, run in turn; before each one
+//! the working copy is synced, reading only what changed on the host. These are small tools
 //! for exercising the path end to end; real tools are ordinary programs run between a pull and a
 //! push.
 

@@ -137,6 +137,7 @@
         for marker in \
           "mode=strict" \
           "seccomp=Enforced" \
+          "landlock_net=FullyEnforced" \
           "seccomp_allowlist=true" \
           "[7] Approval without a device signature is refused" \
           "[8] Async Effect" \

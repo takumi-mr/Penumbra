@@ -3,6 +3,9 @@
 //! - **Landlock**: `LockdownPolicy` で許可したパス以外へのファイルシステムアクセスを全面禁止する。
 //!   ヘッドレスのランタイム（ストア・MCP・Wasm・承認コンソール）は起動後にファイルを使わないため、
 //!   既定では許可パスなし（＝ファイルアクセス全面禁止）で適用する。
+//! - **Landlock（ネットワーク、ABI v4 / Linux 6.7 以降）**: `LockdownPolicy` で許可したポート以外への
+//!   TCP の bind と connect を禁止する（ADR-0084）。UDP（QUIC）は Landlock の対象外。
+//!   ファイルシステムとは別のルールセットで適用し、結果を `LockdownReport::landlock_net` で報告する。
 //! - **seccomp-bpf**: 権限昇格・サンドボックス脱出・カーネル改変に使われるシステムコールを
 //!   拒否リストで `EPERM` にする。PID 1 イメージでは、それに加えて許可リスト（そのイメージで採取した
 //!   システムコールだけを通し、ほかは `ENOSYS`）を重ねる（`LockdownPolicy::syscall_allowlist`、ADR-0085）。
@@ -75,6 +78,11 @@ pub struct LockdownPolicy {
     pub read_only_paths: Vec<PathBuf>,
     /// 読み書き（作成・削除・切り詰めを含む）を許可するパス。実行は許可しない。
     pub read_write_paths: Vec<PathBuf>,
+    /// TCP で bind してよいポート（Landlock ABI v4）。空なら TCP の bind はすべて拒否する。
+    /// `0` を入れると、カーネルが選ぶ一時ポートへの bind を許す。
+    pub tcp_bind_ports: Vec<u16>,
+    /// TCP で connect してよい宛先ポート（Landlock ABI v4）。空なら TCP の connect はすべて拒否する。
+    pub tcp_connect_ports: Vec<u16>,
     /// 電源オフ（`reboot(LINUX_REBOOT_CMD_POWER_OFF)`）だけを許す。PID 1 として動き、
     /// 処理の終わりにマシンを止める必要があるときに使う（ADR-0046）。再起動や kexec は拒否のまま。
     pub allow_power_off: bool,
@@ -92,6 +100,20 @@ impl LockdownPolicy {
             mode,
             ..Self::default()
         }
+    }
+
+    /// TCP の bind を `port` に限って許可したポリシーを返す（`0` は一時ポート）。
+    #[must_use]
+    pub fn with_tcp_bind(mut self, port: u16) -> Self {
+        self.tcp_bind_ports.push(port);
+        self
+    }
+
+    /// TCP の connect を宛先ポート `port` に限って許可したポリシーを返す。
+    #[must_use]
+    pub fn with_tcp_connect(mut self, port: u16) -> Self {
+        self.tcp_connect_ports.push(port);
+        self
     }
 
     /// 電源オフを許可したポリシーを返す（PID 1 用、ADR-0046）。
@@ -144,6 +166,8 @@ impl LockdownPolicy {
                 "/run/udev",
             ]),
             read_write_paths: paths(&["/dev/dri", "/dev/input"]),
+            tcp_bind_ports: Vec::new(),
+            tcp_connect_ports: Vec::new(),
             allow_power_off: false,
             syscall_allowlist: false,
         }
@@ -180,17 +204,23 @@ pub enum SeccompState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LockdownReport {
     pub mode: LockdownMode,
+    /// ファイルシステムの Landlock ルールセット。
     pub landlock: LandlockState,
+    /// ネットワーク（TCP の bind / connect）の Landlock ルールセット。ABI v4 未満のカーネルでは
+    /// `NotEnforced`。
+    pub landlock_net: LandlockState,
     pub seccomp: SeccompState,
     /// seccomp の許可リスト（ADR-0085）を適用したか。
     pub seccomp_allowlist: bool,
 }
 
 impl LockdownReport {
-    /// Landlock と seccomp の両方が完全に適用されていれば `true`。
+    /// Landlock（ファイルシステムとネットワーク）と seccomp がすべて完全に適用されていれば `true`。
     #[must_use]
     pub fn is_fully_enforced(&self) -> bool {
-        self.landlock == LandlockState::FullyEnforced && self.seccomp == SeccompState::Enforced
+        self.landlock == LandlockState::FullyEnforced
+            && self.landlock_net == LandlockState::FullyEnforced
+            && self.seccomp == SeccompState::Enforced
     }
 }
 
@@ -198,8 +228,8 @@ impl fmt::Display for LockdownReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "mode={}, landlock={:?}, seccomp={:?}, seccomp_allowlist={}",
-            self.mode, self.landlock, self.seccomp, self.seccomp_allowlist
+            "mode={}, landlock={:?}, landlock_net={:?}, seccomp={:?}, seccomp_allowlist={}",
+            self.mode, self.landlock, self.landlock_net, self.seccomp, self.seccomp_allowlist
         )
     }
 }
@@ -230,6 +260,7 @@ pub fn apply(policy: &LockdownPolicy) -> Result<LockdownReport, LockdownError> {
         return Ok(LockdownReport {
             mode: LockdownMode::Off,
             landlock: LandlockState::Disabled,
+            landlock_net: LandlockState::Disabled,
             seccomp: SeccompState::Disabled,
             seccomp_allowlist: false,
         });
@@ -246,6 +277,7 @@ pub fn apply(policy: &LockdownPolicy) -> Result<LockdownReport, LockdownError> {
 
 /// `Strict` の合格条件。Landlock は ABI v3 のファイルシステム制御を必須要件として
 /// 要求するため、`PartiallyEnforced`（v4 以降の追加制御が未対応）も合格とする。
+/// ネットワークの制限（ABI v4、Linux 6.7 以降）は必須にしない（ADR-0084）。
 fn strict_satisfied(report: LockdownReport) -> bool {
     matches!(
         report.landlock,
@@ -264,6 +296,7 @@ fn apply_platform(policy: &LockdownPolicy) -> Result<LockdownReport, LockdownErr
     Ok(LockdownReport {
         mode: policy.mode,
         landlock: LandlockState::Unsupported,
+        landlock_net: LandlockState::Unsupported,
         seccomp: SeccompState::Unsupported,
         seccomp_allowlist: false,
     })

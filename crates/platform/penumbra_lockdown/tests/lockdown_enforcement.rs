@@ -59,6 +59,7 @@ mod linux {
             "syscall_allowlist_runs_the_runtime_and_refuses_the_rest",
             syscall_allowlist_runs_the_runtime_and_refuses_the_rest,
         ),
+        ("tcp_follows_the_policy_ports", tcp_follows_the_policy_ports),
     ];
 
     pub(super) fn main() {
@@ -152,6 +153,26 @@ mod linux {
         assert_eq!(report.seccomp, SeccompState::Enforced, "{report}");
     }
 
+    /// いま空いているループバックのポート（封鎖前に調べる）。
+    fn free_port() -> u16 {
+        TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .expect("probe a free port")
+            .port()
+    }
+
+    /// Landlock のネットワーク制御（ABI v4）は Linux 6.7 以降。封鎖前に `/proc` から調べる。
+    fn kernel_has_landlock_net() -> bool {
+        let release =
+            std::fs::read_to_string("/proc/sys/kernel/osrelease").expect("kernel release");
+        let mut parts = release
+            .trim()
+            .split(['.', '-'])
+            .map(|p| p.parse::<u32>().unwrap_or(0));
+        let version = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+        version >= (6, 7)
+    }
+
     // ─── シナリオ ──────────────────────────────────────────────────────────
 
     fn deny_all_policy_blocks_filesystem(dir: &Path) {
@@ -211,16 +232,19 @@ mod linux {
     }
 
     fn threads_and_allowed_sockets_still_work(_dir: &Path) {
-        apply_ok(&LockdownPolicy::deny_all_filesystem(
-            LockdownMode::BestEffort,
-        ));
+        let port = free_port();
+        apply_ok(
+            &LockdownPolicy::deny_all_filesystem(LockdownMode::BestEffort)
+                .with_tcp_bind(port)
+                .with_tcp_connect(port),
+        );
 
         // clone3 は ENOSYS → libc が clone へフォールバックしてスレッドを作れる
         let handle = std::thread::spawn(|| 21 * 2);
         assert_eq!(handle.join().expect("thread"), 42);
 
-        // ループバック TCP と UNIX ソケットは使える（MCP 承認コンソールが使う）
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        // 許可したポートのループバック TCP と UNIX ソケットは使える（MCP 承認コンソールが使う）
+        let listener = TcpListener::bind(("127.0.0.1", port)).expect("bind loopback");
         let addr = listener.local_addr().expect("local addr");
         let _client = std::net::TcpStream::connect(addr).expect("connect loopback");
         let _accepted = listener.accept().expect("accept");
@@ -323,5 +347,54 @@ mod linux {
             .status()
             .expect_err("no process can be started");
         assert_eq!(err.raw_os_error(), enosys, "{err}");
+    }
+
+    fn tcp_follows_the_policy_ports(_dir: &Path) {
+        let has_net = kernel_has_landlock_net();
+        let allowed = free_port();
+        // 封鎖前に開いた待ち受けは封鎖後も残る。ここへの connect は許可しない
+        let other = TcpListener::bind("127.0.0.1:0").expect("bind before lockdown");
+        let other_addr = other.local_addr().expect("local addr");
+
+        let report = apply(
+            &LockdownPolicy::deny_all_filesystem(LockdownMode::BestEffort)
+                .with_tcp_bind(allowed)
+                .with_tcp_connect(allowed),
+        )
+        .expect("apply lockdown");
+        if !has_net {
+            assert_eq!(report.landlock_net, LandlockState::NotEnforced, "{report}");
+            println!("network rules need Linux 6.7+; only the report was checked");
+            return;
+        }
+        assert_eq!(
+            report.landlock_net,
+            LandlockState::FullyEnforced,
+            "{report}"
+        );
+
+        // 許可したポートでは bind も connect もできる
+        let listener = TcpListener::bind(("127.0.0.1", allowed)).expect("bind the allowed port");
+        let _client =
+            std::net::TcpStream::connect(("127.0.0.1", allowed)).expect("connect the allowed port");
+        let _accepted = listener.accept().expect("accept");
+
+        // それ以外のポートへの bind（一時ポートを含む）と connect は拒否される
+        assert_denied(TcpListener::bind("127.0.0.1:0"), "bind an ephemeral port");
+        assert_denied(
+            TcpListener::bind(("127.0.0.1", free_port_after_lockdown(allowed))),
+            "bind another port",
+        );
+        assert_denied(
+            std::net::TcpStream::connect(other_addr),
+            "connect another port",
+        );
+        // UNIX ソケットは対象外
+        UnixStream::pair().expect("unix socket pair");
+    }
+
+    /// 封鎖後は一時ポートを bind できないので、許可したポートの隣を使う（使用中でも拒否が先に来る）。
+    fn free_port_after_lockdown(allowed: u16) -> u16 {
+        allowed.checked_add(1).unwrap_or(allowed - 1)
     }
 }

@@ -31,6 +31,8 @@ fn default_policy_allows_no_paths() {
             mode: LockdownMode::Strict,
             read_only_paths: Vec::new(),
             read_write_paths: Vec::new(),
+            tcp_bind_ports: Vec::new(),
+            tcp_connect_ports: Vec::new(),
             allow_power_off: false,
             syscall_allowlist: false,
         }
@@ -118,6 +120,7 @@ fn off_mode_reports_disabled() {
         LockdownReport {
             mode: LockdownMode::Off,
             landlock: LandlockState::Disabled,
+            landlock_net: LandlockState::Disabled,
             seccomp: SeccompState::Disabled,
             seccomp_allowlist: false,
         }
@@ -130,12 +133,35 @@ fn fully_enforced_requires_both_layers() {
     let mut report = LockdownReport {
         mode: LockdownMode::BestEffort,
         landlock: LandlockState::FullyEnforced,
+        landlock_net: LandlockState::FullyEnforced,
         seccomp: SeccompState::Enforced,
         seccomp_allowlist: false,
     };
     assert!(report.is_fully_enforced());
     report.landlock = LandlockState::PartiallyEnforced;
     assert!(!report.is_fully_enforced());
+    report.landlock = LandlockState::FullyEnforced;
+    report.landlock_net = LandlockState::NotEnforced;
+    assert!(
+        !report.is_fully_enforced(),
+        "a kernel without network rules is not fully enforced"
+    );
+}
+
+#[test]
+fn tcp_is_denied_by_default_and_ports_are_opt_in() {
+    for policy in [
+        LockdownPolicy::deny_all_filesystem(LockdownMode::Strict),
+        LockdownPolicy::display_session(LockdownMode::Strict),
+    ] {
+        assert!(policy.tcp_bind_ports.is_empty() && policy.tcp_connect_ports.is_empty());
+    }
+    let console = LockdownPolicy::deny_all_filesystem(LockdownMode::BestEffort)
+        .with_tcp_bind(0)
+        .with_tcp_connect(7000)
+        .with_tcp_connect(7001);
+    assert_eq!(console.tcp_bind_ports, [0]);
+    assert_eq!(console.tcp_connect_ports, [7000, 7001]);
 }
 
 #[cfg(not(target_os = "linux"))]
