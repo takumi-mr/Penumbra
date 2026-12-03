@@ -527,3 +527,85 @@ async fn supervisor_agent_and_human_attested_approvals_record_typed_provenance_a
     primary.shutdown().await;
     replica.shutdown().await;
 }
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires the tokio runtime")]
+async fn an_agent_then_human_approval_records_both_approvals_in_order() {
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
+    let (store, _) = OsCoreStore::<VfsDomain>::spawn_with_config(
+        auth.clone(),
+        1,
+        64,
+        StoreConfig {
+            // Every branch with any risk needs the supervisor and then a human.
+            acceptance_policy: penumbra_core::approval::AcceptancePolicy {
+                agent_only_max_risk: 0,
+                ..penumbra_core::approval::AcceptancePolicy::default()
+            },
+            ..StoreConfig::default()
+        },
+    );
+    let worker = auth.approve_manifest(&CapabilityManifest {
+        task_name: "vfs worker".to_string(),
+        justification: "write vfs".to_string(),
+        requested_subject: "vfs-worker".to_string(),
+        requested_actions: ["*"].into_iter().map(String::from).collect(),
+        resource_prefix: "/vfs".to_string(),
+        max_side_effect: SideEffectLevel::Reversible,
+        ttl_ms: 60_000,
+        max_effect_budget: 20,
+    });
+    let supervisor = auth.approve_manifest(&CapabilityManifest {
+        task_name: "vfs supervisor".to_string(),
+        justification: "review vfs edits".to_string(),
+        requested_subject: "vfs-supervisor".to_string(),
+        requested_actions: [ACTION_APPROVE_BRANCH.to_string()].into_iter().collect(),
+        resource_prefix: "/vfs".to_string(),
+        max_side_effect: SideEffectLevel::Reversible,
+        ttl_ms: 60_000,
+        max_effect_budget: 10,
+    });
+
+    let out = store
+        .dispatch_agent("vfs-worker", worker, None, write("pair.txt", "x", None))
+        .await
+        .expect("worker write");
+    let branch = branch_of(&out);
+    let eval = PolicyEvaluationRecord {
+        policy_id: "vfs-review".to_string(),
+        policy_version: "1.0.0".to_string(),
+        inputs_digest: store
+            .snapshot()
+            .shadow_branches
+            .get(&branch)
+            .expect("branch")
+            .evaluation_digest()
+            .expect("digest"),
+        verdict: PolicyVerdict::Approve,
+        rationale: "safe text file".to_string(),
+    };
+
+    let first = store
+        .approve_branch_as_agent("vfs-supervisor", supervisor.clone(), branch, None, eval)
+        .await
+        .expect("supervisor approval");
+    assert!(matches!(first, DispatchOutcome::ApprovalRecorded { .. }));
+    assert!(store.snapshot().main_state.history.is_empty());
+
+    store
+        .approve_branch("alice", branch, None)
+        .await
+        .expect("human approval");
+    let snap = store.snapshot();
+    let head = snap.main_state.history.head_commit().expect("head");
+    assert_eq!(head.approver.as_deref(), Some("alice"));
+    let approvals = &head.provenance.approvals;
+    assert_eq!(approvals.len(), 2);
+    assert_eq!(approvals[0].approver_kind, ApproverKind::Agent);
+    assert_eq!(approvals[0].approver_token_id, Some(supervisor.id));
+    assert_eq!(approvals[1].approver_kind, ApproverKind::Human);
+    assert_eq!(approvals[1].approver_id, "alice");
+}

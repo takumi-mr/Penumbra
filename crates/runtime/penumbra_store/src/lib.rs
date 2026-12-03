@@ -10,7 +10,8 @@ pub mod saga;
 pub mod workers;
 
 pub use penumbra_core::approval::{
-    ApprovalProof, ApprovalRecord, ApproverKind, PolicyEvaluationRecord, PolicyVerdict,
+    AcceptancePolicy, ApprovalLimits, ApprovalProof, ApprovalRecord, ApprovalRequirement,
+    ApproverKind, LimitBreach, PolicyEvaluationRecord, PolicyVerdict,
 };
 pub use saga::{CommitStepOutcome, SagaCoordinator, SagaParticipant, StagedStepOutcome};
 
@@ -651,6 +652,40 @@ pub struct StoreConfig {
     pub approval_devices: DeviceRegistry,
     /// プライマリ（既定）か読み取り専用レプリカか（ADR-0044）。
     pub role: StoreRole,
+    /// 誰の承認でブランチをコミットできるかの受け付け方針（ADR-0088）。
+    pub acceptance_policy: AcceptancePolicy,
+}
+
+/// 監視エージェントが最初に承認した記録。人間の承認を待つ間、ストアが保持する（ADR-0088）。
+#[derive(Debug, Clone)]
+struct CoApproval {
+    /// エージェントが評価した時点のブランチ状態。変わっていれば無効。
+    inputs_digest: [u8; 32],
+    record: ApprovalRecord,
+}
+
+/// 承認者トークンごとの承認回数と時刻（承認の回数・頻度の上限に使う）。
+#[derive(Debug, Clone, Default)]
+struct ApprovalUsage {
+    total: u32,
+    recent_ms: VecDeque<u64>,
+}
+
+/// 受け付けた承認が消費するもの。承認が確定してから課金する。
+#[derive(Debug, Clone, Copy)]
+struct AgentCharge {
+    token_id: Uuid,
+    next_budget: u32,
+    inputs_digest: [u8; 32],
+}
+
+/// `verify_approval_proof` の結果。
+struct VerifiedApproval {
+    /// 来歴に残す承認記録（承認した順）。
+    records: Vec<ApprovalRecord>,
+    charge: Option<AgentCharge>,
+    /// 受け付け方針が人間の承認も要するため、まだコミットしない。
+    awaiting_human: bool,
 }
 
 /// 第3層 OSコアランタイムの中核：単一イベントループによる決定論的状態管理ストア。
@@ -676,6 +711,12 @@ pub struct OsCoreStore<D: EffectExecutor> {
     approval_devices: DeviceRegistry,
     /// 承認待ちブランチごとに発行した challenge の nonce。
     approval_nonces: HashMap<BranchId, Uuid>,
+    /// 誰の承認でコミットできるかの受け付け方針（ADR-0088）。
+    acceptance_policy: AcceptancePolicy,
+    /// 人間の承認を待っているエージェントの承認。
+    co_approvals: HashMap<BranchId, CoApproval>,
+    /// 承認者トークンごとの承認回数・時刻。
+    approval_usage: HashMap<Uuid, ApprovalUsage>,
     /// プライマリかレプリカか。
     role: StoreRole,
     /// Main 変更ログの配信チャネル（ADR-0044）。
@@ -763,6 +804,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             risk_policy,
             approval_devices,
             role,
+            acceptance_policy,
         } = config;
         let (replication_tx, _) = broadcast::channel(1024);
         let (tx, rx) = mpsc::channel(queue_capacity.max(64));
@@ -807,6 +849,9 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             risk_policy,
             approval_devices,
             approval_nonces: HashMap::new(),
+            acceptance_policy,
+            co_approvals: HashMap::new(),
+            approval_usage: HashMap::new(),
             role,
             replication_tx,
             backlog,
@@ -1497,7 +1542,11 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         &self,
         branch: &ShadowBranch<D>,
         proof: &ApprovalProof,
-    ) -> Result<(ApprovalRecord, Option<(Uuid, u32)>), StoreError> {
+    ) -> Result<VerifiedApproval, StoreError> {
+        let risk_score = branch_effective_risk_score(branch, &self.risk_policy);
+        let requirement = self
+            .acceptance_policy
+            .requirement(risk_score, branch.pending_effect.is_some());
         match proof {
             ApprovalProof::Human {
                 user_id,
@@ -1508,17 +1557,47 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                         "human approver user_id must not be empty".to_string(),
                     ));
                 }
+                // 人間であっても、ブランチを作ったエージェント本人としては承認できない
+                if *user_id == branch.agent_id {
+                    return Err(StoreError::ApprovalProofRejected(
+                        "self-approval is not permitted".to_string(),
+                    ));
+                }
+                let mut records = Vec::new();
+                if requirement == ApprovalRequirement::AgentThenHuman {
+                    let co = self
+                        .co_approvals
+                        .get(&branch.branch_id)
+                        .ok_or(StoreError::AgentApprovalRequired(branch.branch_id))?;
+                    let current = branch
+                        .evaluation_digest()
+                        .map_err(StoreError::ApprovalProofRejected)?;
+                    if co.inputs_digest != current {
+                        return Err(StoreError::ApprovalProofRejected(
+                            "the supervisor's approval is stale: the branch changed after it was given"
+                                .to_string(),
+                        ));
+                    }
+                    if co.record.approver_id == *user_id {
+                        return Err(StoreError::ApprovalProofRejected(
+                            "one principal cannot give both approvals".to_string(),
+                        ));
+                    }
+                    records.push(co.record.clone());
+                }
                 if branch.pending_effect.is_some() || attestation.is_some() {
                     self.verify_attestation(user_id, branch, attestation.as_ref())?;
                 }
-                Ok((
-                    ApprovalRecord::from_human(
-                        user_id.clone(),
-                        attestation.as_ref(),
-                        branch.escalation.is_some(),
-                    ),
-                    None,
-                ))
+                records.push(ApprovalRecord::from_human(
+                    user_id.clone(),
+                    attestation.as_ref(),
+                    branch.escalation.is_some(),
+                ));
+                Ok(VerifiedApproval {
+                    records,
+                    charge: None,
+                    awaiting_human: false,
+                })
             }
             ApprovalProof::Agent {
                 agent_id,
@@ -1530,12 +1609,16 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                         "agent approver id must not be empty".to_string(),
                     ));
                 }
-                // 不変条件 4: Irreversible 操作を含むブランチはエージェントだけでは承認できない
-                if branch.pending_effect.is_some() {
+                // 不変条件 4: Irreversible 操作を含むブランチはエージェントだけでは承認できない。
+                // 受け付け方針が人間だけを求めるブランチも同様に断る。
+                if requirement == ApprovalRequirement::HumanOnly {
                     return Err(StoreError::HumanApprovalRequired);
                 }
                 // 自己承認の拒否: 作業エージェント本人または同一トークンによる承認を禁止する
-                if *agent_id == branch.agent_id || Some(token.id) == branch.provenance.token_id {
+                if *agent_id == branch.agent_id
+                    || token.subject == branch.agent_id
+                    || Some(token.id) == branch.provenance.token_id
+                {
                     return Err(StoreError::ApprovalProofRejected(
                         "self-approval is not permitted".to_string(),
                     ));
@@ -1581,15 +1664,15 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                         ));
                     }
                 }
-                let score = branch_effective_risk_score(branch, &self.risk_policy);
-                if score > grant.max_risk_score {
+                if risk_score > grant.max_risk_score {
                     return Err(StoreError::CapabilityDenied(
                         CapabilityError::RiskScoreExceeded {
-                            score,
+                            score: risk_score,
                             max: grant.max_risk_score,
                         },
                     ));
                 }
+                self.check_approval_limits(token.id, now_ms)?;
 
                 policy_evaluation
                     .validate()
@@ -1610,16 +1693,67 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                     ));
                 }
 
-                Ok((
-                    ApprovalRecord::from_agent(
+                let awaiting_human = requirement == ApprovalRequirement::AgentThenHuman;
+                if awaiting_human
+                    && self
+                        .co_approvals
+                        .get(&branch.branch_id)
+                        .is_some_and(|co| co.inputs_digest == expected_digest)
+                {
+                    return Err(StoreError::ApprovalProofRejected(
+                        "a supervisor approval is already recorded for this branch".to_string(),
+                    ));
+                }
+                Ok(VerifiedApproval {
+                    records: vec![ApprovalRecord::from_agent(
                         agent_id.clone(),
                         token,
                         policy_evaluation.clone(),
                         branch.escalation.is_some(),
-                    ),
-                    Some((token.id, used_budget.saturating_add(1))),
-                ))
+                    )],
+                    charge: Some(AgentCharge {
+                        token_id: token.id,
+                        next_budget: used_budget.saturating_add(1),
+                        inputs_digest: expected_digest,
+                    }),
+                    awaiting_human,
+                })
             }
+        }
+    }
+
+    /// 承認者トークンの承認回数・頻度が方針の上限に達していないか確かめる（ADR-0088）。
+    fn check_approval_limits(&self, token_id: Uuid, now_ms: u64) -> Result<(), StoreError> {
+        let empty = ApprovalUsage::default();
+        let usage = self.approval_usage.get(&token_id).unwrap_or(&empty);
+        let recent: Vec<u64> = usage.recent_ms.iter().copied().collect();
+        self.acceptance_policy
+            .limits
+            .check(usage.total, &recent, now_ms)
+            .map_err(|breach| StoreError::ApprovalLimitExceeded {
+                token_id,
+                reason: match breach {
+                    LimitBreach::Total { max } => format!("at most {max} approvals per token"),
+                    LimitBreach::Window { max, window_ms } => {
+                        format!("at most {max} approvals per {window_ms} ms")
+                    }
+                },
+            })
+    }
+
+    /// 受け付けた承認の消費（トークン予算と承認回数・時刻）を記録する。
+    fn charge_approval(&mut self, charge: &AgentCharge) {
+        let now_ms = self.env.now_ms();
+        self.token_budget_used
+            .insert(charge.token_id, charge.next_budget);
+        let window_ms = self.acceptance_policy.limits.window_ms;
+        let usage = self.approval_usage.entry(charge.token_id).or_default();
+        usage.total = usage.total.saturating_add(1);
+        usage.recent_ms.push_back(now_ms);
+        // 窓より古い時刻は数える必要がないので捨てる
+        let since = now_ms.saturating_sub(window_ms);
+        while usage.recent_ms.front().is_some_and(|&t| t <= since) {
+            usage.recent_ms.pop_front();
         }
     }
 
@@ -1645,7 +1779,32 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             }
         }
 
-        let (approval_record, budget_charge) = self.verify_approval_proof(&branch, proof)?;
+        let verified = self.verify_approval_proof(&branch, proof)?;
+
+        // 受け付け方針が人間の承認も要するときは、エージェントの承認を記録して待つ
+        if verified.awaiting_human {
+            let charge = verified
+                .charge
+                .expect("an awaiting approval always comes from an agent proof");
+            let record = verified
+                .records
+                .into_iter()
+                .next()
+                .expect("an agent proof yields one approval record");
+            self.charge_approval(&charge);
+            self.co_approvals.insert(
+                branch_id,
+                CoApproval {
+                    inputs_digest: charge.inputs_digest,
+                    record,
+                },
+            );
+            info!(branch = ?branch_id, "supervisor approval recorded; awaiting a human approval");
+            return Ok(DispatchOutcome::ApprovalRecorded {
+                branch_id,
+                awaiting: ApproverKind::Human,
+            });
+        }
 
         // 承認直前の最終 guard 検証（TOCTOU 対策）
         if let Some(pending) = &branch.pending_effect {
@@ -1668,8 +1827,8 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             )?;
         }
 
-        if let Some((tok_id, next_used)) = budget_charge {
-            self.token_budget_used.insert(tok_id, next_used);
+        if let Some(charge) = &verified.charge {
+            self.charge_approval(charge);
         }
         let approver_label = proof.commit_approver_label();
 
@@ -1696,7 +1855,9 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         // 起点エージェント・Capability・承認証明レコード・承認署名のダイジェストを記録する。
         if D::SUPPORTS_HISTORY {
             let mut provenance = branch.provenance.clone();
-            provenance.record_approval(approval_record, approver_label.clone());
+            for record in verified.records {
+                provenance.record_approval(record, approver_label.clone());
+            }
             self.hlc.tick(self.env.now_ms());
             let meta = CommitMeta {
                 hlc: self.hlc,
@@ -1716,6 +1877,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
 
         self.shadow_branches.remove(&branch_id);
         self.approval_nonces.remove(&branch_id);
+        self.co_approvals.remove(&branch_id);
 
         let dispatched_effect = branch
             .pending_effect
@@ -1752,6 +1914,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         self.ensure_primary()?;
         let removed = self.shadow_branches.remove(&branch_id);
         self.approval_nonces.remove(&branch_id);
+        self.co_approvals.remove(&branch_id);
         if removed.is_none() {
             return Err(StoreError::BranchNotFound(branch_id));
         }
@@ -1970,6 +2133,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                 );
                 self.shadow_branches.remove(&bid);
                 self.approval_nonces.remove(&bid);
+                self.co_approvals.remove(&bid);
                 let _ = self.events_tx.send(StoreEvent::BranchConflicted {
                     branch_id: bid,
                     agent_id: branch.agent_id,
