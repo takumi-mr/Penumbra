@@ -246,4 +246,19 @@ pub trait StateDomain: Send + Sync + 'static {
     ) -> Result<Self::State, String> {
         Err("history restore is not supported by this domain".to_string())
     }
+
+    /// 履歴の head コミットの ID（16 進）。既定は `None`（履歴を持たないドメイン）。
+    ///
+    /// ストアは承認の前後で比べ、承認がコミットを封印したかを判定に使う（ADR-0089）。
+    fn history_head(_state: &Self::State) -> Option<String> {
+        None
+    }
+
+    /// ブランチの承認・却下を判定台帳へ追記する（`feat/approval-ledger`、ADR-0089）。
+    ///
+    /// コミットはツリーが変わったときだけ封印される（ADR-0082）ため、承認と却下の記録は
+    /// 台帳に別に残す。既定は状態をそのまま返す（履歴を持たないドメインは記録しない）。
+    fn record_decision(state: &Self::State, _entry: &crate::ledger::DecisionEntry) -> Self::State {
+        state.clone()
+    }
 }
