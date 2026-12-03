@@ -10,6 +10,7 @@ license.workspace = true
 penumbra_capability = { path = "../../core/penumbra_capability" }
 penumbra_core = { path = "../../core/penumbra_core" }
 penumbra_store = { path = "../../runtime/penumbra_store" }
+penumbra_git = { path = "../../git/penumbra_git" }
 os_ui_macros = { path = "../../os_ui_macros" }
 tokio.workspace = true
 tokio-util.workspace = true

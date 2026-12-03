@@ -164,8 +164,10 @@
 
 - [x] `feat/vfs-merkle-tree`: VFS をバイナリ対応の Merkle ツリー（バイト列の blob・名前で引くディレクトリのツリー、変わらない部分木は共有）にする。パス単位の API とマージ規則はそのまま。内部の ID は SHA-256（[ADR-0079](docs/adr/0079-binary-safe-vfs-merkle-tree.md)）
 - [x] `feat/vfs-history`: Main のコミット DAG（親・ルートツリー・HLC・起点・承認者・来歴のダイジェスト）。承認されたブランチのマージでコミットを作り、人間の直接編集は作業中の状態として溜めて明示的なコミット操作で確定。巻き戻しは過去のツリーを復元する新しいコミット（履歴は書き換えない）。複製・圧縮・GC と `feat/merkle-hlc-sync` との統合
-- [ ] `feat/git-export`: Git 形式のオブジェクトと SHA-1 の ID への変換（対応表を持つ）、packfile、Smart HTTP での push を承認付きの `Irreversible` な Effect として実行。認証情報はホスト側の Capability。自作か gitoxide（`gix`）かは実装時の ADR で決める
-- [ ] `feat/git-import`: fetch / clone で外部の履歴を VFS の履歴へ取り込む（取り込み元の ID と作者を保持）
+- [x] `feat/git-export`: Git 形式のオブジェクトと SHA-1 の ID への変換（対応表 `GitLinks`）、packfile、Smart HTTP での push を承認付きの `Irreversible` な Effect として実行。認証情報はホスト側の Capability（`GitRemote` / `SmartHttpRemote`）。自作（`penumbra_git`、`gix` は不採用）。実物の `git`（`fsck --strict` など）で検証（[ADR-0082](docs/adr/0082-git-export-and-import-with-a-self-written-protocol-layer.md)）
+  - [ ] 残り: `penumbrad` への結線（リモートの別名・URL・認証情報の設定から `SmartHttpRemote` を作る）、`CredentialStore` と egress プロファイル・レスポンスのスクラブ（[ADR-0073](docs/adr/0073-credential-injection-and-guest-egress.md)）、プロトコル v2・SSH・複数 ref とタグ・強制 push・delta 探索
+- [x] `feat/git-import`: fetch / clone で外部の履歴を VFS の履歴へ取り込む（取り込み元の ID と作者を保持、`CommitOrigin::Imported`。早送りのみ、symlink・submodule などは報告付きでスキップ、[ADR-0082](docs/adr/0082-git-export-and-import-with-a-self-written-protocol-layer.md)）
+  - [ ] 残り: 分岐した履歴の統合（マージ）、スキップした項目を持つツリーの増分 fetch（Git のツリー ID から自分のツリーへの対応表）、マージコミットの 2 番目以降の親のエクスポート
 - [ ] （後で）Linux 互換サンドボックス（MicroVM・virtio-fs）ができたら、既存ツール向けに作業ツリーを投影し、変更を編集とコミットとして記録する
 
 ---
@@ -185,7 +187,8 @@
   - [x] `penumbrad` への `SandboxRegistry` 組み込み・ハイパーバイザ検出結果の反映と `--firecracker-bin` / `--vm-images` 結線（[ADR-0078](docs/adr/0078-sandbox-spec-handles-wire-version-and-daemon-registry.md)）
   - [ ] 残り: 封鎖下での特権ランチャー、jailer、CI の KVM ランナー、純 Rust・safe な VMM への置き換え（共通テストを通すこと）、層ごとの起動スナップショット
 - [x] `feat/microvm-vfs`: microVM のゲストを VFS につなぐ。ゲスト内の作業コピーをゲスト ABI 経由で pull / push し、変更は 1 ファイルずつ Capability 検査を通って `ShadowBranch` に入る（`penumbra_guest_abi::workspace`、ゲスト側の静的エージェント `penumbra_guest_agent`、initramfs のみで起動、[ADR-0068](docs/adr/0068-vfs-working-copy-sync-for-microvm-guests.md)）。実 VM で確認
-  - [ ] 残り: ゲストで動く汎用ツール（コンパイラ・シェル）のイメージ、バイナリ・大きなツリー・増分同期、ゲストのネットワーク（L7 ゲートウェイ経由）
+  - [x] バイナリ・大きなツリー・増分同期（ベースラインはハッシュのみ・1 ファイルずつ・変更分だけ読む `workspace::sync`・ゲストエージェントの複数ツール実行、[ADR-0083](docs/adr/0083-binary-and-incremental-guest-working-copy-sync.md)）。実 VM で確認
+  - [ ] 残り: ゲストで動く汎用ツール（コンパイラ・シェル）のイメージ、ゲストのネットワーク（L7 ゲートウェイ経由）、一覧のページング（4 MiB を超えるツリー）、作業コピーの永続化（ディスク）
 - [ ] `feat/wasm-emulator-tier`: ハードウェア仮想化がない環境での OS 系処理の受け皿（Wasm 内の CPU エミュレータ、`research/linux-in-wasm` の方式 1）。遅さを明示し、配備によっては拒否
 - [ ] 層ごとの起動スナップショット（microVM のメモリの CoW 復元・Wasm の事前初期化）。層をまたいだ持ち運びはしない
 
