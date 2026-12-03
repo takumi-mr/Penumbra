@@ -298,6 +298,12 @@ pub enum DispatchOutcome<D: StateDomain> {
         revision: Revision,
         dispatched_effect: Option<EffectId>,
     },
+    /// 承認を 1 件受け付けたが、受け付け方針がまだ次の承認を要する（エージェント → 人間）。
+    ApprovalRecorded {
+        branch_id: BranchId,
+        /// 次に必要な承認者の種類。
+        awaiting: crate::approval::ApproverKind,
+    },
     /// 却下により `ShadowBranch` がゼロコストで破棄された。
     Rejected { branch_id: BranchId },
     /// 実行中 Effect のキャンセル結果。
@@ -360,6 +366,13 @@ impl<D: StateDomain> Clone for DispatchOutcome<D> {
                 revision: *revision,
                 dispatched_effect: *dispatched_effect,
             },
+            Self::ApprovalRecorded {
+                branch_id,
+                awaiting,
+            } => Self::ApprovalRecorded {
+                branch_id: *branch_id,
+                awaiting: *awaiting,
+            },
             Self::Rejected { branch_id } => Self::Rejected {
                 branch_id: *branch_id,
             },
@@ -398,6 +411,13 @@ pub enum StoreError {
     AttestationRejected(String),
     #[error("approval proof rejected: {0}")]
     ApprovalProofRejected(String),
+    #[error("branch {0:?} needs a supervisor agent's approval before a human's")]
+    AgentApprovalRequired(BranchId),
+    #[error("approval limit reached for approver token {token_id}: {reason}")]
+    ApprovalLimitExceeded {
+        token_id: uuid::Uuid,
+        reason: String,
+    },
     #[error("this store is a read-only replica; changes must be made on the primary")]
     ReadOnlyReplica,
     #[error("replication is only accepted by a replica store")]

@@ -18,7 +18,8 @@ pub mod runtime_model;
 pub mod saga;
 
 pub use approval::{
-    ApprovalProof, ApprovalRecord, ApproverKind, PolicyEvaluationRecord, PolicyVerdict,
+    AcceptancePolicy, ApprovalLimits, ApprovalProof, ApprovalRecord, ApprovalRequirement,
+    ApproverKind, LimitBreach, PolicyEvaluationRecord, PolicyVerdict,
 };
 
 pub use conflict::{

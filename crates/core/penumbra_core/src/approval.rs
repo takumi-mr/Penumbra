@@ -225,3 +225,105 @@ impl ApprovalRecord {
         }
     }
 }
+
+/// Which approvals the store needs before a branch may commit (`feat/approval-acceptance-policy`,
+/// ADR-0061 §1 / ADR-0088).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ApprovalRequirement {
+    /// One approval from a supervisor agent (or from a human) suffices.
+    AgentOnly,
+    /// A supervisor agent must approve first, then a human. A human alone does not suffice.
+    AgentThenHuman,
+    /// Only a human approval suffices. Agent proofs are refused.
+    HumanOnly,
+}
+
+/// Caps on how much a single approver token may approve (ADR-0061 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ApprovalLimits {
+    /// Most approvals one approver token may ever give. `None` is unlimited.
+    pub max_per_token: Option<u32>,
+    /// Most approvals one approver token may give in any `window_ms` period. `None` is unlimited.
+    pub max_per_window: Option<u32>,
+    /// Length of the rate window in milliseconds.
+    pub window_ms: u64,
+}
+
+/// Why a supervisor approval was refused by [`ApprovalLimits`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitBreach {
+    /// The token has used its lifetime allowance.
+    Total { max: u32 },
+    /// The token has used its allowance for the current window.
+    Window { max: u32, window_ms: u64 },
+}
+
+impl ApprovalLimits {
+    /// Checks one more approval against the limits.
+    ///
+    /// `total` is how many approvals the token has already given. `recent_ms` holds the times of
+    /// its earlier approvals, oldest first; `now_ms` is the current time.
+    ///
+    /// # Errors
+    /// [`LimitBreach`] naming the limit that would be exceeded.
+    pub fn check(&self, total: u32, recent_ms: &[u64], now_ms: u64) -> Result<(), LimitBreach> {
+        if let Some(max) = self.max_per_token {
+            if total >= max {
+                return Err(LimitBreach::Total { max });
+            }
+        }
+        if let Some(max) = self.max_per_window {
+            let since = now_ms.saturating_sub(self.window_ms);
+            let in_window = recent_ms.iter().filter(|&&t| t > since).count();
+            if in_window >= max as usize {
+                return Err(LimitBreach::Window {
+                    max,
+                    window_ms: self.window_ms,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The store's pure rule for who may approve a branch. It sits next to
+/// [`crate::risk::RiskPolicy`] and uses only the branch's risk score and whether it holds an
+/// `Irreversible` effect, so every replica decides the same way.
+///
+/// A branch holding an `Irreversible` effect always needs a human, whatever the thresholds say
+/// (invariant 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcceptancePolicy {
+    /// Highest risk score a supervisor agent may approve alone.
+    pub agent_only_max_risk: u8,
+    /// Highest risk score for agent-then-human approval. Anything riskier needs a human alone.
+    pub agent_then_human_max_risk: u8,
+    pub limits: ApprovalLimits,
+}
+
+impl Default for AcceptancePolicy {
+    /// Every reversible branch may be approved by an agent alone, with no caps. The token's own
+    /// caveats are the only bound. This keeps the behaviour of ADR-0086.
+    fn default() -> Self {
+        Self {
+            agent_only_max_risk: u8::MAX,
+            agent_then_human_max_risk: u8::MAX,
+            limits: ApprovalLimits::default(),
+        }
+    }
+}
+
+impl AcceptancePolicy {
+    /// What a branch needs, from its effective risk score and whether it holds an `Irreversible`
+    /// effect.
+    #[must_use]
+    pub fn requirement(&self, risk_score: u8, irreversible: bool) -> ApprovalRequirement {
+        if irreversible || risk_score > self.agent_then_human_max_risk {
+            ApprovalRequirement::HumanOnly
+        } else if risk_score > self.agent_only_max_risk {
+            ApprovalRequirement::AgentThenHuman
+        } else {
+            ApprovalRequirement::AgentOnly
+        }
+    }
+}
