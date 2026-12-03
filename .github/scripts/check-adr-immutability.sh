@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Enforces ADR immutability (ADR-0020) and repository-wide ADR consistency (ADR-0027).
+# Enforces ADR immutability (ADR-0018, ADR-0087) and repository-wide ADR consistency (ADR-0027).
 #
 # For every docs/adr/NNNN-*.md file that is "Accepted" at the merge base, the only
 # permitted change is the Status line moving to "Deprecated" or
