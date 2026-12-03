@@ -8,7 +8,7 @@ use penumbra_git::object::{
     CommitData, ObjectId, ObjectKind, RawObject, Signature, TreeEntry, encode_tree, mode,
     parse_tree,
 };
-use penumbra_vfs::{GitObject, VfsAction, VfsDomain, VfsState};
+use penumbra_vfs::{GitObject, ImportReport, VfsAction, VfsDomain, VfsState};
 use uuid::Uuid;
 
 fn hlc(ms: u64) -> HlcTimestamp {
@@ -386,13 +386,13 @@ fn incremental_fetch_reuses_unchanged_content() {
     assert_eq!(s2.content("src/lib.rs"), Some("pub fn f() {}\n"));
 }
 
-#[test]
-fn import_skips_what_the_vfs_cannot_hold() {
+/// Imports a commit full of entries the VFS cannot hold. `big` is an optional file over the
+/// size limit, kept apart because hashing it is far too slow under Miri.
+fn import_hostile_tree(big: Option<&RawObject>) -> (VfsState, ImportReport) {
     let ok = blob(b"ok");
     let link = blob(b"target");
     let exec = blob(b"#!/bin/sh\n");
     let config = blob(b"[core]\n");
-    let big = blob(&vec![b'x'; (penumbra_vfs::MAX_FILE_BYTES + 1) as usize]);
     let dotgit = tree(vec![(mode::FILE, "config", config.id())]);
     let root = {
         // A raw tree with a name that is not UTF-8, which `tree()` cannot express as &str.
@@ -429,11 +429,6 @@ fn import_skips_what_the_vfs_cannot_hold() {
             },
             TreeEntry {
                 mode: mode::FILE,
-                name: b"big.bin".to_vec(),
-                id: big.id(),
-            },
-            TreeEntry {
-                mode: mode::FILE,
                 name: vec![0xff, 0xfe],
                 id: ok.id(),
             },
@@ -443,24 +438,56 @@ fn import_skips_what_the_vfs_cannot_hold() {
                 id: ok.id(),
             },
         ];
+        if let Some(big) = big {
+            entries.push(TreeEntry {
+                mode: mode::FILE,
+                name: b"big.bin".to_vec(),
+                id: big.id(),
+            });
+        }
         entries.reverse();
         RawObject::new(ObjectKind::Tree, encode_tree(&entries))
     };
     let c = commit(&root, &[], 1, "hostile\n");
-    let objects = wrap(&[&ok, &link, &exec, &config, &big, &dotgit, &root, &c]);
+    let mut all = vec![&ok, &link, &exec, &config, &dotgit, &root, &c];
+    all.extend(big);
+    let objects = wrap(&all);
 
-    let (s, report) = VfsDomain::initial_state()
+    VfsDomain::initial_state()
         .apply_git_fetch("origin", MAIN, &c.id().to_hex(), None, &objects)
-        .expect("import");
+        .expect("import")
+}
+
+#[test]
+fn import_skips_what_the_vfs_cannot_hold() {
+    let (s, report) = import_hostile_tree(None);
     let paths: Vec<&str> = s.files.keys().map(String::as_str).collect();
     assert_eq!(paths, ["ok.txt", "run.sh"], "only plain files are kept");
-    for skipped in ["link", ".git", ".GIT", "submodule", "big.bin", "C:evil"] {
+    for skipped in ["link", ".git", ".GIT", "submodule", "C:evil"] {
         assert!(
             report.skipped.iter().any(|p| p == skipped),
             "{skipped} should be reported: {:?}",
             report.skipped
         );
     }
+    assert_eq!(report.skipped.len(), 6, "{:?}", report.skipped);
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "hashes a blob over 1 MiB several times, which takes minutes under Miri"
+)]
+fn import_skips_a_file_over_the_size_limit() {
+    let big = blob(&vec![b'x'; (penumbra_vfs::MAX_FILE_BYTES + 1) as usize]);
+    let (s, report) = import_hostile_tree(Some(&big));
+    let paths: Vec<&str> = s.files.keys().map(String::as_str).collect();
+    assert_eq!(paths, ["ok.txt", "run.sh"], "the big file is not kept");
+    assert!(
+        report.skipped.iter().any(|p| p == "big.bin"),
+        "big.bin should be reported: {:?}",
+        report.skipped
+    );
     assert_eq!(report.skipped.len(), 7, "{:?}", report.skipped);
 }
 
