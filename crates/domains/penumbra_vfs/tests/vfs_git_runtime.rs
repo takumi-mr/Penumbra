@@ -345,8 +345,8 @@ async fn a_rejected_push_records_nothing() {
     };
     assert!(error.contains("protected branch"), "{error}");
     let snap = node.store.snapshot();
-    assert!(snap.main_state.git.remotes.is_empty());
-    assert!(snap.main_state.git.commits.is_empty());
+    assert_eq!(snap.main_state.git.remotes.len(), 0);
+    assert_eq!(snap.main_state.git.commits.len(), 0);
     assert_eq!(server.ref_value(MAIN), None);
     node_shutdown(node).await;
 }

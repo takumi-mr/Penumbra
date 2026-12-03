@@ -214,7 +214,7 @@ fn advertisement_round_trip_including_an_empty_repository() {
 
     let empty = encode_advertisement(GitService::ReceivePack, &[], &["report-status"]).unwrap();
     let advert = parse_advertisement(&empty, GitService::ReceivePack).unwrap();
-    assert!(advert.refs.is_empty());
+    assert_eq!(advert.refs.len(), 0);
     assert!(advert.has_capability("report-status"));
 
     // The wrong service, and a non-Git response (for example an HTML login page).

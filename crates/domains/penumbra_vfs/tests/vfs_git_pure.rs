@@ -75,7 +75,7 @@ fn export_converts_files_to_git_objects_with_known_ids() {
     assert_eq!(plan.links[0].1, plan.new_tip);
 
     let commit = CommitData::parse(&find(&objects, &plan.new_tip).data).expect("commit");
-    assert!(commit.parents.is_empty());
+    assert_eq!(commit.parents.len(), 0);
     assert_eq!(commit.author.time, 1_700_000_000);
     let message = String::from_utf8(commit.message).expect("utf8");
     assert!(message.starts_with("first\n\n"), "{message}");
@@ -317,7 +317,7 @@ fn clone_imports_history_with_remote_ids_and_authors() {
         .apply_git_fetch("origin", MAIN, &f.c2.id().to_hex(), None, &f.objects)
         .expect("import");
     assert_eq!(report.imported_commits, 2);
-    assert!(report.skipped.is_empty());
+    assert_eq!(report.skipped.len(), 0);
 
     assert_eq!(s.content("README"), Some("# readme\n"));
     assert_eq!(s.content("src/lib.rs"), Some("pub fn f() {}\n"));

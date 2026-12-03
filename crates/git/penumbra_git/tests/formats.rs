@@ -93,7 +93,7 @@ fn commit_round_trips_and_skips_unknown_headers() {
     );
     let parsed = CommitData::parse(signed.as_bytes()).unwrap();
     assert_eq!(parsed.message, b"msg\n");
-    assert!(parsed.parents.is_empty());
+    assert_eq!(parsed.parents.len(), 0);
 }
 
 #[test]
