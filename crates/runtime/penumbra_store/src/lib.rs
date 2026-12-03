@@ -28,6 +28,7 @@ use penumbra_capability::{
 use penumbra_core::conflict::{LocalStamp, MergeReport, StampedAction, resolve_concurrent};
 use penumbra_core::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
 use penumbra_core::history::{CommitMeta, CommitOrigin, Provenance};
+use penumbra_core::ledger::{BranchDecision, DecisionEntry};
 use penumbra_core::merkle::MerkleIndex;
 use penumbra_core::replication::{
     MainChange, ReplicaApply, ReplicaSnapshot, ReplicationDelta, StoreRole,
@@ -1313,6 +1314,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             MainChange::EffectApplied { .. } => "effect_applied".to_string(),
             MainChange::Commit { .. } => "commit".to_string(),
             MainChange::Restore { .. } => "restore".to_string(),
+            MainChange::Decision { .. } => "decision".to_string(),
         };
 
         // プライマリと同じ純粋遷移を再現する（Effect は起動しない）
@@ -1331,6 +1333,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                 D::restore_commit(&self.main_state, &target_id, &meta)
                     .map_err(|_| StoreError::ReplicationDiverged { revision })?
             }
+            MainChange::Decision { entry } => D::record_decision(&self.main_state, &entry),
         };
         if let Some(expected) = expected_digest {
             if state_digest::<D>(&next_state) != expected {
@@ -1453,7 +1456,8 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                 // リソース競合判定には不要（ADR-0081）
                 MainChange::EffectApplied { .. }
                 | MainChange::Commit { .. }
-                | MainChange::Restore { .. } => {}
+                | MainChange::Restore { .. }
+                | MainChange::Decision { .. } => {}
             }
         }
 
@@ -1827,6 +1831,17 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             )?;
         }
 
+        // 判定台帳に残すブランチのダイジェスト（ADR-0089）。状態を変える前に求める
+        let branch_digest = if D::SUPPORTS_HISTORY {
+            Some(
+                branch
+                    .evaluation_digest()
+                    .map_err(StoreError::HistoryError)?,
+            )
+        } else {
+            None
+        };
+
         if let Some(charge) = &verified.charge {
             self.charge_approval(charge);
         }
@@ -1853,7 +1868,8 @@ impl<D: EffectExecutor> OsCoreStore<D> {
 
         // 承認でコミットを封印する（`feat/vfs-history`、ADR-0081）。来歴ダイジェストには
         // 起点エージェント・Capability・承認証明レコード・承認署名のダイジェストを記録する。
-        if D::SUPPORTS_HISTORY {
+        if let Some(branch_digest) = branch_digest {
+            let approvals = verified.records.clone();
             let mut provenance = branch.provenance.clone();
             for record in verified.records {
                 provenance.record_approval(record, approver_label.clone());
@@ -1869,10 +1885,29 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                 message: None,
             };
             let prev_commit_revision = self.revision;
+            let head_before = D::history_head(&self.main_state);
             self.main_state = D::seal_commit(&self.main_state, &meta);
             self.main_computed = D::compute(&self.main_state);
             self.revision = self.revision.next();
             self.emit_replication(prev_commit_revision, MainChange::Commit { meta });
+
+            // ツリーが変わらずコミットが封印されなくても、承認は台帳に必ず残す（ADR-0089）
+            let head_after = D::history_head(&self.main_state);
+            let commit = if head_after == head_before {
+                None
+            } else {
+                head_after
+            };
+            self.record_decision(
+                branch_id,
+                branch.agent_id.clone(),
+                branch_digest,
+                BranchDecision::Approved {
+                    approvals,
+                    effect_id: branch.pending_effect.as_ref().map(|p| p.effect_id),
+                    commit,
+                },
+            );
         }
 
         self.shadow_branches.remove(&branch_id);
@@ -1912,11 +1947,33 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         branch_id: BranchId,
     ) -> Result<DispatchOutcome<D>, StoreError> {
         self.ensure_primary()?;
-        let removed = self.shadow_branches.remove(&branch_id);
+        let branch = self
+            .shadow_branches
+            .get(&branch_id)
+            .cloned()
+            .ok_or(StoreError::BranchNotFound(branch_id))?;
+        // 判定台帳に残すダイジェストは、ブランチを捨てる前に求める（ADR-0089）
+        let branch_digest = if D::SUPPORTS_HISTORY {
+            Some(
+                branch
+                    .evaluation_digest()
+                    .map_err(StoreError::HistoryError)?,
+            )
+        } else {
+            None
+        };
+        self.shadow_branches.remove(&branch_id);
         self.approval_nonces.remove(&branch_id);
         self.co_approvals.remove(&branch_id);
-        if removed.is_none() {
-            return Err(StoreError::BranchNotFound(branch_id));
+        if let Some(branch_digest) = branch_digest {
+            self.record_decision(
+                branch_id,
+                branch.agent_id.clone(),
+                branch_digest,
+                BranchDecision::Rejected {
+                    rejected_by: user_id.to_string(),
+                },
+            );
         }
         self.publish_snapshot();
         info!(user = %user_id, branch = ?branch_id, "ShadowBranch rejected and rolled back");
@@ -1924,6 +1981,29 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             .events_tx
             .send(StoreEvent::BranchRejected { branch_id });
         Ok(DispatchOutcome::Rejected { branch_id })
+    }
+
+    /// ブランチの承認・却下を判定台帳へ追記し、複製ログに流す（ADR-0089）。
+    fn record_decision(
+        &mut self,
+        branch_id: BranchId,
+        agent_id: String,
+        branch_digest: [u8; 32],
+        decision: BranchDecision,
+    ) {
+        self.hlc.tick(self.env.now_ms());
+        let entry = DecisionEntry {
+            hlc: self.hlc,
+            branch_id,
+            agent_id,
+            branch_digest,
+            decision,
+        };
+        let prev_revision = self.revision;
+        self.main_state = D::record_decision(&self.main_state, &entry);
+        self.main_computed = D::compute(&self.main_state);
+        self.revision = self.revision.next();
+        self.emit_replication(prev_revision, MainChange::Decision { entry });
     }
 
     /// 履歴を持たないドメインへの履歴操作を拒否する（ADR-0081）。

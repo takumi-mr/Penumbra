@@ -11,6 +11,7 @@ pub mod approval;
 pub mod conflict;
 pub mod core_types;
 pub mod history;
+pub mod ledger;
 pub mod merkle;
 pub mod replication;
 pub mod risk;
@@ -21,6 +22,8 @@ pub use approval::{
     AcceptancePolicy, ApprovalLimits, ApprovalProof, ApprovalRecord, ApprovalRequirement,
     ApproverKind, LimitBreach, PolicyEvaluationRecord, PolicyVerdict,
 };
+
+pub use ledger::{BranchDecision, DecisionEntry, DecisionLedger, LedgerRecord};
 
 pub use conflict::{
     ConflictReport, ConflictSide, LocalStamp, MergeReport, RemoteAdmission, StampedAction,

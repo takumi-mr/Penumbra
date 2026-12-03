@@ -50,6 +50,9 @@ pub enum MainChange<D: StateDomain> {
     /// 過去のコミットを復元する新しいコミットを作った（履歴は書き換えない）。
     /// レプリカは `D::restore_commit` で同じ復元を再現する。
     Restore { target_id: String, meta: CommitMeta },
+    /// ブランチの承認・却下を判定台帳へ追記した（ADR-0089）。
+    /// レプリカは同じ `entry` で `D::record_decision` を呼ぶ。
+    Decision { entry: crate::ledger::DecisionEntry },
 }
 
 impl<D: StateDomain> Clone for MainChange<D> {
@@ -76,6 +79,9 @@ impl<D: StateDomain> Clone for MainChange<D> {
             Self::Restore { target_id, meta } => Self::Restore {
                 target_id: target_id.clone(),
                 meta: meta.clone(),
+            },
+            Self::Decision { entry } => Self::Decision {
+                entry: entry.clone(),
             },
         }
     }
@@ -110,6 +116,7 @@ impl<D: StateDomain> fmt::Debug for MainChange<D> {
                 .field("target_id", target_id)
                 .field("meta", meta)
                 .finish(),
+            Self::Decision { entry } => f.debug_struct("Decision").field("entry", entry).finish(),
         }
     }
 }

@@ -95,3 +95,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0086](0086-typed-approval-proofs-and-provenance.md) | Typed approval proofs and approval provenance records | Accepted |
 | [0087](0087-run-adr-guard-on-pull-request-with-base-script.md) | Run ADR Guard on `pull_request` using the base-branch checker script | Accepted |
 | [0088](0088-store-side-approval-acceptance-policy.md) | A store-side acceptance policy for branch approvals | Accepted |
+| [0089](0089-branch-decision-ledger.md) | A hash-chained ledger of branch approvals and rejections | Accepted |

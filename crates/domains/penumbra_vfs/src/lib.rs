@@ -26,6 +26,7 @@ use penumbra_core::core_types::{
     ViewNodeIr,
 };
 use penumbra_core::history::CommitMeta;
+use penumbra_core::ledger::{DecisionEntry, DecisionLedger};
 use penumbra_core::replication::{BulkEntry, ReplicaBulk};
 use penumbra_git::GitRemote;
 use penumbra_store::EffectExecutor;
@@ -134,6 +135,10 @@ pub struct VfsState {
     /// Git ids of commits and what each remote last had (`feat/git-export`、ADR-0082)。
     #[serde(default)]
     pub git: GitLinks,
+    /// ブランチの承認・却下の判定台帳（`feat/approval-ledger`、ADR-0089）。コミットを封印しない
+    /// 承認（Git の push・fetch など）も含めて、すべての判定を追記型で残す。
+    #[serde(default)]
+    pub ledger: DecisionLedger,
 }
 
 impl VfsState {
@@ -850,6 +855,7 @@ impl StateDomain for VfsDomain {
             blobs: imbl::OrdMap::new(),
             history: CommitDag::new(),
             git: GitLinks::default(),
+            ledger: DecisionLedger::default(),
         }
     }
 
@@ -1426,7 +1432,8 @@ impl StateDomain for VfsDomain {
                 + state.blobs.len()
                 + state.trees.len()
                 + state.history.len()
-                + 1,
+                + state.ledger.len()
+                + 2,
         );
         match &state.mount_root {
             Some(root) => leaves.push(MerkleLeaf::from_bytes("vfs:mount_root", root.as_bytes())),
@@ -1448,6 +1455,18 @@ impl StateDomain for VfsDomain {
             let bytes = serde_json::to_vec(commit.as_ref()).unwrap_or_default();
             leaves.push(MerkleLeaf::from_bytes(
                 format!("vfs:history:commit:{}", commit.id.as_str()),
+                &bytes,
+            ));
+        }
+        // 判定台帳（ADR-0089）。各レコードの ID は直前の ID と内容を覆う
+        match state.ledger.head() {
+            Some(head) => leaves.push(MerkleLeaf::new("vfs:ledger:head", *head)),
+            None => leaves.push(MerkleLeaf::new("vfs:ledger:head", [0; 32])),
+        }
+        for record in state.ledger.iter() {
+            let bytes = serde_json::to_vec(record).unwrap_or_default();
+            leaves.push(MerkleLeaf::from_bytes(
+                format!("vfs:ledger:{}", hex::encode(record.id)),
                 &bytes,
             ));
         }
@@ -1491,6 +1510,20 @@ impl StateDomain for VfsDomain {
 
     fn has_uncommitted_changes(state: &Self::State) -> bool {
         state.has_uncommitted_changes()
+    }
+
+    fn history_head(state: &Self::State) -> Option<String> {
+        state
+            .history
+            .head
+            .as_ref()
+            .map(|id| id.as_str().to_string())
+    }
+
+    fn record_decision(state: &Self::State, entry: &DecisionEntry) -> Self::State {
+        let mut next = state.clone();
+        next.ledger = next.ledger.append(entry.clone());
+        next
     }
 
     fn seal_commit(state: &Self::State, meta: &CommitMeta) -> Self::State {
