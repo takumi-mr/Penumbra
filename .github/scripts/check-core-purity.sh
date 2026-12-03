@@ -16,6 +16,7 @@
 #   penumbra_capability <- penumbra_hal <- {penumbra_shell, penumbrad}  (hardware: signers, KMS, input; ADR-0041, ADR-0042)
 #   penumbra_transport <- {penumbra_console, penumbra_net, penumbra_sync, penumbra_hal_net}  (network traits; ADR-0050)
 #   penumbra_transport <- penumbra_hal_net <- penumbrad  (host sockets, a platform crate; ADR-0050)
+#   penumbra_git <- penumbra_vfs  (pure Git formats and Smart HTTP protocol behind the GitRemote capability; ADR-0082)
 #   penumbra_ipc  (zero-copy Cap'n Proto ring, no penumbra_* or runtime dependencies; ADR-0054)
 #   penumbra_sys_abi <- penumbra_hal  (no_std + alloc system ABI traits, no dependencies at all; ADR-0047, ADR-0055)
 #   penumbra_ipc_codegen  (developer tool; nothing depends on it; ADR-0054)
@@ -30,7 +31,7 @@
 set -euo pipefail
 
 PURE_FORBIDDEN="tokio tokio-util rayon arc-swap wasmtime wgpu winit taffy tracing-subscriber"
-UPPER_LAYERS="penumbra_ipc penumbra_ipc_codegen penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown penumbra_store penumbra_demo penumbra_vfs penumbra_sandbox penumbra_guest_abi penumbra_microvm penumbra_vmm_firecracker penumbra_guest_agent penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
+UPPER_LAYERS="penumbra_git penumbra_ipc penumbra_ipc_codegen penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown penumbra_store penumbra_demo penumbra_vfs penumbra_sandbox penumbra_guest_abi penumbra_microvm penumbra_vmm_firecracker penumbra_guest_agent penumbra_wasm penumbra_mcp penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
 RUNTIME_FORBIDDEN="wgpu winit taffy hyper rustls tracing-subscriber penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown penumbra_scene penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
 SCENE_FORBIDDEN="penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown tokio tokio-util rayon arc-swap wasmtime wgpu winit hyper rustls tracing-subscriber penumbra_store penumbra_demo penumbra_vfs penumbra_wasm penumbra_mcp penumbra_compositor penumbra_shell penumbra_net penumbra_console penumbrad"
 UI_FORBIDDEN="penumbra_transport penumbra_hal_net penumbra_sync penumbra_hal penumbra_lockdown wasmtime hyper rustls tracing-subscriber penumbra_vfs penumbra_wasm penumbra_mcp penumbra_net penumbra_console penumbrad"
@@ -78,6 +79,12 @@ UPPER_LAYERS_NO_AGENT="${UPPER_LAYERS_NO_AGENT/penumbra_ipc /}"
 IPC_FORBIDDEN="$PURE_FORBIDDEN $UPPER_LAYERS penumbra_capability penumbra_core hyper rustls quinn"
 IPC_FORBIDDEN="${IPC_FORBIDDEN/penumbra_ipc /}"
 
+# The Git layer is pure data and protocol code (ADR-0082): objects, packfiles, pkt-line and the
+# Smart HTTP bodies, reached through the `GitRemote` trait. No async runtime, sockets, TLS or
+# HTTP stack, and no penumbra_* crate at all. Credentials live behind the capability, not here.
+GIT_FORBIDDEN="$PURE_FORBIDDEN $UPPER_LAYERS penumbra_capability penumbra_core hyper rustls quinn"
+GIT_FORBIDDEN="${GIT_FORBIDDEN/penumbra_git /}"
+
 # The system ABI is the fixed boundary every backend implements: no_std + alloc and no
 # dependencies at all, so a microkernel backend can implement it without std (ADR-0055).
 SYS_ABI_FORBIDDEN="$PURE_FORBIDDEN $UPPER_LAYERS penumbra_capability penumbra_core capnp quinn rustls hyper"
@@ -108,6 +115,7 @@ RULES=(
   "penumbra_hal_net|$HAL_NET_FORBIDDEN"
   "penumbra_ipc|$IPC_FORBIDDEN capnpc"
   "penumbra_sys_abi|$SYS_ABI_FORBIDDEN"
+  "penumbra_git|$GIT_FORBIDDEN"
 )
 
 status=0

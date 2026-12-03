@@ -10,6 +10,7 @@ license.workspace = true
 penumbra_capability = { path = "../../core/penumbra_capability" }
 penumbra_core = { path = "../../core/penumbra_core" }
 penumbra_transport = { path = "../penumbra_transport" }
+penumbra_git = { path = "../../git/penumbra_git" }
 base64.workspace = true
 hex.workspace = true
 bytes.workspace = true
