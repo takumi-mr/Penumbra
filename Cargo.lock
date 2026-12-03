@@ -2275,6 +2275,7 @@ dependencies = [
 name = "penumbra_guest_abi"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "capnp",
  "penumbra_capability",
  "penumbra_core",
@@ -2284,6 +2285,7 @@ dependencies = [
  "penumbra_store",
  "penumbra_vfs",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "tokio",
 ]

@@ -184,7 +184,8 @@
   - [x] `penumbrad` への `SandboxRegistry` 組み込み・ハイパーバイザ検出結果の反映と `--firecracker-bin` / `--vm-images` 結線（[ADR-0078](docs/adr/0078-sandbox-spec-handles-wire-version-and-daemon-registry.md)）
   - [ ] 残り: 封鎖下での特権ランチャー、jailer、CI の KVM ランナー、純 Rust・safe な VMM への置き換え（共通テストを通すこと）、層ごとの起動スナップショット
 - [x] `feat/microvm-vfs`: microVM のゲストを VFS につなぐ。ゲスト内の作業コピーをゲスト ABI 経由で pull / push し、変更は 1 ファイルずつ Capability 検査を通って `ShadowBranch` に入る（`penumbra_guest_abi::workspace`、ゲスト側の静的エージェント `penumbra_guest_agent`、initramfs のみで起動、[ADR-0068](docs/adr/0068-vfs-working-copy-sync-for-microvm-guests.md)）。実 VM で確認
-  - [ ] 残り: ゲストで動く汎用ツール（コンパイラ・シェル）のイメージ、バイナリ・大きなツリー・増分同期、ゲストのネットワーク（L7 ゲートウェイ経由）
+  - [x] バイナリ・大きなツリー・増分同期（ベースラインはハッシュのみ・1 ファイルずつ・変更分だけ読む `workspace::sync`・ゲストエージェントの複数ツール実行、[ADR-0083](docs/adr/0083-binary-and-incremental-guest-working-copy-sync.md)）。実 VM で確認
+  - [ ] 残り: ゲストで動く汎用ツール（コンパイラ・シェル）のイメージ、ゲストのネットワーク（L7 ゲートウェイ経由）、一覧のページング（4 MiB を超えるツリー）、作業コピーの永続化（ディスク）
 - [ ] `feat/wasm-emulator-tier`: ハードウェア仮想化がない環境での OS 系処理の受け皿（Wasm 内の CPU エミュレータ、`research/linux-in-wasm` の方式 1）。遅さを明示し、配備によっては拒否
 - [ ] 層ごとの起動スナップショット（microVM のメモリの CoW 復元・Wasm の事前初期化）。層をまたいだ持ち運びはしない
 
