@@ -90,4 +90,5 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0081](0081-vfs-commit-dag-history.md) | Retained commit DAG for Main, as VFS-native history | Accepted |
 | [0082](0082-git-export-and-import-with-a-self-written-protocol-layer.md) | Git export and import with a self-written protocol layer behind a host-held remote capability | Accepted |
 | [0083](0083-binary-and-incremental-guest-working-copy-sync.md) | Binary files and incremental sync for guest working copies | Accepted |
+| [0084](0084-landlock-tcp-port-rules.md) | Restrict TCP bind and connect to allowed ports with Landlock ABI v4 | Accepted |
 | [0087](0087-run-adr-guard-on-pull-request-with-base-script.md) | Run ADR Guard on `pull_request` using the base-branch checker script | Accepted |

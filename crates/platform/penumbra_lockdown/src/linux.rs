@@ -2,8 +2,8 @@
 
 use crate::{LandlockState, LockdownError, LockdownMode, LockdownPolicy, LockdownReport};
 use landlock::{
-    ABI, Access, AccessFs, BitFlags, CompatLevel, Compatible, Ruleset, RulesetAttr,
-    RulesetCreatedAttr, RulesetStatus, Scope, path_beneath_rules,
+    ABI, Access, AccessFs, AccessNet, BitFlags, CompatLevel, Compatible, NetPort, Ruleset,
+    RulesetAttr, RulesetCreatedAttr, RulesetError, RulesetStatus, Scope, path_beneath_rules,
 };
 
 /// ベストエフォートで要求する最新の Landlock ABI。
@@ -20,10 +20,12 @@ pub(crate) fn apply(policy: &LockdownPolicy) -> Result<LockdownReport, LockdownE
     }
 
     let landlock = apply_landlock(policy)?;
+    let landlock_net = apply_landlock_net(policy)?;
     let seccomp = crate::seccomp::apply(policy.allow_power_off)?;
     Ok(LockdownReport {
         mode: policy.mode,
         landlock,
+        landlock_net,
         seccomp,
     })
 }
@@ -39,7 +41,7 @@ fn thread_count() -> Result<usize, LockdownError> {
 }
 
 fn apply_landlock(policy: &LockdownPolicy) -> Result<LandlockState, LockdownError> {
-    let err = |e: landlock::RulesetError| LockdownError::Landlock(e.to_string());
+    let err = |e: RulesetError| LockdownError::Landlock(e.to_string());
 
     let mut ruleset = Ruleset::default();
     if policy.mode == LockdownMode::Strict {
@@ -68,9 +70,40 @@ fn apply_landlock(policy: &LockdownPolicy) -> Result<LandlockState, LockdownErro
         .restrict_self()
         .map_err(err)?;
 
-    Ok(match status.ruleset {
+    Ok(landlock_state(&status.ruleset))
+}
+
+/// TCP の bind / connect を許可したポートに限る（ABI v4）。ファイルシステムとは別のルールセットに
+/// して、適用できたかどうかを別に報告する。ABI v4 未満のカーネルでは何も制限せず
+/// `NotEnforced` を返す（`Strict` でも必須にしない、ADR-0084）。
+fn apply_landlock_net(policy: &LockdownPolicy) -> Result<LandlockState, LockdownError> {
+    let err = |e: RulesetError| LockdownError::Landlock(e.to_string());
+    let rules = |ports: &[u16], access: AccessNet| {
+        ports
+            .iter()
+            .map(move |&port| Ok::<_, RulesetError>(NetPort::new(port, access)))
+            .collect::<Vec<_>>()
+    };
+
+    let status = Ruleset::default()
+        .set_compatibility(CompatLevel::BestEffort)
+        .handle_access(AccessNet::from_all(LATEST_ABI))
+        .map_err(err)?
+        .create()
+        .map_err(err)?
+        .add_rules(rules(&policy.tcp_bind_ports, AccessNet::BindTcp))
+        .map_err(err)?
+        .add_rules(rules(&policy.tcp_connect_ports, AccessNet::ConnectTcp))
+        .map_err(err)?
+        .restrict_self()
+        .map_err(err)?;
+    Ok(landlock_state(&status.ruleset))
+}
+
+fn landlock_state(status: &RulesetStatus) -> LandlockState {
+    match status {
         RulesetStatus::FullyEnforced => LandlockState::FullyEnforced,
         RulesetStatus::PartiallyEnforced => LandlockState::PartiallyEnforced,
         RulesetStatus::NotEnforced => LandlockState::NotEnforced,
-    })
+    }
 }

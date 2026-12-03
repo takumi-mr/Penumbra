@@ -112,7 +112,8 @@
 - [x] `chore/kms-hardware-check`: 実機（Intel UHD Graphics 620 / `i915` / Mesa ANV・Linux 6.1・仮想コンソール・root）で確認済み。① `kms_display` ページフリップとコンソール復帰 ② `penumbrad --kms --dev-attestation` でのカーソル移動・クリック・`A`/`P`/`Y`/`N`/`Q` と `Secure Chrome` 遮断 ③ `LockdownPolicy::display_session` 封鎖下での ANV ドライバ読み込み（追加パス不要）
   - 残り: AMD（RADV）等の別ベンダ GPU 実機での同様の確認
 - [x] `feat/syscall-lockdown`: `seccomp-bpf` と `Landlock` によるホストシステムコール封鎖（`penumbra_lockdown`。Landlock でファイルシステム全面禁止＋ seccomp 拒否リスト、Linux のヘッドレスモードで既定有効、[ADR-0040](docs/adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)）
-  - 残り: seccomp 許可リスト化（`feat/buildroot-image` の PID 1 環境で採取）、Landlock ABI v4 ネットワーク制限（`--mini-app` は開発用のウィンドウモードとして対象外のまま、`--kms` は ADR-0043 で封鎖済み）
+  - [x] Landlock ABI v4 のネットワーク制限（TCP の bind / connect を承認コンソールのポートだけに限る。別ルールセットで `landlock_net` として報告し、`strict` では必須にしない、[ADR-0084](docs/adr/0084-landlock-tcp-port-rules.md)）
+  - 残り: seccomp 許可リスト化（`feat/buildroot-image` の PID 1 環境で採取）（`--mini-app` は開発用のウィンドウモードとして対象外のまま、`--kms` は ADR-0043 で封鎖済み）
 - [ ] `feat/legacy-a11y-bridge`: レガシー GUI アプリ向けアクセシビリティツリー（AT-SPI）→ MCP 自動ブリッジ
 - [x] `feat/buildroot-image`: 最小 Linux カーネル＋PID 1 initramfs イメージ生成と QEMU 起動検証（純 Nix の flake で実装。`penumbrad` をヘッドレスの musl 静的バイナリとして `/init` に置き、封鎖下でブートデモを完走して電源を切る、[ADR-0046](docs/adr/0046-pid1-image-with-nix.md)）
   - 残り: KMS コンポジタを PID 1 で動かす（virtio-gpu・Mesa を含むイメージ）、seccomp 許可リストの採取、aarch64 イメージ、実機ブート
