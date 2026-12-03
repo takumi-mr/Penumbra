@@ -1,9 +1,11 @@
+use crate::approval::EVALUATION_DIGEST_DOMAIN;
 use crate::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
 use crate::history::Provenance;
 use crate::risk::{RiskAssessment, RiskFactor};
 use penumbra_capability::env::{Entropy, random_uuid};
 use penumbra_capability::{CapabilityError, CapabilityToken, SideEffectLevel};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fmt::Debug;
 use thiserror::Error;
 use uuid::Uuid;
@@ -119,6 +121,42 @@ impl<D: StateDomain> Clone for ShadowBranch<D> {
             diff: self.diff.clone(),
             status: self.status.clone(),
         }
+    }
+}
+
+impl<D: StateDomain> ShadowBranch<D> {
+    /// Deterministic SHA-256 digest of the branch inputs that a supervisor policy evaluates.
+    ///
+    /// Binds policy evaluations to the domain, branch identity, base revision, action log,
+    /// diff, escalation state, and pending effect so that approvals cannot be replayed across
+    /// branches or applied after an auto-rebase or branch mutation.
+    ///
+    /// # Errors
+    /// Returns an error string if serializing any branch input fails.
+    pub fn evaluation_digest(&self) -> Result<[u8; 32], String> {
+        fn push_field(hasher: &mut Sha256, bytes: &[u8]) {
+            hasher.update((bytes.len() as u64).to_be_bytes());
+            hasher.update(bytes);
+        }
+        let action_log = serde_json::to_vec(&self.action_log)
+            .map_err(|e| format!("cannot serialize action_log for evaluation digest: {e}"))?;
+        let diff = serde_json::to_vec(&self.diff)
+            .map_err(|e| format!("cannot serialize diff for evaluation digest: {e}"))?;
+        let escalation = serde_json::to_vec(&self.escalation)
+            .map_err(|e| format!("cannot serialize escalation for evaluation digest: {e}"))?;
+        let pending_effect = serde_json::to_vec(&self.pending_effect)
+            .map_err(|e| format!("cannot serialize pending_effect for evaluation digest: {e}"))?;
+
+        let mut hasher = Sha256::new();
+        push_field(&mut hasher, EVALUATION_DIGEST_DOMAIN);
+        push_field(&mut hasher, D::domain_name().as_bytes());
+        push_field(&mut hasher, self.branch_id.0.as_bytes());
+        push_field(&mut hasher, &self.base_revision.0.to_be_bytes());
+        push_field(&mut hasher, &action_log);
+        push_field(&mut hasher, &diff);
+        push_field(&mut hasher, &escalation);
+        push_field(&mut hasher, &pending_effect);
+        Ok(hasher.finalize().into())
     }
 }
 
@@ -358,6 +396,8 @@ pub enum StoreError {
     AttestationRequired(BranchId),
     #[error("approval attestation rejected: {0}")]
     AttestationRejected(String),
+    #[error("approval proof rejected: {0}")]
+    ApprovalProofRejected(String),
     #[error("this store is a read-only replica; changes must be made on the primary")]
     ReadOnlyReplica,
     #[error("replication is only accepted by a replica store")]

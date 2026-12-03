@@ -389,6 +389,8 @@ fn map_gateway_error(err: &GatewayError) -> (StatusCode, u8) {
             | CapabilityError::ResourceOutOfScope { .. }
             | CapabilityError::SideEffectExceeded { .. }
             | CapabilityError::SubjectMismatch { .. }
+            | CapabilityError::DomainNotPermitted { .. }
+            | CapabilityError::RiskScoreExceeded { .. }
             | CapabilityError::InvalidAttenuation(_) => (StatusCode::FORBIDDEN, 7),
         },
     }

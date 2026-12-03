@@ -2,13 +2,17 @@
 //! 承認でのコミット封印・人間の直接編集の溜め込みと明示コミット・追記型の巻き戻し・
 //! 複製ログによるレプリカの履歴再現を検証する。tokio ランタイムを使うため Miri 非対象。
 
+use penumbra_capability::attestation::DeviceRegistry;
 use penumbra_capability::{
-    CapabilityAuthority, CapabilityManifest, CapabilityToken, SideEffectLevel,
+    ACTION_APPROVE_BRANCH, CapabilityAuthority, CapabilityManifest, CapabilityToken,
+    SideEffectLevel,
 };
+use penumbra_core::approval::{ApproverKind, PolicyEvaluationRecord, PolicyVerdict};
 use penumbra_core::core_types::Revision;
 use penumbra_core::history::CommitOrigin;
 use penumbra_core::replication::{MainChange, ReplicaApply, StoreRole};
 use penumbra_core::runtime_model::{DispatchOutcome, StoreError};
+use penumbra_hal::signer::SoftwareSigner;
 use penumbra_store::{OsCoreStore, StoreConfig, StoreHandle};
 use penumbra_vfs::{VfsAction, VfsDomain, content_hash};
 use std::sync::Arc;
@@ -268,6 +272,183 @@ async fn a_snapshot_with_forged_history_is_rejected_by_the_replica() {
         matches!(err, StoreError::ReplicationDiverged { .. }),
         "{err:?}"
     );
+    primary.shutdown().await;
+    replica.shutdown().await;
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires the tokio runtime and P-256 arithmetic")]
+async fn supervisor_agent_and_human_attested_approvals_record_typed_provenance_and_replicate() {
+    let alice = SoftwareSigner::generate().expect("signer");
+    let auth = Arc::new(CapabilityAuthority::new_ephemeral(
+        "kernel",
+        penumbra_hal::env::system(),
+    ));
+    let mut devices = DeviceRegistry::new();
+    let alice_device_id = devices
+        .register_signer("alice", &alice)
+        .expect("register alice");
+
+    let (primary, _) = OsCoreStore::<VfsDomain>::spawn_with_config(
+        auth.clone(),
+        1,
+        64,
+        StoreConfig {
+            role: StoreRole::Primary,
+            approval_devices: devices,
+            ..StoreConfig::default()
+        },
+    );
+    let (replica, _) = OsCoreStore::<VfsDomain>::spawn_with_config(
+        auth.clone(),
+        2,
+        64,
+        StoreConfig {
+            role: StoreRole::Replica,
+            ..StoreConfig::default()
+        },
+    );
+    let mut log = primary.subscribe_replication();
+
+    let worker_token = auth.approve_manifest(&CapabilityManifest {
+        task_name: "vfs worker".to_string(),
+        justification: "write vfs".to_string(),
+        requested_subject: "vfs-worker".to_string(),
+        requested_actions: ["*"].into_iter().map(String::from).collect(),
+        resource_prefix: "/vfs".to_string(),
+        max_side_effect: SideEffectLevel::Irreversible,
+        ttl_ms: 60_000,
+        max_effect_budget: 20,
+    });
+    let supervisor_token = auth.approve_manifest(&CapabilityManifest {
+        task_name: "vfs supervisor".to_string(),
+        justification: "approve reversible vfs edits".to_string(),
+        requested_subject: "vfs-supervisor".to_string(),
+        requested_actions: [ACTION_APPROVE_BRANCH.to_string()].into_iter().collect(),
+        resource_prefix: "/vfs".to_string(),
+        max_side_effect: SideEffectLevel::Reversible,
+        ttl_ms: 60_000,
+        max_effect_budget: 10,
+    });
+
+    // 1. Human device-signed irreversible VFS commit records device_id & signature_digest.
+    let temp = std::env::temp_dir().join("penumbra_vfs_approval_proof_test");
+    let irrev_out = primary
+        .dispatch_agent(
+            "vfs-worker",
+            worker_token.clone(),
+            None,
+            VfsAction::Mount {
+                root: temp.to_string_lossy().into_owned(),
+            },
+        )
+        .await
+        .expect("mount request");
+    let irrev_branch = branch_of(&irrev_out);
+    primary
+        .approve_branch_with_signer("alice", irrev_branch, None, &alice)
+        .await
+        .expect("human attested mount");
+
+    let snap_human = primary.snapshot();
+    let head_human = snap_human.main_state.history.head_commit().expect("head1");
+    assert_eq!(head_human.approver.as_deref(), Some("alice"));
+    assert_eq!(head_human.provenance.approvals.len(), 1);
+    let human_rec = &head_human.provenance.approvals[0];
+    assert_eq!(human_rec.approver_kind, ApproverKind::Human);
+    assert_eq!(human_rec.approver_id, "alice");
+    assert_eq!(
+        human_rec.device_id.as_deref(),
+        Some(alice_device_id.to_string().as_str())
+    );
+    assert_eq!(
+        human_rec.signature_digest,
+        head_human.provenance.approval_signature_digest
+    );
+    assert!(human_rec.signature_digest.is_some());
+
+    // 2. Supervisor agent approves a reversible VFS branch.
+    let out = primary
+        .dispatch_agent(
+            "vfs-worker",
+            worker_token.clone(),
+            None,
+            write("sup.txt", "by worker", None),
+        )
+        .await
+        .expect("worker write");
+    let rev_branch = branch_of(&out);
+    let digest = primary
+        .snapshot()
+        .shadow_branches
+        .get(&rev_branch)
+        .expect("branch")
+        .evaluation_digest()
+        .expect("eval digest");
+    let eval = PolicyEvaluationRecord {
+        policy_id: "vfs-review".to_string(),
+        policy_version: "1.0.0".to_string(),
+        inputs_digest: digest,
+        verdict: PolicyVerdict::Approve,
+        rationale: "safe text file".to_string(),
+    };
+
+    primary
+        .approve_branch_as_agent(
+            "vfs-supervisor",
+            supervisor_token.clone(),
+            rev_branch,
+            None,
+            eval.clone(),
+        )
+        .await
+        .expect("supervisor approval");
+
+    let snap = primary.snapshot();
+    let head = snap.main_state.history.head_commit().expect("head2");
+    assert_eq!(head.approver.as_deref(), Some("agent:vfs-supervisor"));
+    assert_eq!(head.provenance.approvals.len(), 1);
+    let rec = &head.provenance.approvals[0];
+    assert_eq!(rec.approver_kind, ApproverKind::Agent);
+    assert_eq!(rec.approver_id, "vfs-supervisor");
+    assert_eq!(rec.approver_token_id, Some(supervisor_token.id));
+    assert_eq!(
+        rec.approver_scope_digest,
+        Some(supervisor_token.scope_digest())
+    );
+    assert_eq!(rec.policy_evaluation.as_ref(), Some(&eval));
+    assert!(!rec.escalated);
+
+    // Ensure token secrets never appear in serialized state or vfs.list_commits.
+    let state_json = serde_json::to_string(&snap.main_state).expect("serialize state");
+    assert!(!state_json.contains(&worker_token.signature));
+    assert!(!state_json.contains(&supervisor_token.signature));
+    let listed = primary
+        .dispatch_human("alice", VfsAction::ListCommits {})
+        .await
+        .expect("list commits");
+    if let DispatchOutcome::ReadOnly { value, .. } = listed {
+        let rendered = value.to_string();
+        assert!(rendered.contains("vfs-supervisor"));
+        assert!(!rendered.contains(&supervisor_token.signature));
+    } else {
+        panic!("expected ReadOnly from ListCommits");
+    }
+
+    // 3. Replica replays the log and matches primary history & Merkle root.
+    while let Ok(delta) = log.try_recv() {
+        let applied = replica
+            .apply_replication((*delta).clone())
+            .await
+            .expect("replica applies");
+        assert!(matches!(applied, ReplicaApply::Applied { .. }));
+    }
+    assert_eq!(
+        replica.snapshot().main_state.history,
+        primary.snapshot().main_state.history
+    );
+    assert_eq!(primary.merkle_index().root(), replica.merkle_index().root());
+
     primary.shutdown().await;
     replica.shutdown().await;
 }

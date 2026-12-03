@@ -9,6 +9,9 @@
 pub mod saga;
 pub mod workers;
 
+pub use penumbra_core::approval::{
+    ApprovalProof, ApprovalRecord, ApproverKind, PolicyEvaluationRecord, PolicyVerdict,
+};
 pub use saga::{CommitStepOutcome, SagaCoordinator, SagaParticipant, StagedStepOutcome};
 
 use crate::workers::McpReadView;
@@ -18,7 +21,8 @@ use penumbra_capability::attestation::{
 };
 use penumbra_capability::env::{Clock, Environment, random_uuid};
 use penumbra_capability::{
-    CapabilityAuthority, CapabilityCheckRequest, CapabilityToken, SideEffectLevel,
+    ACTION_APPROVE_BRANCH, CapabilityAuthority, CapabilityCheckRequest, CapabilityError,
+    CapabilityToken, SideEffectLevel,
 };
 use penumbra_core::conflict::{LocalStamp, MergeReport, StampedAction, resolve_concurrent};
 use penumbra_core::core_types::{HlcTimestamp, Revision, StateDiff, StateDomain};
@@ -76,12 +80,11 @@ pub enum Envelope<D: StateDomain> {
         reply: oneshot::Sender<Result<DispatchOutcome<D>, StoreError>>,
     },
     ApproveBranch {
-        approver_user_id: String,
         branch_id: BranchId,
         /// 承認時点のリビジョン検証を行う場合は指定可能。
         expected_base_revision: Option<Revision>,
-        /// `Irreversible` な Effect を含むブランチでは必須（ADR-0041）。
-        attestation: Option<ApprovalAttestation>,
+        /// 型付き承認証明（人間のデバイス署名または監視エージェントの Capability＋方針評価）。
+        proof: ApprovalProof,
         reply: oneshot::Sender<Result<DispatchOutcome<D>, StoreError>>,
     },
     /// 承認者が署名すべき `ApprovalChallenge` を要求する。署名不要なブランチでは `None`。
@@ -146,17 +149,15 @@ impl<D: StateDomain> std::fmt::Debug for Envelope<D> {
                 .field("action", action)
                 .finish_non_exhaustive(),
             Self::ApproveBranch {
-                approver_user_id,
                 branch_id,
                 expected_base_revision,
-                attestation,
+                proof,
                 ..
             } => f
                 .debug_struct("ApproveBranch")
-                .field("approver_user_id", approver_user_id)
                 .field("branch_id", branch_id)
                 .field("expected_base_revision", expected_base_revision)
-                .field("attestation", attestation)
+                .field("proof", proof)
                 .finish_non_exhaustive(),
             Self::ApprovalChallenge {
                 approver_user_id,
@@ -451,18 +452,56 @@ impl<D: StateDomain> StoreHandle<D> {
         expected_base_revision: Option<Revision>,
         attestation: Option<ApprovalAttestation>,
     ) -> Result<DispatchOutcome<D>, StoreError> {
+        self.approve_branch_with_proof(
+            branch_id,
+            expected_base_revision,
+            ApprovalProof::Human {
+                user_id: approver_user_id.into(),
+                attestation,
+            },
+        )
+        .await
+    }
+
+    /// 型付きの [`ApprovalProof`]（人間または監視エージェント）で `ShadowBranch` を承認する（ADR-0086）。
+    pub async fn approve_branch_with_proof(
+        &self,
+        branch_id: BranchId,
+        expected_base_revision: Option<Revision>,
+        proof: ApprovalProof,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.tx
             .send(Envelope::ApproveBranch {
-                approver_user_id: approver_user_id.into(),
                 branch_id,
                 expected_base_revision,
-                attestation,
+                proof,
                 reply: reply_tx,
             })
             .await
             .map_err(|_| StoreError::StoreClosed)?;
         reply_rx.await.map_err(|_| StoreError::StoreClosed)?
+    }
+
+    /// 監視エージェントの承認 Capability と方針評価レコードで `Reversible` な `ShadowBranch` を承認する（ADR-0086）。
+    pub async fn approve_branch_as_agent(
+        &self,
+        agent_id: impl Into<String>,
+        token: CapabilityToken,
+        branch_id: BranchId,
+        expected_base_revision: Option<Revision>,
+        policy_evaluation: PolicyEvaluationRecord,
+    ) -> Result<DispatchOutcome<D>, StoreError> {
+        self.approve_branch_with_proof(
+            branch_id,
+            expected_base_revision,
+            ApprovalProof::Agent {
+                agent_id: agent_id.into(),
+                token: Box::new(token),
+                policy_evaluation,
+            },
+        )
+        .await
     }
 
     /// 承認者が署名すべき challenge を取得する。署名不要（`Irreversible` な Effect を
@@ -798,18 +837,12 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                     let _ = reply.send(result);
                 }
                 Envelope::ApproveBranch {
-                    approver_user_id,
                     branch_id,
                     expected_base_revision,
-                    attestation,
+                    proof,
                     reply,
                 } => {
-                    let result = self.handle_approve(
-                        &approver_user_id,
-                        branch_id,
-                        expected_base_revision,
-                        attestation.as_ref(),
-                    );
+                    let result = self.handle_approve(branch_id, expected_base_revision, &proof);
                     let _ = reply.send(result);
                 }
                 Envelope::ApprovalChallenge {
@@ -1460,12 +1493,141 @@ impl<D: EffectExecutor> OsCoreStore<D> {
         Ok(())
     }
 
+    fn verify_approval_proof(
+        &self,
+        branch: &ShadowBranch<D>,
+        proof: &ApprovalProof,
+    ) -> Result<(ApprovalRecord, Option<(Uuid, u32)>), StoreError> {
+        match proof {
+            ApprovalProof::Human {
+                user_id,
+                attestation,
+            } => {
+                if user_id.trim().is_empty() {
+                    return Err(StoreError::ApprovalProofRejected(
+                        "human approver user_id must not be empty".to_string(),
+                    ));
+                }
+                if branch.pending_effect.is_some() || attestation.is_some() {
+                    self.verify_attestation(user_id, branch, attestation.as_ref())?;
+                }
+                Ok((
+                    ApprovalRecord::from_human(
+                        user_id.clone(),
+                        attestation.as_ref(),
+                        branch.escalation.is_some(),
+                    ),
+                    None,
+                ))
+            }
+            ApprovalProof::Agent {
+                agent_id,
+                token,
+                policy_evaluation,
+            } => {
+                if agent_id.trim().is_empty() {
+                    return Err(StoreError::ApprovalProofRejected(
+                        "agent approver id must not be empty".to_string(),
+                    ));
+                }
+                // 不変条件 4: Irreversible 操作を含むブランチはエージェントだけでは承認できない
+                if branch.pending_effect.is_some() {
+                    return Err(StoreError::HumanApprovalRequired);
+                }
+                // 自己承認の拒否: 作業エージェント本人または同一トークンによる承認を禁止する
+                if *agent_id == branch.agent_id || Some(token.id) == branch.provenance.token_id {
+                    return Err(StoreError::ApprovalProofRejected(
+                        "self-approval is not permitted".to_string(),
+                    ));
+                }
+
+                let now_ms = self.env.now_ms();
+                let used_budget = *self.token_budget_used.get(&token.id).unwrap_or(&0);
+                let resources: Vec<String> = if branch.action_log.is_empty() {
+                    vec![format!("/{}", D::domain_name())]
+                } else {
+                    branch
+                        .action_log
+                        .iter()
+                        .map(|act| D::action_meta(act).resource)
+                        .collect()
+                };
+                let req = CapabilityCheckRequest {
+                    caller_subject: agent_id,
+                    action: ACTION_APPROVE_BRANCH,
+                    resource: &resources[0],
+                    side_effect: SideEffectLevel::Reversible,
+                    cost: 1,
+                    used_budget,
+                    now_ms,
+                };
+                let grant = self.authority.verify(token, &req)?;
+                for resource in &resources[1..] {
+                    if !resource.starts_with(&grant.resource_prefix) {
+                        return Err(StoreError::CapabilityDenied(
+                            CapabilityError::ResourceOutOfScope {
+                                resource: resource.clone(),
+                                prefix: grant.resource_prefix,
+                            },
+                        ));
+                    }
+                }
+                if let Some(domains) = &grant.allowed_domains {
+                    if !domains.contains(D::domain_name()) {
+                        return Err(StoreError::CapabilityDenied(
+                            CapabilityError::DomainNotPermitted {
+                                domain: D::domain_name().to_string(),
+                            },
+                        ));
+                    }
+                }
+                let score = branch_effective_risk_score(branch, &self.risk_policy);
+                if score > grant.max_risk_score {
+                    return Err(StoreError::CapabilityDenied(
+                        CapabilityError::RiskScoreExceeded {
+                            score,
+                            max: grant.max_risk_score,
+                        },
+                    ));
+                }
+
+                policy_evaluation
+                    .validate()
+                    .map_err(StoreError::ApprovalProofRejected)?;
+                if policy_evaluation.verdict != PolicyVerdict::Approve {
+                    return Err(StoreError::ApprovalProofRejected(format!(
+                        "policy evaluation verdict is {:?}; ApproveBranch requires Approve",
+                        policy_evaluation.verdict
+                    )));
+                }
+                let expected_digest = branch
+                    .evaluation_digest()
+                    .map_err(StoreError::ApprovalProofRejected)?;
+                if policy_evaluation.inputs_digest != expected_digest {
+                    return Err(StoreError::ApprovalProofRejected(
+                        "policy evaluation inputs_digest does not match current branch state"
+                            .to_string(),
+                    ));
+                }
+
+                Ok((
+                    ApprovalRecord::from_agent(
+                        agent_id.clone(),
+                        token,
+                        policy_evaluation.clone(),
+                        branch.escalation.is_some(),
+                    ),
+                    Some((token.id, used_budget.saturating_add(1))),
+                ))
+            }
+        }
+    }
+
     fn handle_approve(
         &mut self,
-        approver_user_id: &str,
         branch_id: BranchId,
         expected_base_revision: Option<Revision>,
-        attestation: Option<&ApprovalAttestation>,
+        proof: &ApprovalProof,
     ) -> Result<DispatchOutcome<D>, StoreError> {
         self.ensure_primary()?;
         let branch = self
@@ -1483,10 +1645,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             }
         }
 
-        // 不可逆 Effect は承認者本人の署名デバイスによる署名が必須（ADR-0041）
-        if branch.pending_effect.is_some() {
-            self.verify_attestation(approver_user_id, &branch, attestation)?;
-        }
+        let (approval_record, budget_charge) = self.verify_approval_proof(&branch, proof)?;
 
         // 承認直前の最終 guard 検証（TOCTOU 対策）
         if let Some(pending) = &branch.pending_effect {
@@ -1509,6 +1668,11 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             )?;
         }
 
+        if let Some((tok_id, next_used)) = budget_charge {
+            self.token_budget_used.insert(tok_id, next_used);
+        }
+        let approver_label = proof.commit_approver_label();
+
         // 原子的コミット：Main ポインタを O(1) で差し替え
         let prev_revision = self.revision;
         let mut merged_actions = branch.action_log.clone();
@@ -1523,27 +1687,23 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             prev_revision,
             MainChange::BranchMerged {
                 branch_id,
-                approver: approver_user_id.to_string(),
+                approver: approver_label.clone(),
                 actions: merged_actions,
             },
         );
 
         // 承認でコミットを封印する（`feat/vfs-history`、ADR-0081）。来歴ダイジェストには
-        // 起点エージェント・Capability・承認者・（不可逆なら）承認署名のダイジェストを記録する。
+        // 起点エージェント・Capability・承認証明レコード・承認署名のダイジェストを記録する。
         if D::SUPPORTS_HISTORY {
             let mut provenance = branch.provenance.clone();
-            provenance.approver = Some(approver_user_id.to_string());
-            if let Some(attestation) = attestation {
-                provenance.approval_signature_digest =
-                    Some(approval_signature_digest(&attestation.signature));
-            }
+            provenance.record_approval(approval_record, approver_label.clone());
             self.hlc.tick(self.env.now_ms());
             let meta = CommitMeta {
                 hlc: self.hlc,
                 origin: CommitOrigin::Agent {
                     agent_id: branch.agent_id.clone(),
                 },
-                approver: Some(approver_user_id.to_string()),
+                approver: Some(approver_label.clone()),
                 provenance,
                 message: None,
             };
@@ -1566,7 +1726,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
 
         self.publish_snapshot();
         info!(
-            approver = %approver_user_id,
+            approver = %approver_label,
             branch = ?branch_id,
             revision = self.revision.0,
             "ShadowBranch approved and committed to Main"
@@ -2048,10 +2208,35 @@ fn state_digest<D: StateDomain>(state: &D::State) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
-/// 承認署名（公開値）の SHA-256 ダイジェスト。署名そのものは履歴に残さない（ADR-0081）。
-fn approval_signature_digest(signature: &[u8; 64]) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(signature).into()
+/// ブランチ内の全アクションおよびエスカレーション結果から実効リスクスコアの最大値を求める。
+fn branch_effective_risk_score<D: StateDomain>(
+    branch: &ShadowBranch<D>,
+    policy: &RiskPolicy,
+) -> u8 {
+    let mut max_score = branch.escalation.as_ref().map_or(0, |e| e.effective_score);
+    if let Some(pending) = &branch.pending_effect {
+        max_score = max_score.max(pending.risk_score);
+    }
+    let diff_entry_count = branch.diff.entries.len();
+    for act in &branch.action_log {
+        let meta = D::action_meta(act);
+        let assessment = RiskEvaluator::evaluate(
+            policy,
+            &RiskEvalContext {
+                action_name: &meta.name,
+                resource: &meta.resource,
+                side_effect: meta.side_effect,
+                base_risk_score: meta.risk_score,
+                external_destination: meta.external_destination.as_deref(),
+                monetary_amount: meta.monetary_amount,
+                used_budget_after: 0,
+                max_effect_budget: 0,
+                diff_entry_count,
+            },
+        );
+        max_score = max_score.max(assessment.effective_score);
+    }
+    max_score
 }
 
 /// Main 状態の Merkle ルート（`D::merkle_leaves` の投影、ADR-0062）。

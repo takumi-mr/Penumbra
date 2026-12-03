@@ -194,7 +194,7 @@
 
 > **Goal**: 人間が決めた範囲の中で、`ShadowBranch` の承認・却下を監視エージェントに任せる。受け付けの判定はストアの純粋な方針で行い、`Irreversible` な操作は不変条件 4 のとおり人間の承認を要する（変えるには所有者の判断と AGENTS.md §0 の改訂が必要）。
 
-- [ ] `feat/approval-proofs`: `ApproveBranch` の証明を型付きにする（人間のデバイス署名／エージェントの承認 Capability＋方針評価の記録）、来歴への記録
+- [x] `feat/approval-proofs`: `ApproveBranch` の証明を型付きにする（人間のデバイス署名／エージェントの承認 Capability＋方針評価の記録）、来歴への記録（[ADR-0086](docs/adr/0086-typed-approval-proofs-and-provenance.md)）
 - [ ] `feat/approval-acceptance-policy`: ストア側の受け付け方針（リスク評価と副作用レベルから、エージェントだけ・エージェント＋人間・人間だけを決める）、自己承認の拒否（ブランチのエージェント自身・同じ付与系列のトークン）、承認の回数・頻度の上限
 - [ ] `feat/token-lineage`: Capability トークンの付与系列 ID（派生トークン間の自己承認を検出するため）
 - [ ] `feat/supervisor-approval-tools`: 監視エージェント向けの読み取り専用のブランチの差分ビュー（作業エージェントの文章は信頼しない引用として渡す）と、承認 Capability を持つときだけ公開する `approve_branch` / `reject_branch` の MCP ツール、通知の振り分け（人間 UI・エージェント・エージェント→人間）

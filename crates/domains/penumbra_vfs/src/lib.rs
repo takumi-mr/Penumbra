@@ -1040,6 +1040,7 @@ impl StateDomain for VfsDomain {
                             },
                             "origin": c.origin.label(),
                             "approver": c.approver,
+                            "provenance": c.provenance,
                             "message": c.message,
                         })
                     })
