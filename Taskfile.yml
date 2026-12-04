@@ -80,13 +80,22 @@ tasks:
     cmds:
       - nix build .#tinyemu-demo -o result-tinyemu
 
-  emulator-test:
-    desc: Boot Linux on the emulator tier (needs Nix)
+  emulator-agent:
+    desc: Build the RISC-V guest agent and the images that run it (needs Nix and `rustup target add riscv64gc-unknown-linux-musl`; ADR-0092)
     deps: [emulator]
     env:
-      PENUMBRA_TINYEMU_DIR: "{{.ROOT_DIR}}/result-tinyemu"
+      CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+      CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_RUSTFLAGS: -C target-feature=+crt-static -C link-self-contained=yes -C strip=symbols
     cmds:
-      - cargo test --release -p penumbra_wasm --test tinyemu -- --nocapture
+      - cargo build --release -p penumbra_guest_agent --target riscv64gc-unknown-linux-musl
+      - nix shell --inputs-from . nixpkgs#e2fsprogs nixpkgs#python3 -c python3 -I emulators/tinyemu/agent_image.py --demo result-tinyemu --agent "${CARGO_TARGET_DIR:-target}/riscv64gc-unknown-linux-musl/release/penumbra_guest_agent" --output "${CARGO_TARGET_DIR:-target}/tinyemu"
+
+  emulator-test:
+    desc: Boot Linux on the emulator tier and let its guest agent edit the VFS (same needs as emulator-agent)
+    deps: [emulator-agent]
+    cmds:
+      - PENUMBRA_TINYEMU_DIR="$(realpath "${CARGO_TARGET_DIR:-target}/tinyemu")" cargo test --release -p penumbra_wasm --test tinyemu -- --nocapture
+      - PENUMBRA_TINYEMU_DIR="$(realpath "${CARGO_TARGET_DIR:-target}/tinyemu")" cargo test --release -p penumbrad --test it emulator_guest -- --nocapture --test-threads=1
 
   os-boot:
     desc: Boot the PID 1 image in QEMU and check the serial log (same as the OS Image CI job)

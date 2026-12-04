@@ -4,11 +4,12 @@
 
 ## Build and test
 
-Needs Nix on x86_64 Linux.
+Needs Nix on x86_64 Linux. The guest agent also needs `rustup target add riscv64gc-unknown-linux-musl`.
 
 ```sh
-task emulator       # result-tinyemu/{tinyemu.wasm,linux.img}
-task emulator-test  # boots Linux on the emulator tier
+task emulator        # result-tinyemu/{tinyemu.wasm,linux.img}
+task emulator-agent  # target/tinyemu/: the same, plus images that run the guest agent
+task emulator-test   # boots Linux on the emulator tier and lets the guest edit the VFS
 ```
 
 ## Files
@@ -19,7 +20,19 @@ task emulator-test  # boots Linux on the emulator tier
 | `penumbra_emu.c`               | The front end: image loading, console, disk in memory, main loop, WASI stubs. |
 | `cpu_hook.c`, `machine_hook.c` | Appended to TinyEMU's sources to reach private state (virtual time).          |
 | `penumbra_hooks.h`             | Declarations of those hooks.                                                  |
+| `penumbra_channel.c`           | The guest ABI channel, `/dev/hvc1` in the guest.                              |
+| `agent_image.py`               | Puts the guest agent into the demo disk and packs images that run it.         |
 | `pack.py`                      | Packs a boot loader, kernel and disk into an image.                           |
+
+## Reaching the OS from the guest
+
+The guest ABI is carried over a second console, `/dev/hvc1` ([ADR-0092](../../docs/adr/0092-guest-abi-channel-for-the-emulated-guest.md)). The guest agent speaks it:
+
+```sh
+penumbra_guest_agent --channel /dev/hvc1 uppercase
+```
+
+It pulls the VFS into `/work`, runs the tool and pushes the changes, which land in a `ShadowBranch` under the session's capability. Bytes on the device that are not a frame end the run.
 
 ## Your own image
 

@@ -193,7 +193,8 @@
 - [ ] `feat/wasm-emulator-tier`: ハードウェア仮想化がない環境での OS 系処理の受け皿（Wasm 内の CPU エミュレータ、`research/linux-in-wasm` の方式 1）。遅さを明示し、配備によっては拒否
   - [x] 第 1 段階（受け皿）: 配備側が渡すエミュレータの Wasm モジュールを `EmulatedWasm` 層として実行（ホスト ABI `penumbra_emu_v1`、Capability はホスト側、Fuel・実時間・メモリ・コンソールの上限、`--emulator-module`、[ADR-0090](docs/adr/0090-emulator-tier-hosting-an-external-wasm-emulator.md)）
   - [x] 第 2 段階: TinyEMU（RISC-V）を ABI v1 へ移植し、Linux の起動・コンソール・電源オフを確認して速度を計測（`emulators/tinyemu`、`task emulator-test`、[ADR-0091](docs/adr/0091-tinyemu-as-the-first-emulator.md)）
-    - [ ] 残り: ゲスト Linux から `guest_call` へ届くデバイスと、ゲスト側のエージェント（RISC-V 向けのビルド）
+    - [x] ゲスト Linux から `guest_call` へ届く通信路（2 本目の virtio コンソール `/dev/hvc1`）と RISC-V 向けのゲストエージェント。VFS の作業コピーを同期し、変更は `ShadowBranch` に入る（[ADR-0092](docs/adr/0092-guest-abi-channel-for-the-emulated-guest.md)）
+    - [ ] 残り: エージェント以外のプログラム向けの通信路のクライアント、途中で終了したエージェントの後の通信路の再同期
     - [x] 実行がエラーで終わってもコンソール出力を読める（`SandboxSession::console` を実行前に取得する。microVM 層も同じ）
     - [ ] 残り: メモリ使用量の計測（RAM とディスクは Wasm の線形メモリに載る）
     - [ ] 残り: CI でのビルドと起動の確認（今は `PENUMBRA_TINYEMU_DIR` を指定したときだけ実行）
@@ -201,7 +202,7 @@
     - [ ] 残り: 速度（ホスト直接実行の 100 倍以上遅く、大半はインタプリタのエミュレーション。JIT 型のエミュレータは保留中の unkernel とあわせて扱う）
     - [ ] 保留: unkernel（AArch64）は今は扱わない。カーネルのタスク切り替えが JSPI 前提で、Wasmtime で動かせるか未確認（調べるなら Binaryen の Asyncify を最初に試す）。x86_64（Bochs / container2wasm）は命令セットが複雑なため後回し
   - [ ] 第 3 段階: microVM 層と共通のイメージマニフェスト（大きなファイルをストレージ Capability 経由で読む）、注入された `Environment` による時刻・乱数の import
-  - [ ] 第 4 段階: ゲストエージェントの VFS 作業コピー同期（`VfsHandle`）、L7 ゲートウェイ経由のネットワーク、`penumbrad` から OS 系処理を実行する経路と許可の指定
+  - [ ] 第 4 段階: `VfsHandle`（マウント先の接頭辞・読み取り専用）をこの層で強制して受け付ける、L7 ゲートウェイ経由のネットワーク、`penumbrad` から OS 系処理を実行する経路と許可の指定
 - [ ] 層ごとの起動スナップショット（microVM のメモリの CoW 復元・Wasm の事前初期化）。層をまたいだ持ち運びはしない
 
 ---

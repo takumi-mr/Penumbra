@@ -38,6 +38,7 @@ enum {
     EXIT_POWERED_OFF = 0,
     EXIT_BAD_IMAGE = 2,
     EXIT_STUCK = 3,
+    EXIT_BAD_CHANNEL = 4,
 };
 
 #define MAGIC "PNMBRTE1"
@@ -329,9 +330,16 @@ __attribute__((export_name("penumbra_emu_v1_run"))) int32_t penumbra_emu_v1_run(
         int fed = feed_input(m, &con);
 
         virt_machine_interp(m, CYCLES_PER_SLICE);
+        if (penumbra_channel_error()) {
+            report("\n[penumbra-tinyemu] guest ABI channel failed: %s\n",
+                   penumbra_channel_error());
+            return EXIT_BAD_CHANNEL;
+        }
+        /* Delivering raises an interrupt, so a waiting CPU wakes before any time is skipped. */
+        fed += penumbra_channel_feed();
         jumped = penumbra_machine_skip_idle(m);
         if (jumped < 0) {
-            if (!fed && !input_pending(&con)) {
+            if (!fed && !input_pending(&con) && !penumbra_channel_pending()) {
                 report("\n[penumbra-tinyemu] the guest is idle and nothing can wake it\n");
                 return EXIT_STUCK;
             }

@@ -22,4 +22,26 @@ int64_t penumbra_machine_skip_idle(struct VirtMachine *m);
 /* Instructions executed or skipped so far. */
 uint64_t penumbra_machine_cycles(struct VirtMachine *m);
 
+/*
+ * The guest ABI channel (penumbra_channel.c, ADR-0092). The macro is expanded inside TinyEMU's
+ * machine setup, before the device tree is built, and adds the next virtio device there.
+ */
+#define PENUMBRA_ADD_CHANNEL(s, vbus, irq_num)          \
+    do {                                                \
+        (vbus)->irq = &(s)->plic_irq[(irq_num)];        \
+        penumbra_channel_init(vbus);                    \
+        (vbus)->addr += VIRTIO_SIZE;                    \
+        (irq_num)++;                                    \
+        (s)->virtio_count++;                            \
+    } while (0)
+
+/* Creates the channel's device on the bus (a VIRTIOBusDef) and returns it. */
+void *penumbra_channel_init(void *bus);
+/* Delivers as much of a pending reply as the guest has room for; returns the bytes delivered. */
+int penumbra_channel_feed(void);
+/* Whether a reply is still waiting to be delivered. */
+int penumbra_channel_pending(void);
+/* Why the channel failed, or NULL. */
+const char *penumbra_channel_error(void);
+
 #endif

@@ -1,9 +1,52 @@
 use penumbra_guest_abi::workspace::{Baseline, LocalTree, TreeError, push, sync};
 use penumbra_guest_abi::{GuestSdk, StreamTransport};
+use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
 use std::collections::BTreeMap;
 use std::fmt::Display;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use vsock::{VMADDR_CID_HOST, VsockStream};
+
+/// Where the host is and what to run.
+pub(crate) struct Options {
+    /// A device that carries the guest ABI (the emulator tier), instead of `virtio-vsock`.
+    pub(crate) channel: Option<PathBuf>,
+    tools: Vec<String>,
+}
+
+impl Options {
+    pub(crate) fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
+        let mut channel = None;
+        let mut tools = Vec::new();
+        while let Some(arg) = args.next() {
+            if arg == "--channel" {
+                channel = Some(PathBuf::from(args.next().ok_or("--channel needs a path")?));
+            } else {
+                tools.push(arg);
+            }
+        }
+        if tools.is_empty() {
+            tools.push("noop".into());
+        }
+        Ok(Self { channel, tools })
+    }
+}
+
+/// Opens the channel device as a transparent byte stream: no echo, no line editing, no newline
+/// translation.
+fn open_channel(path: &Path) -> Result<File, String> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| fail("open the channel")(&e))?;
+    let mut mode = tcgetattr(&file).map_err(|e| fail("read the channel's mode")(&e))?;
+    mode.make_raw();
+    tcsetattr(&file, OptionalActions::Now, &mode)
+        .map_err(|e| fail("set the channel to raw mode")(&e))?;
+    Ok(file)
+}
 
 /// The host serves the guest ABI on this vsock port (`penumbra_microvm::GUEST_ABI_PORT`).
 const HOST_PORT: u32 = 1024;
@@ -123,24 +166,36 @@ fn run_tool(name: &str, tree: &mut FsTree) -> Result<(), String> {
     }
 }
 
+/// Connects to the host and runs the tools.
+pub(crate) fn run(options: &Options) -> Result<(), String> {
+    std::fs::create_dir_all(WORK_DIR).map_err(|e| fail("create /work")(&e))?;
+    // A first sync knows nothing about files that are already there, and would push them.
+    if std::fs::read_dir(WORK_DIR)
+        .map_err(|e| fail("read /work")(&e))?
+        .next()
+        .is_some()
+    {
+        return Err(format!("the working copy {WORK_DIR} is not empty"));
+    }
+    if let Some(path) = &options.channel {
+        run_tools(open_channel(path)?, &options.tools)
+    } else {
+        let stream = VsockStream::connect_with_cid_port(VMADDR_CID_HOST, HOST_PORT)
+            .map_err(|e| fail("connect to the host")(&e))?;
+        run_tools(stream, &options.tools)
+    }
+}
+
 /// Runs each named tool in turn. Before each one the working copy is synced with the host, which
 /// reads only what changed there; after each one the changes are pushed.
-pub(crate) fn run() -> Result<(), String> {
-    let mut tools: Vec<String> = std::env::args().skip(1).collect();
-    if tools.is_empty() {
-        tools.push("noop".into());
-    }
-    std::fs::create_dir_all(WORK_DIR).map_err(|e| fail("create /work")(&e))?;
-
-    let stream = VsockStream::connect_with_cid_port(VMADDR_CID_HOST, HOST_PORT)
-        .map_err(|e| fail("connect to the host")(&e))?;
+fn run_tools(stream: impl Read + Write, tools: &[String]) -> Result<(), String> {
     let mut sdk = GuestSdk::new(StreamTransport::new(stream));
     let mut tree = FsTree {
         root: PathBuf::from(WORK_DIR),
     };
     let mut baseline = Baseline::empty("");
 
-    for tool in &tools {
+    for tool in tools {
         let synced = sync(&mut sdk, &mut tree, &mut baseline).map_err(|e| fail("sync")(&e))?;
         println!(
             "SYNC files={} fetched={} removed={} kept_local={}",
