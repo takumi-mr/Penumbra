@@ -7,6 +7,7 @@
 //! 現在の提供物:
 //! - `signer::SoftwareSigner`: メモリ上の P-256 鍵による承認署名器（開発・テスト専用）。
 //! - `secure_enclave::SecureEnclaveSigner`: Apple Secure Enclave の鍵と本人確認による署名器（macOS、ADR-0096）。
+//! - `windows_hello::WindowsHelloSigner`: Windows Hello の鍵と本人確認による署名器（Windows と WSL、ADR-0100）。
 //! - `display::KmsDisplay`: DRM/KMS ダムバッファへの全画面出力（Linux）。
 //! - `input::EvdevSource`: 純 Rust の evdev による物理入力（Linux、ADR-0056）。
 //! - `boot`: PID 1 の疑似ファイルシステムのマウントと電源オフ（Linux、ADR-0046）。
@@ -17,7 +18,7 @@
 //! - `sys_abi::HostPlatform`: `penumbra_sys_abi`（メモリ・IPC・タスク・デバイス）のホスト OS 実装（ADR-0055）。
 //!
 //! 予定（後続 PR）:
-//! - TPM 2.0 / Windows Hello による本人確認付き署名器。
+//! - TPM 2.0 を直接使う署名器（Linux）。
 //! - Milestone 5 のカーネル境界（DMA リングバッファ・Capability IPC・NIC DMA）。
 
 pub mod boot;
@@ -31,3 +32,4 @@ pub mod secure_enclave;
 pub mod signer;
 pub mod storage;
 pub mod sys_abi;
+pub mod windows_hello;

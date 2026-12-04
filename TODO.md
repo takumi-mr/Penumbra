@@ -144,7 +144,9 @@
 - [x] `feat/semantic-l7-gateway`: Semantic L7 Gateway（TLS 終端、gRPC/HTTP メソッド単位・引数上限単位の Capability 検証、`.proto` → MCP ツールスキーマ自動生成、[ADR-0031](docs/adr/0031-semantic-l7-gateway.md)）
 - [ ] `feat/cloud-offload-scheduler`: バッテリー残量・RTT・計算コストに基づく `Computed` / Wasm / LLM 推論の縮小委譲トークン付きクラウドオフロード
 - [x] `feat/hardware-attestation`: 承認署名（ECDSA P-256）を必須とする不可逆操作コミット検証。`penumbra_hal` クレートを新設し、開発用ソフトウェア署名器（`--dev-attestation`）を実装（[ADR-0041](docs/adr/0041-hardware-attested-approval-of-irreversible-commits.md)）
-- [ ] `feat/hal-tpm-signer`: TPM 2.0（Windows Hello を含む）による本人確認付き承認署名器（CI は swtpm で検証）
+- [ ] `feat/hal-tpm-signer`: TPM 2.0 を直接使う本人確認付き承認署名器（Linux、CI は swtpm で検証）
+- [x] `feat/hal-windows-hello-signer`: Windows Hello の鍵（RSA）による承認署名器。Windows と WSL から使い、鍵は固定の名前で永続化する（`--windows-hello-attestation`、[ADR-0100](docs/adr/0100-windows-hello-approval-signer-with-a-persisted-rsa-key.md)）
+  - [ ] 残り: 指紋・顔認証の実機確認（PIN は確認済み）、鍵が TPM にあることの確認（鍵アテステーション）、署名の待ち時間を画面の描画から切り離す、Windows の CI ジョブ
 - [x] `feat/hal-secure-enclave-signer`: Apple Secure Enclave（本人確認付き鍵）による承認署名器。鍵は起動のたびに作り、保存しない（`--secure-enclave-attestation`、[ADR-0096](docs/adr/0096-secure-enclave-approval-signer-with-ephemeral-keys.md)）
   - [ ] 残り: 鍵の永続化（プロビジョニングプロファイル付きの署名が必要）、署名の待ち時間を画面の描画から切り離す、macOS の CI ジョブ
 - [ ] `feat/remote-approval-signing`: 承認 challenge を利用者の端末へ送り、端末側で署名するリモート承認（ADR-0016）と鍵アテステーション（TPM EK 証明書 / App Attest）

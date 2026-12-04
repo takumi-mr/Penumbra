@@ -198,7 +198,7 @@ impl ApprovalRecord {
             approver_token_id: None,
             approver_scope_digest: None,
             device_id: attestation.map(|a| a.device_id.to_string()),
-            signature_digest: attestation.map(|a| Sha256::digest(a.signature).into()),
+            signature_digest: attestation.map(|a| Sha256::digest(&a.signature).into()),
             policy_evaluation: None,
             escalated,
         }

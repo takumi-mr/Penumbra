@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 penumbra_capability = { path = "../../core/penumbra_capability" }
 penumbra_sys_abi = { path = "../../core/penumbra_sys_abi" }
+base64.workspace = true
 getrandom.workspace = true
 memmap2.workspace = true
 

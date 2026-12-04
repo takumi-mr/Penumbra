@@ -1,15 +1,20 @@
 //! 不可逆操作の承認に対するハードウェア署名（ADR-0041）。
 //!
 //! `Irreversible` な Effect を Main へコミットするには、承認者本人に登録された署名デバイス
-//! （TPM / Secure Enclave。開発時はソフトウェア鍵）で `ApprovalChallenge` に署名した
-//! `ApprovalAttestation` が必要になる。署名方式は TPM と Secure Enclave の両方が対応する
-//! ECDSA P-256（SHA-256）。
+//! （TPM / Secure Enclave / Windows Hello。開発時はソフトウェア鍵）で `ApprovalChallenge` に
+//! 署名した `ApprovalAttestation` が必要になる。署名方式は、TPM と Secure Enclave が対応する
+//! ECDSA P-256（SHA-256）と、Windows Hello の RSASSA-PKCS1-v1_5（SHA-256、ADR-0100）。
+//! どちらで検証するかは**登録した公開鍵**が決め、署名の側からは選べない。
 //!
 //! このモジュールは純粋な検証ロジックと、署名デバイスの抽象（`ApprovalSigner`）だけを持つ。
 //! デバイスの実装（ハードウェアへのアクセス）は `penumbra_hal` に閉じ込める。
 
 use p256::ecdsa::signature::{Signer as _, Verifier as _};
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
+use rsa::PublicKey as RsaPublicKey;
+use rsa::pkcs1v15;
+use rsa::pkcs8::{DecodePublicKey as _, EncodePublicKey as _};
+use rsa::traits::PublicKeyParts as _;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -18,7 +23,10 @@ use uuid::Uuid;
 /// 署名対象バイト列の先頭に置くドメイン分離タグ。
 const CHALLENGE_DOMAIN: &[u8] = b"penumbra/approval-attestation/v1";
 
-/// 署名デバイスの識別子（SEC1 非圧縮公開鍵の SHA-256 先頭 16 バイト）。
+/// 受け付ける RSA の法のビット数。下限は安全性のため、上限は検証の負荷を抑えるため。
+const RSA_MODULUS_BITS: std::ops::RangeInclusive<u32> = 2048..=4096;
+
+/// 署名デバイスの識別子（公開鍵の正規形の SHA-256 先頭 16 バイト）。
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeviceId(pub [u8; 16]);
 
@@ -43,6 +51,8 @@ pub enum DeviceKind {
     Tpm,
     /// Apple Secure Enclave に保存された鍵。
     SecureEnclave,
+    /// Windows Hello の鍵。鍵が TPM にあるかどうかは確かめていない（ADR-0100）。
+    WindowsHello,
 }
 
 impl DeviceKind {
@@ -53,40 +63,93 @@ impl DeviceKind {
     }
 }
 
-/// 検証済みの P-256 公開鍵。
-#[derive(Clone, PartialEq, Eq)]
-pub struct DevicePublicKey(VerifyingKey);
+/// 検証済みのデバイス公開鍵（ECDSA P-256 か RSA）。
+#[derive(Clone)]
+pub struct DevicePublicKey {
+    /// 正規形（P-256 は SEC1 非圧縮形式、RSA は `SubjectPublicKeyInfo` の DER）。
+    encoded: Vec<u8>,
+    verifier: Verifier,
+}
+
+#[derive(Clone)]
+enum Verifier {
+    P256(VerifyingKey),
+    Rsa(pkcs1v15::VerifyingKey<rsa::sha2::Sha256>),
+}
 
 impl DevicePublicKey {
-    /// SEC1 形式（圧縮・非圧縮）の公開鍵を読み込む。
+    /// SEC1 形式（圧縮・非圧縮）の P-256 公開鍵を読み込む。
     ///
     /// # Errors
     /// 曲線上の有効な点でなければ `AttestationError::InvalidPublicKey`。
     pub fn from_sec1_bytes(bytes: &[u8]) -> Result<Self, AttestationError> {
         VerifyingKey::from_sec1_bytes(bytes)
-            .map(Self)
+            .map(Self::p256)
             .map_err(|_| AttestationError::InvalidPublicKey)
     }
 
-    /// SEC1 非圧縮形式（65 バイト）。
+    /// `SubjectPublicKeyInfo`（DER）形式の RSA 公開鍵を読み込む。
+    ///
+    /// # Errors
+    /// RSA の公開鍵として読めないか、法が 2048〜4096 ビットでなければ
+    /// `AttestationError::InvalidPublicKey`。
+    pub fn from_rsa_spki_der(der: &[u8]) -> Result<Self, AttestationError> {
+        let key = RsaPublicKey::from_public_key_der(der)
+            .map_err(|_| AttestationError::InvalidPublicKey)?;
+        if !RSA_MODULUS_BITS.contains(&key.n().bit_width()) {
+            return Err(AttestationError::InvalidPublicKey);
+        }
+        let encoded = key
+            .to_public_key_der()
+            .map_err(|_| AttestationError::InvalidPublicKey)?
+            .into_vec();
+        Ok(Self {
+            encoded,
+            verifier: Verifier::Rsa(pkcs1v15::VerifyingKey::new(key)),
+        })
+    }
+
+    fn p256(key: VerifyingKey) -> Self {
+        Self {
+            encoded: key.to_sec1_point(false).as_bytes().to_vec(),
+            verifier: Verifier::P256(key),
+        }
+    }
+
+    /// 正規形のバイト列。P-256 は SEC1 非圧縮形式（65 バイト）、RSA は `SubjectPublicKeyInfo`
+    /// の DER。
     #[must_use]
-    pub fn to_sec1_bytes(&self) -> Vec<u8> {
-        self.0.to_sec1_point(false).as_bytes().to_vec()
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.encoded
     }
 
     /// 公開鍵から導出したデバイス ID。
     #[must_use]
     pub fn device_id(&self) -> DeviceId {
-        let digest = Sha256::digest(self.to_sec1_bytes());
+        let digest = Sha256::digest(&self.encoded);
         let mut id = [0u8; 16];
         id.copy_from_slice(&digest[..16]);
         DeviceId(id)
     }
 
-    fn verify(&self, message: &[u8], signature: &[u8; 64]) -> bool {
-        Signature::from_slice(signature).is_ok_and(|sig| self.0.verify(message, &sig).is_ok())
+    fn verify(&self, message: &[u8], signature: &[u8]) -> bool {
+        match &self.verifier {
+            Verifier::P256(key) => {
+                Signature::from_slice(signature).is_ok_and(|sig| key.verify(message, &sig).is_ok())
+            }
+            Verifier::Rsa(key) => pkcs1v15::Signature::try_from(signature)
+                .is_ok_and(|sig| key.verify(message, &sig).is_ok()),
+        }
     }
 }
+
+impl PartialEq for DevicePublicKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.encoded == other.encoded
+    }
+}
+
+impl Eq for DevicePublicKey {}
 
 impl fmt::Debug for DevicePublicKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -149,8 +212,9 @@ impl ApprovalChallenge {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalAttestation {
     pub device_id: DeviceId,
-    /// ECDSA P-256 / SHA-256 署名（r ‖ s の固定長 64 バイト）。
-    pub signature: [u8; 64],
+    /// SHA-256 の署名。形式は署名デバイスの鍵で決まる: P-256 は r ‖ s の固定長 64 バイト、
+    /// RSA は RSASSA-PKCS1-v1_5（法と同じ長さ）。
+    pub signature: Vec<u8>,
 }
 
 impl ApprovalAttestation {
@@ -163,7 +227,7 @@ impl ApprovalAttestation {
         let signature = Signature::from_der(der).map_err(|_| AttestationError::InvalidSignature)?;
         Ok(Self {
             device_id,
-            signature: signature.to_bytes().into(),
+            signature: signature.to_bytes().to_vec(),
         })
     }
 }
@@ -314,7 +378,7 @@ impl InMemoryP256Key {
 
     #[must_use]
     pub fn public_key(&self) -> DevicePublicKey {
-        DevicePublicKey(*self.0.verifying_key())
+        DevicePublicKey::p256(*self.0.verifying_key())
     }
 
     /// `challenge` に署名する（本人確認なし）。
@@ -323,7 +387,7 @@ impl InMemoryP256Key {
         let signature: Signature = self.0.sign(&challenge.signing_bytes());
         ApprovalAttestation {
             device_id: self.public_key().device_id(),
-            signature: signature.to_bytes().into(),
+            signature: signature.to_bytes().to_vec(),
         }
     }
 }
@@ -338,7 +402,7 @@ impl fmt::Debug for InMemoryP256Key {
 /// 署名検証・登録の失敗。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AttestationError {
-    #[error("invalid P-256 public key")]
+    #[error("invalid device public key")]
     InvalidPublicKey,
     #[error("invalid P-256 private key")]
     InvalidPrivateKey,
