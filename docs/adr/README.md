@@ -97,3 +97,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0088](0088-store-side-approval-acceptance-policy.md) | A store-side acceptance policy for branch approvals | Accepted |
 | [0089](0089-branch-decision-ledger.md) | A hash-chained ledger of branch approvals and rejections | Accepted |
 | [0090](0090-emulator-tier-hosting-an-external-wasm-emulator.md) | The emulator tier hosts a deployment-supplied Wasm emulator behind a narrow host ABI | Accepted |
+| [0091](0091-tinyemu-as-the-first-emulator.md) | TinyEMU (RISC-V) as the first emulator, built with Nix | Accepted |
