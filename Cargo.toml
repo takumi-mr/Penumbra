@@ -94,6 +94,8 @@ tree-sitter-json = "0.24.8"
 tree-sitter-toml-ng = "0.7.0"
 tree-sitter-md = { version = "0.5.4", default-features = false }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+# 秘密の値を破棄するときに消去する（TPM の PIN、ADR-0101）
+zeroize = "1.9"
 # Windows Hello の承認署名（RSA）の検証だけに使う（ADR-0100）
 rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15", "std"] }
 

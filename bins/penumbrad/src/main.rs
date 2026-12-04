@@ -135,8 +135,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
 
-    // Windows Hello のヘルパーは、封鎖が exec を禁止する前に起動する（ADR-0100）。スレッドは作らない
-    let hello_helper = windows_hello_helper(&args).unwrap_or_else(|e| init::fatal(e));
+    // 署名デバイスのうち封鎖の前に開く必要があるもの（ADR-0100 / ADR-0101）。スレッドは作らない
+    let prepared = prepare_attestation(&args).unwrap_or_else(|e| init::fatal(e));
 
     if is_mini_app {
         // ウィンドウモードは GPU ドライバ・X11 / Wayland を使うため封鎖対象外
@@ -174,7 +174,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let signer = approval_signer(&args, hello_helper).unwrap_or_else(|e| init::fatal(e));
+    let signer = approval_signer(&args, prepared).unwrap_or_else(|e| init::fatal(e));
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(worker_threads)
@@ -404,44 +404,97 @@ fn run_kms(
 }
 
 /// 承認署名器を選ぶ起動の指定。同時に指定できるのは 1 つだけ。
-const ATTESTATION_FLAGS: [&str; 3] = [
+const ATTESTATION_FLAGS: [&str; 4] = [
     "--dev-attestation",
     "--secure-enclave-attestation",
+    "--tpm-attestation",
     "--windows-hello-attestation",
 ];
 
-/// `--windows-hello-attestation` 指定時だけ、Windows Hello のヘルパーを起動する（ADR-0100）。
-/// 封鎖の前に呼ぶ。署名器の指定が重なっていれば、ここで拒否する。
-fn windows_hello_helper(args: &[String]) -> Result<Option<WindowsHelloHelper>, String> {
+/// 封鎖の前に開いた署名デバイス。
+enum PreparedAttestation {
+    /// 封鎖の後で作る署名器（なしを含む）。
+    Later,
+    /// 起動済みの Windows Hello のヘルパー。鍵は後で開く（本人確認の画面を待つ）。
+    WindowsHello(WindowsHelloHelper),
+    /// 開き終えた署名器。
+    Ready(Arc<dyn ApprovalSigner>),
+}
+
+/// 署名器の指定を確かめ、封鎖の後では開けないもの（Windows Hello のヘルパーの起動、TPM の
+/// デバイス・鍵ファイル・端末）を開く。
+fn prepare_attestation(args: &[String]) -> Result<PreparedAttestation, String> {
     let chosen: Vec<&str> = ATTESTATION_FLAGS
         .into_iter()
         .filter(|flag| args.iter().any(|a| a == flag))
         .collect();
-    if chosen.len() > 1 {
-        return Err(format!("{} are exclusive", chosen.join(" and ")));
+    match chosen.as_slice() {
+        ["--windows-hello-attestation"] => WindowsHelloHelper::spawn()
+            .map(PreparedAttestation::WindowsHello)
+            .map_err(|e| e.to_string()),
+        ["--tpm-attestation"] => tpm_signer(args).map(PreparedAttestation::Ready),
+        [] | [_] => Ok(PreparedAttestation::Later),
+        _ => Err(format!("{} are exclusive", chosen.join(" and "))),
     }
-    if chosen != ["--windows-hello-attestation"] {
-        return Ok(None);
-    }
-    WindowsHelloHelper::spawn()
-        .map(Some)
-        .map_err(|e| e.to_string())
 }
 
-/// 起動の指定に応じて承認署名器を作る。`--windows-hello-attestation`（Windows と WSL、ADR-0100）、
+/// `--tpm-attestation`（Linux、ADR-0101）。`--tpm-device`（既定 `/dev/tpmrm0`）と
+/// `--tpm-key`（既定 `~/.config/penumbra/tpm-approval.key`）を指定できる。
+#[cfg(target_os = "linux")]
+fn tpm_signer(args: &[String]) -> Result<Arc<dyn ApprovalSigner>, String> {
+    use penumbra_hal::tpm::{DeviceTransport, TerminalPinPrompt, TpmSigner};
+    use std::path::PathBuf;
+
+    // KMS モードのキー入力は端末にも届くので、PIN を端末で受け取れない
+    if args.iter().any(|a| a == "--kms") {
+        return Err("--tpm-attestation cannot be used with --kms yet".to_string());
+    }
+    let device = arg_value(args, "--tpm-device").unwrap_or_else(|| "/dev/tpmrm0".to_string());
+    let key_file = match arg_value(args, "--tpm-key") {
+        Some(path) => PathBuf::from(path),
+        None => penumbra_hal::secret::user_directory()
+            .map_err(|e| format!("--tpm-attestation: {e} (pass --tpm-key)"))?
+            .join("tpm-approval.key"),
+    };
+    let prompt = TerminalPinPrompt::open()
+        .map_err(|e| format!("--tpm-attestation needs a terminal for the PIN: {e}"))?;
+    let transport = DeviceTransport::open(std::path::Path::new(&device))
+        .map_err(|e| format!("{device}: {e} (access usually needs the 'tss' group)"))?;
+    let signer = TpmSigner::open(Box::new(transport), &key_file, Box::new(prompt))
+        .map_err(|e| e.to_string())?;
+    info!(
+        device = %signer.device_id(),
+        key_file = %key_file.display(),
+        created = signer.created_key(),
+        "using a TPM approval key: each irreversible approval asks for its PIN on this terminal"
+    );
+    Ok(Arc::new(signer))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tpm_signer(_args: &[String]) -> Result<Arc<dyn ApprovalSigner>, String> {
+    Err("--tpm-attestation is available on Linux only".to_string())
+}
+
+/// 起動の指定に応じて承認署名器を作る。`--tpm-attestation`（Linux、ADR-0101）、
+/// `--windows-hello-attestation`（Windows と WSL、ADR-0100）、
 /// `--secure-enclave-attestation`（macOS、ADR-0096）、`--dev-attestation`（開発用のソフトウェア鍵）。
 fn approval_signer(
     args: &[String],
-    hello_helper: Option<WindowsHelloHelper>,
+    prepared: PreparedAttestation,
 ) -> Result<Option<Arc<dyn ApprovalSigner>>, String> {
-    if let Some(helper) = hello_helper {
-        let signer =
-            WindowsHelloSigner::open(helper, APPROVAL_KEY_NAME).map_err(|e| e.to_string())?;
-        info!(
-            device = %signer.device_id(),
-            "using the Windows Hello approval key: each irreversible approval asks for the PIN or biometrics"
-        );
-        return Ok(Some(Arc::new(signer)));
+    match prepared {
+        PreparedAttestation::Later => {}
+        PreparedAttestation::Ready(signer) => return Ok(Some(signer)),
+        PreparedAttestation::WindowsHello(helper) => {
+            let signer =
+                WindowsHelloSigner::open(helper, APPROVAL_KEY_NAME).map_err(|e| e.to_string())?;
+            info!(
+                device = %signer.device_id(),
+                "using the Windows Hello approval key: each irreversible approval asks for the PIN or biometrics"
+            );
+            return Ok(Some(Arc::new(signer)));
+        }
     }
     if args.iter().any(|a| a == "--secure-enclave-attestation") {
         return secure_enclave_signer().map(Some);

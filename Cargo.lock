@@ -865,6 +865,7 @@ dependencies = [
  "digest 0.11.3",
  "ff",
  "group",
+ "hkdf",
  "hybrid-array",
  "pkcs8",
  "rand_core 0.10.1",
@@ -1312,6 +1313,15 @@ name = "hexf-parse"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
+
+[[package]]
+name = "hkdf"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
+dependencies = [
+ "hmac 0.13.0",
+]
 
 [[package]]
 name = "hmac"
@@ -2377,13 +2387,17 @@ dependencies = [
  "drm",
  "evdev",
  "getrandom 0.2.17",
+ "hmac 0.12.1",
  "memmap2",
+ "p256",
  "penumbra_capability",
  "penumbra_sys_abi",
  "rustix 1.1.6",
  "security-framework",
  "security-framework-sys",
+ "sha2 0.10.9",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
