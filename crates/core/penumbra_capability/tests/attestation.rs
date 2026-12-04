@@ -224,3 +224,54 @@ fn hardware_backed_kinds() {
     assert!(DeviceKind::Tpm.is_hardware_backed());
     assert!(DeviceKind::SecureEnclave.is_hardware_backed());
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "ECDSA is too slow under Miri")]
+fn a_der_signature_converts_to_the_fixed_form_and_verifies() {
+    use p256::ecdsa::Signature;
+    use penumbra_capability::attestation::{
+        ApprovalAttestation, ApprovalChallenge, AttestationError, DeviceKind, DeviceRegistry,
+        InMemoryP256Key,
+    };
+    use uuid::Uuid;
+
+    let key = InMemoryP256Key::from_scalar_bytes(&[7; 32]).unwrap();
+    let mut devices = DeviceRegistry::new();
+    let id = devices
+        .register("human", DeviceKind::SecureEnclave, key.public_key())
+        .unwrap();
+    let challenge = ApprovalChallenge {
+        branch_id: Uuid::from_u128(1),
+        effect_id: Uuid::from_u128(2),
+        base_revision: 3,
+        approver_user_id: "human".to_string(),
+        nonce: Uuid::from_u128(4),
+        summary: "publish".to_string(),
+        payload_digest: [5; 32],
+    };
+    let fixed = key.sign(&challenge);
+    let signature = Signature::from_slice(&fixed.signature).unwrap();
+
+    let converted =
+        ApprovalAttestation::from_der_signature(id, signature.to_der().as_bytes()).unwrap();
+    assert_eq!(converted, fixed);
+    devices.verify(&challenge, &converted).unwrap();
+
+    // Hardware does not promise a low `s`: the negated `s` is also a valid signature.
+    let (r, s) = signature.split_scalars();
+    let negated = Signature::from_scalars(r, -*s).unwrap();
+    let converted =
+        ApprovalAttestation::from_der_signature(id, negated.to_der().as_bytes()).unwrap();
+    assert_ne!(converted.signature, fixed.signature);
+    devices.verify(&challenge, &converted).unwrap();
+
+    // Not DER: the fixed form, a truncated encoding, and nothing.
+    let der = signature.to_der();
+    let bytes = der.as_bytes();
+    for bad in [&fixed.signature[..], &bytes[..bytes.len() - 1], &[]] {
+        assert_eq!(
+            ApprovalAttestation::from_der_signature(id, bad),
+            Err(AttestationError::InvalidSignature)
+        );
+    }
+}

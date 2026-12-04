@@ -17,6 +17,12 @@ drm = { workspace = true, optional = true }
 evdev = { workspace = true, optional = true }
 rustix = { workspace = true, features = ["event", "fs", "mount", "net", "system", "thread"] }
 
+# Secure Enclave 署名器（ADR-0096）。安全な API だけを使う
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = { workspace = true }
+# アクセス制御のフラグの定数だけを使う
+security-framework-sys = { workspace = true }
+
 [features]
 # `kms`: DRM/KMS 出力と evdev 物理入力（Linux）。C ライブラリは要らない（ADR-0056）。
 # 無効にすると署名デバイスだけになる（ヘッドレスの静的ビルド用、ADR-0046）。
