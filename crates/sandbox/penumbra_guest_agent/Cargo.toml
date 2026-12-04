@@ -1,6 +1,6 @@
 [package]
 name = "penumbra_guest_agent"
-description = "A guest-side agent for microVMs: pulls the host's VFS into a local working copy over vsock, runs a tool on it, and pushes the changes back (ADR-0068)."
+description = "A guest-side agent: pulls the host's VFS into a local working copy over virtio-vsock (microVM) or a console device (emulator), runs a tool on it, and pushes the changes back (ADR-0068, ADR-0092)."
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -10,7 +10,7 @@ license.workspace = true
 penumbra_guest_abi = { path = "../penumbra_guest_abi", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { workspace = true, features = ["system", "fs"] }
+rustix = { workspace = true, features = ["system", "fs", "termios"] }
 vsock.workspace = true
 
 [lints]

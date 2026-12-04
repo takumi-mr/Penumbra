@@ -42,6 +42,7 @@ penumbra_shell = { path = "../../crates/ui/penumbra_shell" }
 os_ui_macros = { path = "../../crates/os_ui_macros" }
 penumbra_compositor = { path = "../../crates/ui/penumbra_compositor" }
 penumbra_scene = { path = "../../crates/ui/penumbra_scene" }
+penumbra_vfs = { path = "../../crates/domains/penumbra_vfs" }
 serde.workspace = true
 serde_json.workspace = true
 wasmtime.workspace = true

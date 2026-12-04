@@ -29,10 +29,15 @@ let
       # 64 ビットの CPU だけをビルドする（TinyEMU が emscripten 向けに持つ分岐を使う）
       sed -i '/with emscripten we compile a single CPU/{n;s/^#if defined(EMSCRIPTEN)$/#if 1/}' riscv_cpu.c
       grep -A1 'with emscripten we compile a single CPU' riscv_cpu.c | grep -qx '#if 1'
+      # ゲスト ABI の通信路（2 本目の virtio コンソール、ADR-0092）。デバイスツリーを作る前に、
+      # ブロックデバイスの後へ追加する
+      substituteInPlace riscv_machine.c --replace-fail '/* virtio filesystem */' \
+        'PENUMBRA_ADD_CHANNEL(s, vbus, irq_num); /* virtio filesystem */'
       cat ${./cpu_hook.c} >> riscv_cpu.c
       cat ${./machine_hook.c} >> riscv_machine.c
       cp ${./penumbra_emu.c} penumbra_emu.c
       cp ${./penumbra_hooks.h} penumbra_hooks.h
+      cp ${./penumbra_channel.c} penumbra_channel.c
     '';
 
     buildPhase = ''
@@ -41,7 +46,7 @@ let
         -DMAX_XLEN=64 -DCONFIG_RISCV_MAX_XLEN=64 -include penumbra_hooks.h \
         -nostartfiles -Wl,--no-entry -Wl,-z,stack-size=1048576 -Wl,--strip-all \
         -o tinyemu.wasm \
-        penumbra_emu.c riscv_cpu.c riscv_machine.c softfp.c virtio.c pci.c iomem.c cutils.c \
+        penumbra_emu.c penumbra_channel.c riscv_cpu.c riscv_machine.c softfp.c virtio.c pci.c iomem.c cutils.c \
         simplefb.c
       runHook postBuild
     '';
@@ -84,6 +89,8 @@ let
     python3 -I ${./pack.py} --bios bbl64.bin --kernel kernel-riscv64.bin \
       --rootfs root-riscv64.bin --expect '~ # ' --input input --output "$out/linux.img"
     cp ${emulator}/tinyemu.wasm "$out/tinyemu.wasm"
+    # ゲストエージェントを入れたイメージを作る材料（agent_image.py、ADR-0092）
+    install -Dm644 -t "$out/guest" bbl64.bin kernel-riscv64.bin root-riscv64.bin
   '';
 in
 {
