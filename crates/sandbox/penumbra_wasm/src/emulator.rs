@@ -29,6 +29,9 @@
 //! `SandboxLimits::cpu_budget` is Wasm fuel, spent by the *emulator's* instructions, so one
 //! guest instruction costs many units. A wall-clock limit (epoch interruption) and a memory
 //! limit come from [`EmulatorConfig`].
+//!
+//! The console is also available through [`SandboxSession::console`], which is how the output of
+//! a session that ran out of a limit or trapped can be read.
 
 use crate::sandbox::WasmSandboxError;
 use penumbra_core::core_types::StateDomain;
@@ -36,13 +39,13 @@ use penumbra_guest_abi::codes::{HOST_RC_MEMORY_OOB, HOST_RC_OK, HOST_RC_PARSE_ER
 use penumbra_guest_abi::wire::MAX_MESSAGE_BYTES;
 use penumbra_guest_abi::{GuestProxy, McpGateway};
 use penumbra_sandbox::{
-    BoxFuture, ImageFormat, SandboxBackend, SandboxError, SandboxReport, SandboxSession,
-    SandboxSpec, SandboxTier, TierAvailability,
+    BoxFuture, ConsoleHandle, ConsoleView, ImageFormat, SandboxBackend, SandboxError,
+    SandboxReport, SandboxSession, SandboxSpec, SandboxTier, TierAvailability,
 };
 use penumbra_store::StoreHandle;
 use std::ops::Range;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 use wasmtime::{
@@ -83,12 +86,36 @@ impl Default for EmulatorConfig {
     }
 }
 
+/// The last [`CONSOLE_CAPACITY`] bytes of a session's console, shared with its handles.
+#[derive(Debug, Default)]
+struct Console(Mutex<Vec<u8>>);
+
+impl Console {
+    fn bytes(&self) -> MutexGuard<'_, Vec<u8>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn push(&self, written: &[u8]) {
+        let kept = &written[written.len().saturating_sub(CONSOLE_CAPACITY)..];
+        let mut bytes = self.bytes();
+        let excess = (bytes.len() + kept.len()).saturating_sub(CONSOLE_CAPACITY);
+        bytes.drain(..excess);
+        bytes.extend_from_slice(kept);
+    }
+}
+
+impl ConsoleView for Console {
+    fn snapshot(&self) -> String {
+        String::from_utf8_lossy(&self.bytes()).into_owned()
+    }
+}
+
 /// Host state of one session. The token is inside `proxy` and never reaches linear memory.
 struct EmulatorState<D: StateDomain> {
     proxy: GuestProxy<D>,
     rt: tokio::runtime::Handle,
     image: Vec<u8>,
-    console: Vec<u8>,
+    console: Arc<Console>,
     reply: Vec<u8>,
     limits: StoreLimits,
 }
@@ -224,11 +251,7 @@ fn console_write<D: StateDomain>(
         return HOST_RC_MEMORY_OOB;
     };
     let (data, state) = memory.data_and_store_mut(&mut caller);
-    let written = &data[range];
-    let kept = &written[written.len().saturating_sub(CONSOLE_CAPACITY)..];
-    let excess = (state.console.len() + kept.len()).saturating_sub(CONSOLE_CAPACITY);
-    state.console.drain(..excess);
-    state.console.extend_from_slice(kept);
+    state.console.push(&data[range]);
     HOST_RC_OK
 }
 
@@ -347,6 +370,7 @@ impl<D: StateDomain> SandboxBackend for EmulatedWasmBackend<D> {
                 fuel: limits.cpu_budget,
                 image: image.bytes,
                 proxy: GuestProxy::new(gateway),
+                console: Arc::default(),
             }) as Box<dyn SandboxSession>)
         })
     }
@@ -359,6 +383,7 @@ struct EmulatorSession<D: StateDomain> {
     fuel: u64,
     image: Vec<u8>,
     proxy: GuestProxy<D>,
+    console: Arc<Console>,
 }
 
 impl<D: StateDomain> std::fmt::Debug for EmulatorSession<D> {
@@ -431,6 +456,7 @@ impl<D: StateDomain> EmulatorSession<D> {
             fuel,
             image,
             proxy,
+            console,
         } = self;
         let limits = StoreLimitsBuilder::new()
             .memory_size(config.max_memory_bytes)
@@ -445,7 +471,7 @@ impl<D: StateDomain> EmulatorSession<D> {
                 proxy,
                 rt,
                 image,
-                console: Vec::new(),
+                console: console.clone(),
                 reply: Vec::new(),
                 limits,
             },
@@ -498,7 +524,7 @@ impl<D: StateDomain> EmulatorSession<D> {
             last_response_json: gateway
                 .last_outcome_json()
                 .and_then(|s| serde_json::from_str(s).ok()),
-            console: Some(String::from_utf8_lossy(&state.console).into_owned()),
+            console: Some(console.snapshot()),
         })
     }
 }
@@ -506,6 +532,10 @@ impl<D: StateDomain> EmulatorSession<D> {
 impl<D: StateDomain> SandboxSession for EmulatorSession<D> {
     fn tier(&self) -> SandboxTier {
         SandboxTier::EmulatedWasm
+    }
+
+    fn console(&self) -> Option<ConsoleHandle> {
+        Some(self.console.clone())
     }
 
     fn run(self: Box<Self>) -> BoxFuture<'static, Result<SandboxReport, SandboxError>> {

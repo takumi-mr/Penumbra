@@ -1,3 +1,4 @@
+use penumbra_sandbox::ConsoleView;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -51,5 +52,11 @@ impl ConsoleLog {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+}
+
+impl ConsoleView for ConsoleLog {
+    fn snapshot(&self) -> String {
+        ConsoleLog::snapshot(self)
     }
 }

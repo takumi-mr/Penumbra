@@ -8,8 +8,8 @@ use crate::vmm::{DiskSpec, Vm, VmConfig, VmExit, VmmError, VmmFactory, VsockList
 use penumbra_core::core_types::StateDomain;
 use penumbra_guest_abi::{FrameError, GuestProxy, McpGateway, read_frame, write_frame};
 use penumbra_sandbox::{
-    BoxFuture, ImageFormat, SandboxBackend, SandboxError, SandboxReport, SandboxSession,
-    SandboxSpec, SandboxTier, TierAvailability,
+    BoxFuture, ConsoleHandle, ImageFormat, SandboxBackend, SandboxError, SandboxReport,
+    SandboxSession, SandboxSpec, SandboxTier, TierAvailability,
 };
 use penumbra_store::StoreHandle;
 use serde::Deserialize;
@@ -269,6 +269,10 @@ fn serve<D: StateDomain>(
 impl<D: StateDomain> SandboxSession for MicroVmSession<D> {
     fn tier(&self) -> SandboxTier {
         SandboxTier::HardwareMicroVm
+    }
+
+    fn console(&self) -> Option<ConsoleHandle> {
+        Some(Arc::new(self.vm.console()))
     }
 
     fn run(self: Box<Self>) -> BoxFuture<'static, Result<SandboxReport, SandboxError>> {

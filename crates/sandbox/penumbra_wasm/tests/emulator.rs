@@ -343,6 +343,43 @@ async fn memory_cannot_grow_past_the_limit() {
     assert_eq!(report.return_code, Some(0));
 }
 
+/// Prints "panic: no init", then does `then`.
+fn failing_after_output(then: &str) -> String {
+    emulator_with(
+        r#"(data (i32.const 0) "panic: no init")"#,
+        &format!("(drop (call $console (i32.const 0) (i32.const 14))) {then} (i32.const 0)"),
+    )
+}
+
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "requires Cranelift JIT/Wasmtime unsupported under Miri"
+)]
+async fn the_console_of_a_failed_session_can_still_be_read() {
+    let fx = fixture();
+    let short = EmulatorConfig {
+        max_wall_time: Duration::from_millis(100),
+        ..EmulatorConfig::default()
+    };
+    let spin = "(loop $l (br $l))";
+    for (config, fuel, then, expected) in [
+        (EmulatorConfig::default(), FUEL, spin, "CPU budget"),
+        (short, u64::MAX, spin, "wall-clock"),
+        (EmulatorConfig::default(), FUEL, "unreachable", "trapped"),
+    ] {
+        let session = backend(&fx, config, &failing_after_output(then))
+            .start(spec(&fx, b"", fuel))
+            .await
+            .unwrap();
+        let console = session.console().expect("the emulator tier has a console");
+        assert_eq!(console.snapshot(), "", "nothing has run yet");
+        let err = session.run().await.unwrap_err();
+        assert!(err.to_string().contains(expected), "{err}");
+        assert_eq!(console.snapshot(), "panic: no init", "{err}");
+    }
+}
+
 #[tokio::test]
 #[cfg_attr(
     miri,
