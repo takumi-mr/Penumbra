@@ -2,10 +2,13 @@
 //!
 //! - `layout_engine`: `Taffy` Retained Tree によるレイアウトとヒットテスト逆変換
 //! - `scene_ir`: `Main` / `ShadowBranch` 差分抽出、Z レイヤー分割、`Secure Chrome` の強制挿入
+//! - `boot_screen`: 起動画面のシーン（四角形だけで組む）
 
+pub mod boot_screen;
 pub mod layout_engine;
 pub mod scene_ir;
 
+pub use boot_screen::boot_screen_frame;
 pub use layout_engine::{
     ComputedNodeRect, HitTestResult, LayoutError, LayoutRect, LayoutSyncStats, RetainedLayoutEngine,
 };
