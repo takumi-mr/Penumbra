@@ -1,5 +1,5 @@
 {
-  description = "Penumbra: headless PID 1 image (minimal Linux kernel + initramfs) and its QEMU boot check (ADR-0046)";
+  description = "Penumbra: headless PID 1 image (minimal Linux kernel + initramfs), its QEMU boot check (ADR-0046) and the TinyEMU emulator module (ADR-0091)";
 
   # nixos-26.11（2026-11-16 のコミット。採用時点で 2 週間以上前のものに固定）
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/d4dbb3b96579f83a33bfc323eaee0b6ec048adcd";
@@ -99,6 +99,9 @@
         ./gen_init_cpio spec > "$out/initramfs.cpio"
       '';
 
+      # ── エミュレータ層の TinyEMU とデモイメージ（ADR-0091） ──
+      tinyemu = import ./emulators/tinyemu { inherit pkgs; };
+
       image = pkgs.linkFarm "penumbra-image" [
         {
           name = "bzImage";
@@ -182,6 +185,8 @@
           image
           ;
         default = image;
+        tinyemu = tinyemu.emulator;
+        tinyemu-demo = tinyemu.demo;
       };
       apps.${system}.default = {
         type = "app";

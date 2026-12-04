@@ -66,6 +66,7 @@ Penumbra/
 │   ├── hal/penumbra_hal/              # 最小 HAL：承認署名デバイス（ADR-0041）・DRM/KMS 出力・evdev 物理入力（ADR-0042 / ADR-0056）・sys_abi のホスト実装
 │   ├── hal/penumbra_hal_net/          # ホストのネットワーク（TCP・QUIC 用 UDP、プラットフォームのクレート、ADR-0050）
 │   └── os_ui_macros/                  # Dual Projection Procedural Macro
+├── emulators/tinyemu/                 # エミュレータ層の TinyEMU（RISC-V）フロントエンドと Nix ビルド（ADR-0091）
 ├── flake.nix / os/                    # PID 1 イメージ（最小カーネル＋initramfs）の Nix ビルドと QEMU 起動検証（ADR-0046）
 └── bins/
     └── penumbrad/                     # 統合バイナリ（ブートデモ・--mcp-stdio・承認コンソール・ミニアプリ・エッジ/クラウド同期）
