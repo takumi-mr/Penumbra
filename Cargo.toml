@@ -22,6 +22,7 @@ members = [
     "crates/sandbox/penumbra_guest_agent",
     "crates/sandbox/penumbra_microvm",
     "crates/sandbox/penumbra_vmm_firecracker",
+    "crates/sandbox/penumbra_vmm_vfkit",
     "crates/sandbox/penumbra_wasm",
     "crates/mcp/penumbra_mcp",
     "crates/platform/penumbra_lockdown",

@@ -24,6 +24,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let program = std::fs::read(&agent).map_err(|e| format!("{}: {e}", agent.display()))?;
     let archive = initramfs(&program).ok_or("the agent is too large for an initramfs")?;
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    // A kernel from the Nix store is read-only, and so is a copy of it: replace, not overwrite.
+    let _ = std::fs::remove_file(out.join("vmlinux"));
     std::fs::copy(&kernel, out.join("vmlinux"))
         .map_err(|e| format!("{}: {e}", kernel.display()))?;
     std::fs::write(out.join("initrd.cpio"), archive)?;

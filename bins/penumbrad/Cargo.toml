@@ -22,6 +22,7 @@ penumbra_store = { path = "../../crates/runtime/penumbra_store" }
 penumbra_sync = { path = "../../crates/net/penumbra_sync", optional = true }
 penumbra_vfs = { path = "../../crates/domains/penumbra_vfs", optional = true }
 penumbra_vmm_firecracker = { path = "../../crates/sandbox/penumbra_vmm_firecracker" }
+penumbra_vmm_vfkit = { path = "../../crates/sandbox/penumbra_vmm_vfkit" }
 penumbra_wasm = { path = "../../crates/sandbox/penumbra_wasm" }
 tokio.workspace = true
 tokio-util.workspace = true

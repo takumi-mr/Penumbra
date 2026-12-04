@@ -75,6 +75,11 @@ tasks:
     cmds:
       - nix build .#image
 
+  guest-kernel:
+    desc: "Build the guest bzImage for the vfkit microVM tier with Nix (ADR-0099)"
+    cmds:
+      - nix build .#guest-kernel -o result-guest-kernel
+
   emulator:
     desc: Build the TinyEMU emulator module and its demo Linux image with Nix (ADR-0091)
     cmds:

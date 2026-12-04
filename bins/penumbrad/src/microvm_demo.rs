@@ -7,7 +7,7 @@
 
 use crate::{MicroVmSetup, build_sandbox_registry, store_config};
 use penumbra_capability::{CapabilityAuthority, CapabilityManifest, SideEffectLevel};
-use penumbra_hal::hypervisor::HypervisorStatus;
+use penumbra_hal::hypervisor::{HypervisorKind, HypervisorStatus};
 use penumbra_sandbox::{
     EmulationPolicy, ImageFormat, SandboxImage, SandboxLimits, SandboxSpec, VfsHandle,
     WorkloadClass,
@@ -27,10 +27,16 @@ const SEED: [(&str, &str); 3] = [
     ("scratch.tmp", "temporary\n"),
 ];
 
-/// 起動引数の `--` より後ろが、ゲストエージェントの実行するツール（ADR-0068）。
-fn image_manifest() -> Vec<u8> {
-    br#"{"kernel":"vmlinux","initrd":"initrd.cpio","boot_args":"console=ttyS0 reboot=k panic=1 pci=off -- uppercase"}"#
-        .to_vec()
+/// 起動引数は VMM ごとに違う。`--` より後ろがゲストエージェントの引数（ADR-0068）。
+/// vfkit（Hypervisor.framework）ではコンソールが `hvc0` で、VM を止めるには電源オフが要る
+/// （ADR-0099）。
+fn image_manifest(status: &HypervisorStatus) -> Vec<u8> {
+    let manifest: &[u8] = if *status == HypervisorStatus::Available(HypervisorKind::Hvf) {
+        br#"{"kernel":"vmlinux","initrd":"initrd.cpio","boot_args":"console=hvc0 panic=1 -- --poweroff uppercase"}"#
+    } else {
+        br#"{"kernel":"vmlinux","initrd":"initrd.cpio","boot_args":"console=ttyS0 reboot=k panic=1 pci=off -- uppercase"}"#
+    };
+    manifest.to_vec()
 }
 
 /// `base` から `draft` への変更を、`A`（追加）・`M`（変更）・`D`（削除）の行にする。
@@ -128,7 +134,7 @@ pub(crate) async fn run(
         .start(SandboxSpec {
             image: SandboxImage {
                 format: ImageFormat::DiskImage,
-                bytes: image_manifest(),
+                bytes: image_manifest(&hypervisor_status),
             },
             agent_id: AGENT.to_string(),
             token,
