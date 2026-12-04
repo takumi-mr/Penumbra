@@ -153,6 +153,21 @@ pub struct ApprovalAttestation {
     pub signature: [u8; 64],
 }
 
+impl ApprovalAttestation {
+    /// DER 形式（ASN.1、X9.62）の ECDSA P-256 署名から作る。ハードウェアの署名 API
+    /// （Secure Enclave など）はこの形式で返す。
+    ///
+    /// # Errors
+    /// DER として読めないか、r・s が範囲外なら `AttestationError::InvalidSignature`。
+    pub fn from_der_signature(device_id: DeviceId, der: &[u8]) -> Result<Self, AttestationError> {
+        let signature = Signature::from_der(der).map_err(|_| AttestationError::InvalidSignature)?;
+        Ok(Self {
+            device_id,
+            signature: signature.to_bytes().into(),
+        })
+    }
+}
+
 /// 登録済みの署名デバイス。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceRegistration {

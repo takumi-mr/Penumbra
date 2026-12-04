@@ -155,7 +155,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let signer = dev_signer(&args).unwrap_or_else(|e| init::fatal(e));
+    let signer = approval_signer(&args).unwrap_or_else(|e| init::fatal(e));
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(worker_threads)
@@ -367,9 +367,36 @@ fn run_kms(
     match devices {}
 }
 
+/// 起動の指定に応じて承認署名器を作る。`--secure-enclave-attestation`（macOS、ADR-0096）か
+/// `--dev-attestation`（開発用のソフトウェア鍵）のどちらか一方。
+fn approval_signer(args: &[String]) -> Result<Option<Arc<dyn ApprovalSigner>>, String> {
+    if !args.iter().any(|a| a == "--secure-enclave-attestation") {
+        return dev_signer(args);
+    }
+    if args.iter().any(|a| a == "--dev-attestation") {
+        return Err("--secure-enclave-attestation and --dev-attestation are exclusive".to_string());
+    }
+    secure_enclave_signer().map(Some)
+}
+
+#[cfg(target_os = "macos")]
+fn secure_enclave_signer() -> Result<Arc<dyn ApprovalSigner>, String> {
+    let signer =
+        penumbra_hal::secure_enclave::SecureEnclaveSigner::generate().map_err(|e| e.to_string())?;
+    info!(
+        device = %signer.device_id(),
+        "using a Secure Enclave approval key: each irreversible approval asks for Touch ID or the password"
+    );
+    Ok(Arc::new(signer))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn secure_enclave_signer() -> Result<Arc<dyn ApprovalSigner>, String> {
+    Err("--secure-enclave-attestation is available on macOS only".to_string())
+}
+
 /// `--dev-attestation` 指定時だけ、承認署名用のソフトウェア鍵を生成する（ADR-0041）。
-/// 本人確認を伴わない開発専用の鍵であり、ハードウェア署名器（TPM / Secure Enclave）が
-/// `penumbra_hal` に入るまでの代替。指定がなければ `Irreversible` な Effect は承認できない。
+/// 本人確認を伴わない開発専用の鍵。指定がなければ `Irreversible` な Effect は承認できない。
 fn dev_signer(args: &[String]) -> Result<Option<Arc<dyn ApprovalSigner>>, String> {
     if !args.iter().any(|a| a == "--dev-attestation") {
         info!(

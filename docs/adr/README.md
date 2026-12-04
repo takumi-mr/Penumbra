@@ -102,3 +102,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0093](0093-boot-the-emulator-tier-in-ci.md) | Boot the emulator tier in CI | Accepted |
 | [0094](0094-bitmap-text-and-kernel-owned-secure-chrome-text.md) | Built-in bitmap text, with kernel-owned text in Secure Chrome | Accepted |
 | [0095](0095-multiple-apps-composed-as-cards-on-one-screen.md) | Multiple apps on one screen, composed as cards from their view trees | Accepted |
+| [0096](0096-secure-enclave-approval-signer-with-ephemeral-keys.md) | A Secure Enclave approval signer with ephemeral keys, through `security-framework` | Accepted |

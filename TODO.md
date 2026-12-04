@@ -145,7 +145,8 @@
 - [ ] `feat/cloud-offload-scheduler`: バッテリー残量・RTT・計算コストに基づく `Computed` / Wasm / LLM 推論の縮小委譲トークン付きクラウドオフロード
 - [x] `feat/hardware-attestation`: 承認署名（ECDSA P-256）を必須とする不可逆操作コミット検証。`penumbra_hal` クレートを新設し、開発用ソフトウェア署名器（`--dev-attestation`）を実装（[ADR-0041](docs/adr/0041-hardware-attested-approval-of-irreversible-commits.md)）
 - [ ] `feat/hal-tpm-signer`: TPM 2.0（Windows Hello を含む）による本人確認付き承認署名器（CI は swtpm で検証）
-- [ ] `feat/hal-secure-enclave-signer`: Apple Secure Enclave（生体認証付き鍵）による承認署名器
+- [x] `feat/hal-secure-enclave-signer`: Apple Secure Enclave（本人確認付き鍵）による承認署名器。鍵は起動のたびに作り、保存しない（`--secure-enclave-attestation`、[ADR-0096](docs/adr/0096-secure-enclave-approval-signer-with-ephemeral-keys.md)）
+  - [ ] 残り: 鍵の永続化（プロビジョニングプロファイル付きの署名が必要）、署名の待ち時間を画面の描画から切り離す、macOS の CI ジョブ
 - [ ] `feat/remote-approval-signing`: 承認 challenge を利用者の端末へ送り、端末側で署名するリモート承認（ADR-0016）と鍵アテステーション（TPM EK 証明書 / App Attest）
 
 ---

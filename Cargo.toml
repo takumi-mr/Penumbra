@@ -80,6 +80,9 @@ getrandom = "0.2"
 memmap2 = "0.9.12"
 drm = "0.15"
 evdev = "0.13"
+# macOS の Secure Enclave（ADR-0096、penumbra_hal のみ）
+security-framework = { version = "3.7", features = ["OSX_10_15"] }
+security-framework-sys = "2.17"
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
 prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
 capnp = { version = "0.27.3", default-features = false, features = ["std", "alloc"] }

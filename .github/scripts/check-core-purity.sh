@@ -144,7 +144,7 @@ fi
 # Only the platform crates may depend directly on OS binding crates. Everything
 # else reaches the operating system through them (and, later, penumbra_sys_abi),
 # so that replacing the kernel in Milestone 5 swaps backends instead of callers.
-OS_BINDINGS="libc rustix nix winapi windows-sys windows"
+OS_BINDINGS="libc rustix nix winapi windows-sys windows security-framework security-framework-sys"
 PLATFORM_CRATES="penumbra_hal penumbra_hal_net penumbra_lockdown penumbra_vmm_firecracker penumbra_guest_agent"
 members=$(sed -n '/^members = \[/,/^\]/p' Cargo.toml | grep -o '"[^"]*"' | tr -d '"' | xargs -n1 basename)
 checked=0
