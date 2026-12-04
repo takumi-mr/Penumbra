@@ -5,10 +5,10 @@
 //! 表示と入力は `penumbra_sys_abi` のデバイスの Capability として扱う：起動時に開いたデバイスを
 //! `HostPlatform` に渡して Capability にし、描画と入力の読み取りはそれを取得したハンドル経由でだけ行う。
 
-use crate::MiniAppRuntime;
 use crate::boot::{BOOT_SPLASH_DURATION, BootSplash};
 use crate::cursor::draw_cursor;
-use crate::input::{KeyOutcome, PhysicalInputRouter, RoutedInput, key_command};
+use crate::input::{PhysicalInputRouter, RoutedInput};
+use crate::workspace::{MiniAppWorkspace, WorkspaceOutcome};
 use penumbra_capability::attestation::ApprovalSigner;
 use penumbra_compositor::gpu_compositor::{CompositorError, GpuCompositor};
 use penumbra_core::runtime_model::StoreError;
@@ -119,15 +119,17 @@ pub fn run_mini_app_kms(
         "KMS mode started: Q quits, A drafts, P publishes, Y approves, N rejects"
     );
 
-    let (runtime, store_handle) = {
+    let (workspace, store_handles) = {
         let _guard = rt.enter();
-        MiniAppRuntime::spawn_demo(signer)
+        MiniAppWorkspace::spawn_demo(signer)
     };
-    let (runtime, loop_result) = event_loop(rt, &devices, compositor, runtime);
+    let (workspace, loop_result) = event_loop(rt, &devices, compositor, workspace);
     // 描画ループの結果にかかわらずストアを止める
     rt.block_on(async move {
-        runtime.shutdown().await;
-        let _ = store_handle.await;
+        workspace.shutdown().await;
+        for handle in store_handles {
+            let _ = handle.await;
+        }
     });
     // デバイスを手放す（表示は起動前のコンソールへ戻る）
     drop(devices);
@@ -172,8 +174,8 @@ fn event_loop(
     rt: &tokio::runtime::Runtime,
     devices: &KmsDevices,
     mut compositor: GpuCompositor,
-    mut runtime: MiniAppRuntime,
-) -> (MiniAppRuntime, Result<(), KmsError>) {
+    mut workspace: MiniAppWorkspace,
+) -> (MiniAppWorkspace, Result<(), KmsError>) {
     let KmsDevices {
         platform,
         surface,
@@ -181,7 +183,6 @@ fn event_loop(
         info,
     } = devices;
     let (width, height) = (info.width, info.height);
-    let view = runtime.read_view();
     let mut router = PhysicalInputRouter::new(width, height);
     let mut base_frame: Option<Vec<u8>> = None;
     let mut scratch: Vec<u8> = Vec::new();
@@ -189,24 +190,29 @@ fn event_loop(
     let mut last_status = String::new();
 
     if let Err(e) = show_boot_splash(rt, devices, &mut compositor, &mut router) {
-        return (runtime, Err(e));
+        return (workspace, Err(e));
     }
 
     loop {
         // 1. 状態か状態表示が変わっていれば GPU で再描画（変化がなければ None）
-        compositor.set_status_line(Some(runtime.status_line()));
-        match rt.block_on(compositor.render_from_read_view(
-            &view,
-            width,
-            height,
-            base_frame.is_none(),
-        )) {
-            Ok(Some(frame)) => {
-                base_frame = Some(frame.rgba_pixels);
-                needs_present = true;
+        compositor.set_status_line(Some(workspace.status_line()));
+        let fingerprint = workspace.fingerprint();
+        let force = base_frame.is_none();
+        if force || compositor.workspace_needs_render(fingerprint, width, height) {
+            match rt.block_on(compositor.render_workspace(
+                &workspace.app_frames(),
+                fingerprint,
+                width,
+                height,
+                force,
+            )) {
+                Ok(Some(frame)) => {
+                    base_frame = Some(frame.rgba_pixels);
+                    needs_present = true;
+                }
+                Ok(None) => {}
+                Err(e) => return (workspace, Err(e.into())),
             }
-            Ok(None) => {}
-            Err(e) => return (runtime, Err(e.into())),
         }
 
         // 2. カーソルを重ねて表示（垂直同期で待つ）
@@ -216,7 +222,7 @@ fn event_loop(
                 scratch.extend_from_slice(base);
                 draw_cursor(&mut scratch, (width, height), router.position());
                 if let Err(e) = platform.present(*surface, &scratch, width, height) {
-                    return (runtime, Err(KmsError::Device(e)));
+                    return (workspace, Err(KmsError::Device(e)));
                 }
             }
             needs_present = false;
@@ -225,7 +231,7 @@ fn event_loop(
         // 3. 物理入力を処理
         let events: Vec<InputEvent> = match platform.poll_input(*input, Some(FRAME_INTERVAL)) {
             Ok(events) => events,
-            Err(e) => return (runtime, Err(KmsError::Device(e))),
+            Err(e) => return (workspace, Err(KmsError::Device(e))),
         };
         for event in &events {
             match event {
@@ -236,28 +242,27 @@ fn event_loop(
             match router.route(event) {
                 RoutedInput::CursorMoved { .. } => needs_present = true,
                 RoutedInput::Click { x, y } => {
-                    match rt.block_on(runtime.handle_pointer_click(
-                        compositor.layout_engine(),
-                        x,
-                        y,
-                    )) {
-                        Ok((cmd, msg)) => info!(?cmd, %msg, "physical pointer interaction"),
-                        Err(e) => warn!(error = %e, "pointer command rejected"),
+                    match rt.block_on(workspace.handle_click(compositor.layout_engine(), x, y)) {
+                        Ok(outcome) => info!(?outcome, "physical pointer interaction"),
+                        Err(e) => {
+                            warn!(error = %e, "pointer command rejected");
+                            workspace.report_error(&e);
+                        }
                     }
                 }
-                RoutedInput::Key(key) => match key_command(key, &view.snapshot()) {
-                    KeyOutcome::Quit => return (runtime, Ok(())),
-                    KeyOutcome::Command(cmd) => match rt.block_on(runtime.execute_command(cmd)) {
-                        Ok(msg) => info!(%msg, "physical keyboard action"),
-                        Err(e) => warn!(error = %e, "keyboard action failed"),
-                    },
-                    KeyOutcome::Nothing => {}
+                RoutedInput::Key(key) => match rt.block_on(workspace.handle_key(key)) {
+                    Ok(WorkspaceOutcome::Quit) => return (workspace, Ok(())),
+                    Ok(outcome) => info!(?outcome, "physical keyboard action"),
+                    Err(e) => {
+                        warn!(error = %e, "keyboard action failed");
+                        workspace.report_error(&e);
+                    }
                 },
                 RoutedInput::Ignored => {}
             }
         }
 
-        let status = runtime.window_title();
+        let status = workspace.window_title();
         if status != last_status {
             info!(%status, "mini-app status");
             last_status = status;

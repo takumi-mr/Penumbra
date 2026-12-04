@@ -4,10 +4,16 @@ use penumbra_scene::layout_engine::{HitTestResult, LayoutError, RetainedLayoutEn
 use penumbra_scene::scene_ir::{
     QUAD_INSTANCE_BYTE_SIZE, QuadInstance, SceneError, SceneFrame, SceneIrBuilder,
 };
+use penumbra_scene::text::approval_target_text;
+use penumbra_scene::workspace::{AppFrame, WorkspaceError, approval_owner, compose_workspace};
 use penumbra_store::workers::McpReadView;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::sync::oneshot;
+
+/// 複数のアプリの画面では、Dirty 追跡のリビジョンを固定し、変化は呼び出し側の
+/// フィンガープリントだけで判定する（アプリごとのリビジョンはそこへ畳み込まれる）。
+const WORKSPACE_REVISION: Revision = Revision(0);
 
 /// `GpuCompositor` が返すエラー型。
 #[derive(Debug, Error)]
@@ -30,6 +36,8 @@ pub enum CompositorError {
     Layout(#[from] LayoutError),
     #[error("scene IR error: {0}")]
     Scene(#[from] SceneError),
+    #[error("workspace error: {0}")]
+    Workspace(#[from] WorkspaceError),
 }
 
 /// コンポジタのフレーム描画・スキップ統計。
@@ -417,7 +425,6 @@ impl GpuCompositor {
         self.instance_capacity = next_capacity;
     }
 
-    /// ロックフリー `McpReadView` に対し、現在フレームの再描画が必要かを判定する。
     /// 画面の下端に描く 1 行の状態表示を設定する（`None` で消す）。`Secure Chrome` の承認待ちの間は描かない。
     /// 変わった場合は、ストアの状態が同じでも次の `*_from_read_view` で描き直す。
     pub fn set_status_line(&mut self, text: Option<String>) {
@@ -427,6 +434,7 @@ impl GpuCompositor {
         }
     }
 
+    /// ロックフリー `McpReadView` に対し、現在フレームの再描画が必要かを判定する。
     pub fn check_needs_render<D: StateDomain>(
         &self,
         view: &McpReadView<D>,
@@ -442,6 +450,19 @@ impl GpuCompositor {
             || self
                 .dirty_tracker
                 .needs_render(snap.revision, shadow_fp, (width, height))
+    }
+
+    /// 複数のアプリをまとめた画面（`present_workspace` / `render_workspace`）の再描画が必要かを判定する。
+    /// `fingerprint` は呼び出し側がアプリ全体の状態から作る値（変われば描き直す）。
+    pub fn workspace_needs_render(&self, fingerprint: u64, width: u32, height: u32) -> bool {
+        width != 0
+            && height != 0
+            && (self.status_line_changed
+                || self.dirty_tracker.needs_render(
+                    WORKSPACE_REVISION,
+                    fingerprint,
+                    (width, height),
+                ))
     }
 
     fn upload_frame_buffers(&mut self, frame: &SceneFrame) -> usize {
@@ -544,6 +565,107 @@ impl GpuCompositor {
         self.status_line_changed = false;
 
         Ok(Some((snap.revision, shadow_fp, scene)))
+    }
+
+    /// 複数のアプリの画面をカードとして並べたシーンを作る（ADR-0095）。変化がなく `force` でもなければ `None`。
+    fn build_workspace_scene(
+        &mut self,
+        apps: &[AppFrame],
+        fingerprint: u64,
+        width: u32,
+        height: u32,
+        force: bool,
+    ) -> Result<Option<SceneFrame>, CompositorError> {
+        if width == 0 || height == 0 {
+            return Err(CompositorError::InvalidTargetSize { width, height });
+        }
+        if !force && !self.workspace_needs_render(fingerprint, width, height) {
+            self.dirty_tracker.record_skipped();
+            return Ok(None);
+        }
+        let width_f32 = u16::try_from(width)
+            .map(f32::from)
+            .map_err(|_| CompositorError::InvalidTargetSize { width, height })?;
+        let height_f32 = u16::try_from(height)
+            .map(f32::from)
+            .map_err(|_| CompositorError::InvalidTargetSize { width, height })?;
+
+        let ir = compose_workspace(apps)?;
+        self.layout_engine
+            .sync_and_compute(&ir, width_f32, height_f32)?;
+        let diff_count = apps.iter().map(|a| a.diff_count).sum();
+        let mut scene = self.scene_builder.build_frame(
+            self.layout_engine.computed_nodes(),
+            width_f32,
+            height_f32,
+            approval_owner(apps).is_some(),
+            diff_count,
+        )?;
+        // 複数のアプリが並ぶので、承認枠に対象のアプリ名を出す（名前はアプリを登録する側が付けたもの）
+        if let (Some(owner), Some(gate)) = (
+            approval_owner(apps),
+            self.layout_engine.node_rect("kernel:secure_chrome"),
+        ) {
+            scene.add_approval_target(gate.rect, &approval_target_text(&owner.title));
+        }
+        if let Some(line) = &self.status_line {
+            scene.add_status_line(line);
+        }
+        self.status_line_changed = false;
+        Ok(Some(scene))
+    }
+
+    /// 複数のアプリの画面をオフスクリーンに描画する（ヘッドレス・KMS 用）。
+    ///
+    /// # Errors
+    /// アプリの ID が不正・重複している場合や、レイアウト・描画に失敗した場合。
+    pub async fn render_workspace(
+        &mut self,
+        apps: &[AppFrame],
+        fingerprint: u64,
+        width: u32,
+        height: u32,
+        force: bool,
+    ) -> Result<Option<RenderedFrame>, CompositorError> {
+        let Some(scene) = self.build_workspace_scene(apps, fingerprint, width, height, force)?
+        else {
+            return Ok(None);
+        };
+        let rendered = self.render_scene_headless(&scene).await?;
+        self.dirty_tracker.record_rendered(
+            WORKSPACE_REVISION,
+            fingerprint,
+            (width, height),
+            scene.instance_count(),
+        );
+        Ok(Some(rendered))
+    }
+
+    /// 複数のアプリの画面をウィンドウサーフェスへ描画・表示する。
+    ///
+    /// # Errors
+    /// [`Self::render_workspace`] と同じ場合と、サーフェスの取得に失敗した場合。
+    pub fn present_workspace(
+        &mut self,
+        surface: &wgpu::Surface<'_>,
+        apps: &[AppFrame],
+        fingerprint: u64,
+        width: u32,
+        height: u32,
+        force: bool,
+    ) -> Result<Option<usize>, CompositorError> {
+        let Some(scene) = self.build_workspace_scene(apps, fingerprint, width, height, force)?
+        else {
+            return Ok(None);
+        };
+        let instance_count = self.present_scene(surface, &scene)?;
+        self.dirty_tracker.record_rendered(
+            WORKSPACE_REVISION,
+            fingerprint,
+            (width, height),
+            instance_count,
+        );
+        Ok(Some(instance_count))
     }
 
     /// `SceneFrame` を単一の `Instanced Draw Call` でオフスクリーン描画し、RGBA8 ピクセル列を返す。

@@ -1,5 +1,5 @@
 //! Penumbra の OS シェル：ミニアプリと、その 2 つの実行形態。
-//! どちらも最初に起動画面（`boot`）を表示してからミニアプリに移る。
+//! どちらも最初に起動画面（`boot`）を表示してから、複数のミニアプリを並べた画面（`workspace`）に移る。
 //!
 //! - `run_mini_app_window`: `winit` ウィンドウ（X11 / Wayland / Windows / macOS 上の開発用）。
 //! - `kms::run_mini_app_kms`: DRM/KMS 全画面出力と libinput の物理入力（Linux、ADR-0042）。
@@ -9,14 +9,16 @@ pub mod cursor;
 pub mod input;
 #[cfg(target_os = "linux")]
 pub mod kms;
+pub mod workspace;
 
 use crate::boot::{BOOT_SPLASH_DURATION, BootSplash};
-use crate::input::{KeyOutcome, ShellKey, key_command};
+use crate::input::ShellKey;
+use crate::workspace::{MiniAppWorkspace, WorkspaceOutcome};
 use penumbra_capability::attestation::{ApprovalSigner, DeviceRegistry};
 use penumbra_capability::{
     CapabilityAuthority, CapabilityManifest, CapabilityToken, SideEffectLevel,
 };
-use penumbra_compositor::gpu_compositor::{CompositorError, GpuCompositor};
+use penumbra_compositor::gpu_compositor::{CompositorError, DirtyFrameTracker, GpuCompositor};
 use penumbra_core::runtime_model::{BranchId, BranchStatus, DispatchOutcome, Snapshot, StoreError};
 use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
 use penumbra_scene::boot_screen::boot_screen_frame;
@@ -471,10 +473,30 @@ impl MiniAppRuntime {
         py: f32,
     ) -> Result<(MiniAppCommand, String), StoreError> {
         let hit = layout.hit_test_interactive(px, py);
+        self.handle_hit(hit.as_ref()).await
+    }
+
+    /// ヒットテストの結果（ノード ID はこのアプリのもの）をルーティングして実行する。
+    pub async fn handle_hit(
+        &mut self,
+        hit: Option<&HitTestResult>,
+    ) -> Result<(MiniAppCommand, String), StoreError> {
         let snap = self.read_view.snapshot();
-        let cmd = route_pointer_click(hit.as_ref(), &snap, &mut self.session);
+        let cmd = route_pointer_click(hit, &snap, &mut self.session);
         let status = self.execute_command(cmd.clone()).await?;
         Ok((cmd, status))
+    }
+
+    /// 状態の変化を表す値（リビジョンと `ShadowBranch` の状態から作る）。変われば描き直す。
+    pub fn fingerprint(&self) -> u64 {
+        let snap = self.read_view.snapshot();
+        let shadow = DirtyFrameTracker::compute_shadow_fingerprint(&snap);
+        snap.revision.0.rotate_left(32) ^ shadow
+    }
+
+    /// 直前の操作の結果を記録する（操作の失敗を状態表示に出すため）。
+    pub fn set_last_status(&mut self, status: String) {
+        self.session.last_status = status;
     }
 
     /// `OsCoreStore` を安全にシャットダウンする。
@@ -485,7 +507,7 @@ impl MiniAppRuntime {
 
 struct MiniAppWindowHost<'a> {
     rt: &'a tokio::runtime::Runtime,
-    runtime: Option<MiniAppRuntime>,
+    workspace: Option<MiniAppWorkspace>,
     window: Option<Arc<Window>>,
     instance: Option<wgpu::Instance>,
     surface: Option<wgpu::Surface<'static>>,
@@ -504,9 +526,9 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
         if self.window.is_some() {
             return;
         }
-        let initial_title = self.runtime.as_ref().map_or_else(
+        let initial_title = self.workspace.as_ref().map_or_else(
             || "Penumbra Compositor".to_string(),
-            MiniAppRuntime::window_title,
+            MiniAppWorkspace::window_title,
         );
 
         let attrs = Window::default_attributes()
@@ -599,21 +621,19 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
                 if self.skip_splash() {
                     return;
                 }
-                if let (Some(runtime), Some(compositor)) =
-                    (self.runtime.as_mut(), self.compositor.as_ref())
+                if let (Some(workspace), Some(compositor)) =
+                    (self.workspace.as_mut(), self.compositor.as_ref())
                 {
                     let (px, py) = self.cursor_pos;
-                    match self.rt.block_on(runtime.handle_pointer_click(
+                    match self.rt.block_on(workspace.handle_click(
                         compositor.layout_engine(),
                         px,
                         py,
                     )) {
-                        Ok((cmd, msg)) => {
-                            info!(?cmd, %msg, "mini-app pointer interaction");
-                        }
+                        Ok(outcome) => info!(?outcome, "mini-app pointer interaction"),
                         Err(e) => {
                             warn!(error = %e, "pointer command rejected");
-                            runtime.session.last_status = format!("Error: {e}");
+                            workspace.report_error(&e);
                         }
                     }
                     self.refresh_title_and_redraw();
@@ -634,25 +654,20 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
                 let Some(key) = shell_key_from_winit(code) else {
                     return;
                 };
-                if let Some(runtime) = self.runtime.as_mut() {
-                    let cmd = match key_command(key, &runtime.read_view().snapshot()) {
-                        KeyOutcome::Quit => {
+                if let Some(workspace) = self.workspace.as_mut() {
+                    match self.rt.block_on(workspace.handle_key(key)) {
+                        Ok(WorkspaceOutcome::Quit) => {
                             event_loop.exit();
                             return;
                         }
-                        KeyOutcome::Command(cmd) => Some(cmd),
-                        KeyOutcome::Nothing => None,
-                    };
-                    if let Some(cmd) = cmd {
-                        match self.rt.block_on(runtime.execute_command(cmd)) {
-                            Ok(msg) => info!(%msg, "mini-app keyboard action"),
-                            Err(e) => {
-                                warn!(error = %e, "keyboard action failed");
-                                runtime.session.last_status = format!("Error: {e}");
-                            }
+                        Ok(WorkspaceOutcome::Nothing) => return,
+                        Ok(outcome) => info!(?outcome, "mini-app keyboard action"),
+                        Err(e) => {
+                            warn!(error = %e, "keyboard action failed");
+                            workspace.report_error(&e);
                         }
-                        self.refresh_title_and_redraw();
                     }
+                    self.refresh_title_and_redraw();
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -660,13 +675,13 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
                     Some(compositor),
                     Some(surface),
                     Some(config),
-                    Some(runtime),
+                    Some(workspace),
                     Some(window),
                 ) = (
                     self.compositor.as_mut(),
                     self.surface.as_ref(),
                     self.surface_config.as_mut(),
-                    self.runtime.as_ref(),
+                    self.workspace.as_ref(),
                     self.window.as_ref(),
                 ) {
                     let size = window.inner_size();
@@ -679,7 +694,7 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
                         self.splash = None;
                         self.force_redraw = true;
                     }
-                    compositor.set_status_line(Some(runtime.status_line()));
+                    compositor.set_status_line(Some(workspace.status_line()));
                     let presented = match self.splash {
                         Some(splash) => {
                             boot_screen_frame(size.width, size.height, splash.progress(now))
@@ -688,9 +703,10 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
                                 .map(|_| ())
                         }
                         None => compositor
-                            .present_from_read_view(
+                            .present_workspace(
                                 surface,
-                                &runtime.read_view(),
+                                &workspace.app_frames(),
+                                workspace.fingerprint(),
                                 size.width,
                                 size.height,
                                 self.force_redraw,
@@ -713,7 +729,7 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
                         }
                     }
 
-                    let next_title = runtime.window_title();
+                    let next_title = workspace.window_title();
                     if next_title != self.last_title {
                         window.set_title(&next_title);
                         self.last_title = next_title;
@@ -729,16 +745,19 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
             Instant::now() + Duration::from_micros(8_333),
         ));
 
-        if let (Some(compositor), Some(runtime), Some(window)) = (
+        if let (Some(compositor), Some(workspace), Some(window)) = (
             self.compositor.as_ref(),
-            self.runtime.as_ref(),
+            self.workspace.as_ref(),
             self.window.as_ref(),
         ) {
             let size = window.inner_size();
-            let view = runtime.read_view();
             if self.splash.is_some()
                 || self.force_redraw
-                || compositor.check_needs_render(&view, size.width, size.height)
+                || compositor.workspace_needs_render(
+                    workspace.fingerprint(),
+                    size.width,
+                    size.height,
+                )
             {
                 window.request_redraw();
             }
@@ -760,8 +779,8 @@ impl MiniAppWindowHost<'_> {
     }
 
     fn refresh_title_and_redraw(&mut self) {
-        if let (Some(runtime), Some(window)) = (self.runtime.as_ref(), self.window.as_ref()) {
-            let next_title = runtime.window_title();
+        if let (Some(workspace), Some(window)) = (self.workspace.as_ref(), self.window.as_ref()) {
+            let next_title = workspace.window_title();
             if next_title != self.last_title {
                 window.set_title(&next_title);
                 self.last_title = next_title;
@@ -791,14 +810,14 @@ pub fn run_mini_app_window(
     signer: Option<Arc<dyn ApprovalSigner>>,
 ) -> Result<(), CompositorError> {
     let event_loop = EventLoop::new().map_err(|e| CompositorError::Window(e.to_string()))?;
-    let (runtime, store_handle) = {
+    let (workspace, store_handles) = {
         let _guard = rt.enter();
-        MiniAppRuntime::spawn_demo(signer)
+        MiniAppWorkspace::spawn_demo(signer)
     };
 
     let mut host = MiniAppWindowHost {
         rt,
-        runtime: Some(runtime),
+        workspace: Some(workspace),
         window: None,
         instance: None,
         surface: None,
@@ -815,10 +834,12 @@ pub fn run_mini_app_window(
         .run_app(&mut host)
         .map_err(|e| CompositorError::Window(e.to_string()));
 
-    if let Some(runtime) = host.runtime.take() {
+    if let Some(workspace) = host.workspace.take() {
         rt.block_on(async move {
-            runtime.shutdown().await;
-            let _ = store_handle.await;
+            workspace.shutdown().await;
+            for handle in store_handles {
+                let _ = handle.await;
+            }
         });
     }
 

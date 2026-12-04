@@ -101,3 +101,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0092](0092-guest-abi-channel-for-the-emulated-guest.md) | Reach the guest ABI from the emulated Linux over a second virtio console | Accepted |
 | [0093](0093-boot-the-emulator-tier-in-ci.md) | Boot the emulator tier in CI | Accepted |
 | [0094](0094-bitmap-text-and-kernel-owned-secure-chrome-text.md) | Built-in bitmap text, with kernel-owned text in Secure Chrome | Accepted |
+| [0095](0095-multiple-apps-composed-as-cards-on-one-screen.md) | Multiple apps on one screen, composed as cards from their view trees | Accepted |

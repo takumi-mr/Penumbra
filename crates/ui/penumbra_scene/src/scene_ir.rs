@@ -24,6 +24,10 @@ pub const LABEL_TEXT: [f32; 4] = [0.95, 0.97, 1.0, 1.0];
 pub const LABEL_TEXT_DISABLED: [f32; 4] = [0.55, 0.60, 0.68, 1.0];
 /// AI のプレビュー（Layer 1）のボタンの名前の文字色。
 pub const LABEL_TEXT_SHADOW: [f32; 4] = [0.85, 1.0, 0.90, 0.90];
+/// アプリのカードの見出しの文字色（選択中）。
+pub const CARD_TITLE_FOCUSED: [f32; 4] = [0.98, 0.80, 0.45, 1.0];
+/// アプリのカードの見出しの文字色（選択外）。
+pub const CARD_TITLE: [f32; 4] = [0.62, 0.67, 0.75, 1.0];
 /// `Secure Chrome`（Layer 2）の文字色。
 pub const SECURE_CHROME_TEXT: [f32; 4] = [1.0, 0.88, 0.84, 1.0];
 
@@ -263,6 +267,9 @@ impl SceneIrBuilder {
                         border_width_px,
                         corner_radius_px,
                     });
+                    if node.kind == "AppCard" {
+                        push_card_title(&mut buckets.main_layer, node, viewport);
+                    }
                     if is_button {
                         let text_color = if node.enabled {
                             LABEL_TEXT
@@ -416,6 +423,28 @@ impl SceneIrBuilder {
     }
 }
 
+/// アプリのカードの見出しを左上に描く。選択中のカードは色を変える。
+fn push_card_title(out: &mut Vec<QuadInstance>, node: &ComputedNodeRect, viewport: (f32, f32)) {
+    const INSET: f32 = 12.0;
+    let style = TextStyle::UI;
+    let rect = node.rect;
+    let line = crate::text::fit(&node.label, style, rect.width - 2.0 * INSET);
+    let color = if node.enabled {
+        CARD_TITLE_FOCUSED
+    } else {
+        CARD_TITLE
+    };
+    push_text(
+        out,
+        &line,
+        (rect.x + INSET, rect.y + INSET),
+        style,
+        color,
+        (LAYER_MAIN, 0),
+        viewport,
+    );
+}
+
 /// `Secure Chrome` の文言を描く。ボタンは中央に、承認枠は承認ボタンの行の右に置く。
 fn push_secure_chrome_text(
     out: &mut Vec<QuadInstance>,
@@ -453,7 +482,10 @@ fn push_secure_chrome_text(
 
 fn palette_for_node(node: &ComputedNodeRect) -> ([f32; 4], f32, f32) {
     match node.kind.as_str() {
-        "RootWindow" => ([0.08_f32, 0.10_f32, 0.14_f32, 1.0_f32], 0.0_f32, 0.0_f32),
+        "RootWindow" | "Desktop" => ([0.08_f32, 0.10_f32, 0.14_f32, 1.0_f32], 0.0_f32, 0.0_f32),
+        // 選択中のカード（`enabled`）は明るくする
+        "AppCard" if node.enabled => ([0.12_f32, 0.15_f32, 0.21_f32, 1.0_f32], 1.5_f32, 10.0_f32),
+        "AppCard" => ([0.09_f32, 0.11_f32, 0.15_f32, 1.0_f32], 1.0_f32, 10.0_f32),
         "ActionBar" => ([0.13_f32, 0.16_f32, 0.22_f32, 1.0_f32], 1.0_f32, 8.0_f32),
         "ActionButton" if node.layer_tag == 1 => {
             if node.enabled {
