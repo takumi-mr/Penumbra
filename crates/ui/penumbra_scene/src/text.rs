@@ -244,6 +244,12 @@ pub fn push_text(
     }
 }
 
+/// 承認枠に出す、承認の対象を示す文言。
+#[must_use]
+pub fn approval_target_text(app_title: &str) -> String {
+    format!("REQUESTED BY {app_title}")
+}
+
 impl SceneFrame {
     /// 画面の下端に 1 行の状態表示（Layer 0）を足す。Layer 1・2 はその上に重なる。
     ///
@@ -283,6 +289,35 @@ impl SceneFrame {
             (LAYER_MAIN, 0),
             viewport,
         );
+        self.rebuild_instances();
+    }
+
+    /// 承認枠（`Secure Chrome`）の中、承認ボタンの行の下に、承認の対象を示す 1 行を足す。
+    ///
+    /// 文字はカーネルが決めたもの（[`approval_target_text`]。アプリの名前はアプリ自身ではなく、
+    /// アプリを登録する側が付ける）だけを渡すこと。警告枠が最後に描かれる順序は保つ。
+    pub fn add_approval_target(&mut self, gate: LayoutRect, text: &str) {
+        const PADDING: f32 = 16.0;
+        const BUTTON_ROW: f32 = 40.0;
+        if !self.diff_summary.secure_chrome_injected {
+            return;
+        }
+        let style = TextStyle::UI;
+        let line = fit(text, style, gate.width - 2.0 * PADDING);
+        let mut quads = Vec::new();
+        push_text(
+            &mut quads,
+            &line,
+            (gate.x + PADDING, gate.y + PADDING + BUTTON_ROW + 12.0),
+            style,
+            crate::scene_ir::SECURE_CHROME_TEXT,
+            (crate::scene_ir::LAYER_SECURE_CHROME, 0),
+            (self.viewport_width, self.viewport_height),
+        );
+        // 外周の警告枠（最後の 4 枚）の手前に入れる
+        let layer = &mut self.buckets.secure_chrome_layer;
+        let at = layer.len().saturating_sub(4);
+        layer.splice(at..at, quads);
         self.rebuild_instances();
     }
 

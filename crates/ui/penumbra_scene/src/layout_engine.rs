@@ -118,6 +118,42 @@ fn default_style_for_node(node: &ViewNodeIr) -> Style {
             gap: uniform_gap(12.0_f32),
             ..Style::default()
         },
+        // 複数のアプリのカードを横に並べる画面の根（`workspace`）。下端は状態表示の分を空ける
+        "Desktop" => Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Row,
+            size: Size {
+                width: percent(1.0_f32),
+                height: percent(1.0_f32),
+            },
+            padding: Rect {
+                left: length(16.0_f32),
+                right: length(16.0_f32),
+                top: length(16.0_f32),
+                bottom: length(16.0_f32 + crate::text::STATUS_BAR_HEIGHT),
+            },
+            gap: uniform_gap(16.0_f32),
+            ..Style::default()
+        },
+        // 1 つのアプリのカード。幅を等分し、上端に見出しの分を空ける
+        "AppCard" => Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Column,
+            flex_grow: 1.0_f32,
+            flex_basis: length(0.0_f32),
+            min_size: Size {
+                width: length(0.0_f32),
+                height: auto(),
+            },
+            padding: Rect {
+                left: length(12.0_f32),
+                right: length(12.0_f32),
+                top: length(36.0_f32),
+                bottom: length(12.0_f32),
+            },
+            gap: uniform_gap(12.0_f32),
+            ..Style::default()
+        },
         "ActionBar" | "ShadowOverlay" => Style {
             display: Display::Flex,
             flex_direction: FlexDirection::Row,

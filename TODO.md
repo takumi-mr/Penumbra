@@ -100,6 +100,9 @@
 - [x] `feat/headless-gpu-test`: ソフトウェア / ヘッドレス `wgpu` バックエンドを用いたフレームレンダリング回帰テスト（粗グリッドテキストスナップショット・許容誤差判定・GitHub Actions lavapipe 統合、[ADR-0029](docs/adr/0029-headless-gpu-snapshot-tests-and-lavapipe-ci.md)）
 - [x] `feat/mini-app-text`: 5x7 のビットマップ文字でボタンの名前と下端の状態表示を描く。`Secure Chrome` にはアプリの名前ではなくカーネルの固定文言だけを描き、承認待ちの間は状態表示を出さない（[ADR-0094](docs/adr/0094-bitmap-text-and-kernel-owned-secure-chrome-text.md)）
   - [ ] 残り: タスク一覧などの本文の表示、DPI に合わせた文字の大きさ、フォントのラスタライザによる文字描画（日本語を含む）
+- [x] `feat/multi-app-workspace`: 複数のアプリを 1 枚の画面にカードとして並べる（マルチプロセス対応の A）。アプリは画素ではなく `ViewNodeIr` を渡し、ID は `app:<id>/` の名前空間へ移す。アプリが出した Layer 2・`kernel:` のノードは捨て、承認枠はカーネルが 1 つだけ作って対象のアプリ名を示す。アプリごとに別のストアと `CapabilityAuthority`、クリックはカードのアプリへ、キーは選択中のアプリへ（[ADR-0095](docs/adr/0095-multiple-apps-composed-as-cards-on-one-screen.md)）
+  - [ ] 残り: 承認待ちの列（2 つ目以降の承認は先の承認が済むまで待つ。ADR-0063 の承認ドック）、カードの大きさ・並べ替え・スクロール、アプリの起動・終了と異常終了の表示
+  - [ ] B（保留）: アプリ本体（`StateDomain` の状態遷移と `project_view`）をサンドボックス（Wasm）の中で動かし、`penumbrad` を作り直さずにアプリを足せるようにする。ゲスト ABI に画面（`ViewNodeIr`）とアクションの受け渡しを足し、状態遷移の純粋性・決定性をサンドボックスで保つ方法を決める
 
 ---
 
@@ -235,6 +238,7 @@
   - [ ] 残り: マイクロカーネルの共有ページ上の `SharedRegion`（`unsafe` の扱いは別 ADR）、待機・通知（`TaskHal::wait_on_address`）、MCP・同期のペイロードなど既存の JSON 経路の置き換え
 - [ ] `feat/userspace-net-stack`: ユーザー空間 TCP/IP & QUIC スタック（`smoltcp` + `quinn`）の NIC DMA 直結
 - [ ] `feat/microkernel-port`: UEFI ブート＋Capability マイクロカーネル上での `OsCoreStore` & `wgpu` コンポジタ起動検証
+- [ ] `feat/privilege-separated-processes`: `penumbrad` を権限ごとの別プロセスに分ける（マルチプロセス対応の C：描画と入力・ストア・サンドボックスの実行役）。プロセスをまたいだハンドルの権限を強制できるマイクロカーネルの上で行う（今の Linux では権限が自己申告になり、封鎖で `exec` も禁止のため、[ADR-0057](docs/adr/0057-cross-process-channels-and-shared-memory.md) / [ADR-0095](docs/adr/0095-multiple-apps-composed-as-cards-on-one-screen.md)）
 
 ---
 
