@@ -155,6 +155,20 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 | `task ipc-codegen`    | `penumbra_ipc` の Cap'n Proto バインディングを `schema/ipc.capnp` から再生成（フレークの nixpkgs の `capnp` を使う。Nix が必要。[ADR-0054](docs/adr/0054-zero-copy-ipc-with-capnp-on-a-shared-ring.md)）   | `nix shell --inputs-from . nixpkgs#capnproto -c cargo run -p penumbra_ipc_codegen`                                                          |
 | `task adr-check`      | `Accepted` ADR の改変チェック（`origin/main` 比較）                                                                                                                                                        | `bash .github/scripts/check-adr-immutability.sh origin/main`                                                                                |
 
+### WSL でのビルド・テスト
+
+WSL を使うテスト（`task check`・`task verify`・Miri・KVM を使う実 VM テストなど）は、**ビルド出力を WSL 側のファイルシステムに置いて**実行する。Windows 側（`/mnt/c`）への読み書きは遅く、`target/` が肥大化しやすいため。
+
+```bash
+# Windows 側のチェックアウトを WSL から使う場合は、CARGO_TARGET_DIR を必ず指定する
+export CARGO_TARGET_DIR="$HOME/penumbra-target"
+task verify
+```
+
+- リポジトリを WSL 側に clone して作業する場合、`target/` は WSL 側にあるので指定は不要。
+- `CARGO_TARGET_DIR` を指定したときの成果物は `target/` ではなくそのディレクトリにある。手順書の `target/...` というパス（ゲストエージェントなど）は読み替える。
+- ビルドキャッシュは増え続けるので、大きくなったら `cargo clean` で消す。
+
 ### CI / Release Please ワークフロー
 
 - **CI (`.github/workflows/ci.yml`)**: `main` への push および PR 作成時に `Format Check` / `Clippy Lint` / `Test & Build` / `Miri UB Check` の4ジョブを並列実行する。GitHub のブランチ保護でこれらを必須ステータスチェックに設定する。
