@@ -186,7 +186,8 @@
 - [x] `feat/sandbox-backend-trait`: `penumbra_sandbox`（`SandboxBackend` / `SandboxSession`・型付きエラー・層の選択と状態の表示）と、Wasmtime を `PureWasm` 層として載せる `PureWasmBackend`（[ADR-0064](docs/adr/0064-sandbox-backend-trait-and-pure-wasm-tier.md)）
   - [x] `penumbrad` をレジストリ経由にする、VFS・ネットワークのハンドル（`VfsHandle`・`NetworkHandle`）を `SandboxSpec` に加える、Component 経路のバックエンド越しのテスト（[ADR-0078](docs/adr/0078-sandbox-spec-handles-wire-version-and-daemon-registry.md)）
 - [x] `feat/hypervisor-probe`: Linux KVM の検出（`/dev/kvm` を封鎖前に開いて 10:232 の文字デバイスか確認）と、開いたデバイスをホストが保持する Capability として扱う（`penumbra_hal::hypervisor`、[ADR-0065](docs/adr/0065-hypervisor-probe-before-lockdown.md)）
-  - [ ] 残り: macOS（Hypervisor.framework）と Windows（WHP）の検出（FFI の扱いの決定が必要）、`penumbra_sys_abi` 経由でのデバイスの受け渡し（`SandboxRegistry` への反映は [ADR-0078](docs/adr/0078-sandbox-spec-handles-wire-version-and-daemon-registry.md) で完了）
+  - [x] macOS（Hypervisor.framework）と Windows（WHP）の検出。`unsafe` を使わずシステムのツールに問い合わせる。Windows は WSL2 用の機能と Hyper-V の状態も報告する（[ADR-0097](docs/adr/0097-detect-macos-and-windows-hypervisors-through-system-tools.md)）
+  - [ ] 残り: `penumbra_sys_abi` 経由でのデバイスの受け渡し、Hypervisor.framework と WHP の上で動く microVM バックエンド（FFI の扱いの決定が必要）（`SandboxRegistry` への反映は [ADR-0078](docs/adr/0078-sandbox-spec-handles-wire-version-and-daemon-registry.md) で完了）
 - [x] `feat/guest-sdk-abi`: `penumbra_guest_abi`（共通の `McpGateway`・`ipc.capnp` の `Message` に載せたワイヤ形式・ホスト側の代理 `GuestProxy`・ゲスト SDK `GuestSdk`。Wasm の Component 経路は共通ゲートウェイを使う、[ADR-0066](docs/adr/0066-guest-abi-crate-and-wire-format.md)）
   - [x] virtio-vsock のトランスポート（[ADR-0067](docs/adr/0067-microvm-tier-over-a-vmm-neutral-interface.md) / [ADR-0068](docs/adr/0068-vfs-working-copy-sync-for-microvm-guests.md)）、コアモジュール経路を共通ゲートウェイへ、ワイヤ形式のバージョン（`WIRE_VERSION = 1`、[ADR-0078](docs/adr/0078-sandbox-spec-handles-wire-version-and-daemon-registry.md)）
   - [ ] 残り: ゲストイメージ向けの SDK の配布
