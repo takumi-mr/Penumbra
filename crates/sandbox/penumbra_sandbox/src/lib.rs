@@ -8,9 +8,11 @@
 //! This crate has no async runtime and no sandbox engine. The Wasmtime and emulator tiers live
 //! in `penumbra_wasm`, the microVM tier in `penumbra_microvm`.
 
+mod console;
 mod registry;
 mod spec;
 
+pub use console::{ConsoleHandle, ConsoleView};
 pub use registry::{SandboxRegistry, TierStatus, UnavailableBackend};
 pub use spec::{
     EmulationPolicy, ImageFormat, NetworkHandle, SandboxImage, SandboxLimits, SandboxReport,
@@ -55,6 +57,13 @@ pub enum SandboxError {
 pub trait SandboxSession: Send + std::fmt::Debug {
     /// The tier this session runs on.
     fn tier(&self) -> SandboxTier;
+
+    /// The guest's console, on tiers that capture it. Take it before [`run`](Self::run): it
+    /// stays readable afterwards, which is the only way to see the output of a session that
+    /// ended with a [`SandboxError`].
+    fn console(&self) -> Option<ConsoleHandle> {
+        None
+    }
 
     /// Runs the guest to completion and consumes the session.
     fn run(self: Box<Self>) -> BoxFuture<'static, Result<SandboxReport, SandboxError>>;

@@ -194,12 +194,12 @@
   - [x] 第 1 段階（受け皿）: 配備側が渡すエミュレータの Wasm モジュールを `EmulatedWasm` 層として実行（ホスト ABI `penumbra_emu_v1`、Capability はホスト側、Fuel・実時間・メモリ・コンソールの上限、`--emulator-module`、[ADR-0090](docs/adr/0090-emulator-tier-hosting-an-external-wasm-emulator.md)）
   - [x] 第 2 段階: TinyEMU（RISC-V）を ABI v1 へ移植し、Linux の起動・コンソール・電源オフを確認して速度を計測（`emulators/tinyemu`、`task emulator-test`、[ADR-0091](docs/adr/0091-tinyemu-as-the-first-emulator.md)）
     - [ ] 残り: ゲスト Linux から `guest_call` へ届くデバイスと、ゲスト側のエージェント（RISC-V 向けのビルド）
-    - [ ] 残り: 実行がエラーで終わるとコンソール出力が失われる（ゲストの起動失敗を調べられない）。エラーにも出力を添える
+    - [x] 実行がエラーで終わってもコンソール出力を読める（`SandboxSession::console` を実行前に取得する。microVM 層も同じ）
     - [ ] 残り: メモリ使用量の計測（RAM とディスクは Wasm の線形メモリに載る）
     - [ ] 残り: CI でのビルドと起動の確認（今は `PENUMBRA_TINYEMU_DIR` を指定したときだけ実行）
     - [ ] 残り: ゲストイメージの自前ビルド（デモは 2018 年の配布物を取得するだけで再配布しない。microVM 層のイメージとは非共通）
-    - [ ] 残り: 速度（ホスト直接実行の 100 倍以上遅く、大半はインタプリタのエミュレーション。JIT 型のエミュレータは unkernel の調査で扱う）
-    - [ ] 次の候補: unkernel（AArch64）の調査。受け皿の ABI の拡張（実行時の Wasm 生成など）が前提になる。x86_64（Bochs / container2wasm）は命令セットが複雑なため後回し
+    - [ ] 残り: 速度（ホスト直接実行の 100 倍以上遅く、大半はインタプリタのエミュレーション。JIT 型のエミュレータは保留中の unkernel とあわせて扱う）
+    - [ ] 保留: unkernel（AArch64）は今は扱わない。カーネルのタスク切り替えが JSPI 前提で、Wasmtime で動かせるか未確認（調べるなら Binaryen の Asyncify を最初に試す）。x86_64（Bochs / container2wasm）は命令セットが複雑なため後回し
   - [ ] 第 3 段階: microVM 層と共通のイメージマニフェスト（大きなファイルをストレージ Capability 経由で読む）、注入された `Environment` による時刻・乱数の import
   - [ ] 第 4 段階: ゲストエージェントの VFS 作業コピー同期（`VfsHandle`）、L7 ゲートウェイ経由のネットワーク、`penumbrad` から OS 系処理を実行する経路と許可の指定
 - [ ] 層ごとの起動スナップショット（microVM のメモリの CoW 復元・Wasm の事前初期化）。層をまたいだ持ち運びはしない

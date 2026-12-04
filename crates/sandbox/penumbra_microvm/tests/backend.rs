@@ -102,6 +102,7 @@ impl VsockListener for FakeListener {
 }
 
 struct FakeVm {
+    console: ConsoleLog,
     guest: GuestFn,
     to_host: Option<Sender<Pipe>>,
     stop: Arc<AtomicBool>,
@@ -118,7 +119,7 @@ impl std::fmt::Debug for FakeVm {
 
 impl Vm for FakeVm {
     fn console(&self) -> ConsoleLog {
-        ConsoleLog::new()
+        self.console.clone()
     }
     fn listen_vsock(&mut self, _port: u32) -> Result<Box<dyn VsockListener>, VmmError> {
         let (tx, rx) = channel();
@@ -131,6 +132,7 @@ impl Vm for FakeVm {
                 return Err(VmmError::WrongState("started".into()));
             }
             self.started = true;
+            self.console.push(b"fake guest booting");
             let (host_end, guest_end) = duplex();
             if let Some(tx) = &self.to_host {
                 let _ = tx.send(host_end);
@@ -204,6 +206,7 @@ impl VmmFactory for FakeFactory {
         Box::pin(async move {
             self.created.lock().expect("lock").push(config);
             Ok(Box::new(FakeVm {
+                console: ConsoleLog::new(),
                 guest: self.guest.clone(),
                 to_host: None,
                 stop: Arc::new(AtomicBool::new(false)),
@@ -372,18 +375,18 @@ async fn the_manifest_becomes_a_read_only_config_inside_the_image_store() {
 #[cfg_attr(miri, ignore = "uses threads")]
 async fn a_guest_that_outlives_its_budget_is_killed() {
     let fx = fixture(true, sleeping_guest());
-    let err = fx
+    let session = fx
         .backend
         .start(spec(good_manifest(), fx.token.clone(), 300))
         .await
-        .expect("start")
-        .run()
-        .await
-        .expect_err("over budget");
+        .expect("start");
+    let console = session.console().expect("the microVM tier has a console");
+    let err = session.run().await.expect_err("over budget");
     assert!(
         matches!(err, SandboxError::OutOfCpuBudget { limit: 300 }),
         "{err:?}"
     );
+    assert_eq!(console.snapshot(), "fake guest booting");
 }
 
 #[tokio::test(flavor = "multi_thread")]

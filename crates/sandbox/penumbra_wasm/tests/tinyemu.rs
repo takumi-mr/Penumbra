@@ -61,7 +61,14 @@ async fn run(image: Vec<u8>, emulator: &[u8]) -> penumbra_sandbox::SandboxReport
         .await
         .expect("the session starts");
     let started = Instant::now();
-    let report = session.run().await.expect("the emulator runs to the end");
+    let console = session.console().expect("the emulator tier has a console");
+    let report = session.run().await.unwrap_or_else(|err| {
+        panic!(
+            "{err}; the console showed:
+{}",
+            console.snapshot()
+        );
+    });
     eprintln!(
         "ran in {:.2?}, fuel consumed {}",
         started.elapsed(),
