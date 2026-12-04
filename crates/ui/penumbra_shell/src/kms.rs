@@ -6,6 +6,7 @@
 //! `HostPlatform` に渡して Capability にし、描画と入力の読み取りはそれを取得したハンドル経由でだけ行う。
 
 use crate::MiniAppRuntime;
+use crate::boot::{BOOT_SPLASH_DURATION, BootSplash};
 use crate::cursor::draw_cursor;
 use crate::input::{KeyOutcome, PhysicalInputRouter, RoutedInput, key_command};
 use penumbra_capability::attestation::ApprovalSigner;
@@ -14,10 +15,11 @@ use penumbra_core::runtime_model::StoreError;
 use penumbra_hal::display::KmsDisplay;
 use penumbra_hal::input::{EvdevSource, InputEvent};
 use penumbra_hal::sys_abi::HostPlatform;
+use penumbra_scene::boot_screen::boot_screen_frame;
 use penumbra_sys_abi::{AbiError, CapHandle, DeviceHal, DisplayInfo};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 /// 入力待ちの最大時間。AI の非同期な状態変化もこの間隔で描画に反映される。
@@ -132,6 +134,40 @@ pub fn run_mini_app_kms(
     loop_result
 }
 
+/// 起動画面を表示する。キーかクリックで打ち切り、その入力はミニアプリへ渡さない。
+fn show_boot_splash(
+    rt: &tokio::runtime::Runtime,
+    devices: &KmsDevices,
+    compositor: &mut GpuCompositor,
+    router: &mut PhysicalInputRouter,
+) -> Result<(), KmsError> {
+    let KmsDevices {
+        platform,
+        surface,
+        input,
+        info,
+    } = devices;
+    let mut splash = BootSplash::new(Instant::now(), BOOT_SPLASH_DURATION);
+    loop {
+        let now = Instant::now();
+        if splash.is_done(now) {
+            return Ok(());
+        }
+        let frame = boot_screen_frame(info.width, info.height, splash.progress(now))
+            .map_err(CompositorError::from)?;
+        let rendered = rt.block_on(compositor.render_scene_headless(&frame))?;
+        platform.present(*surface, &rendered.rgba_pixels, info.width, info.height)?;
+        for event in platform.poll_input(*input, Some(FRAME_INTERVAL))? {
+            if matches!(
+                router.route(&event),
+                RoutedInput::Click { .. } | RoutedInput::Key(_)
+            ) {
+                splash.skip();
+            }
+        }
+    }
+}
+
 fn event_loop(
     rt: &tokio::runtime::Runtime,
     devices: &KmsDevices,
@@ -151,6 +187,10 @@ fn event_loop(
     let mut scratch: Vec<u8> = Vec::new();
     let mut needs_present = true;
     let mut last_status = String::new();
+
+    if let Err(e) = show_boot_splash(rt, devices, &mut compositor, &mut router) {
+        return (runtime, Err(e));
+    }
 
     loop {
         // 1. 状態が変わっていれば GPU で再描画（変化がなければ None）

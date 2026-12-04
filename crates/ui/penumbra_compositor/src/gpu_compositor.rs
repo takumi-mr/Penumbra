@@ -678,7 +678,20 @@ impl GpuCompositor {
             return Ok(None);
         };
 
-        let instance_count = self.upload_frame_buffers(&scene);
+        let instance_count = self.present_scene(surface, &scene)?;
+        self.dirty_tracker
+            .record_rendered(revision, shadow_fp, (width, height), instance_count);
+        Ok(Some(instance_count))
+    }
+
+    /// 与えた `SceneFrame`（起動画面など、ストアの状態に依らないもの）をウィンドウサーフェスへ描画・表示する。
+    /// Dirty 追跡には記録しないので、次の `present_from_read_view` は `force` で呼ぶこと。
+    pub fn present_scene(
+        &mut self,
+        surface: &wgpu::Surface<'_>,
+        scene: &SceneFrame,
+    ) -> Result<usize, CompositorError> {
+        let instance_count = self.upload_frame_buffers(scene);
         let output = surface
             .get_current_texture()
             .map_err(|e| CompositorError::SurfaceAcquire(e.to_string()))?;
@@ -695,10 +708,7 @@ impl GpuCompositor {
 
         self.queue.submit(Some(encoder.finish()));
         output.present();
-
-        self.dirty_tracker
-            .record_rendered(revision, shadow_fp, (width, height), instance_count);
-        Ok(Some(instance_count))
+        Ok(instance_count)
     }
 }
 

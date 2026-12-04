@@ -1,13 +1,16 @@
 //! Penumbra の OS シェル：ミニアプリと、その 2 つの実行形態。
+//! どちらも最初に起動画面（`boot`）を表示してからミニアプリに移る。
 //!
 //! - `run_mini_app_window`: `winit` ウィンドウ（X11 / Wayland / Windows / macOS 上の開発用）。
 //! - `kms::run_mini_app_kms`: DRM/KMS 全画面出力と libinput の物理入力（Linux、ADR-0042）。
 
+pub mod boot;
 pub mod cursor;
 pub mod input;
 #[cfg(target_os = "linux")]
 pub mod kms;
 
+use crate::boot::{BOOT_SPLASH_DURATION, BootSplash};
 use crate::input::{KeyOutcome, ShellKey, key_command};
 use penumbra_capability::attestation::{ApprovalSigner, DeviceRegistry};
 use penumbra_capability::{
@@ -16,6 +19,7 @@ use penumbra_capability::{
 use penumbra_compositor::gpu_compositor::{CompositorError, GpuCompositor};
 use penumbra_core::runtime_model::{BranchId, BranchStatus, DispatchOutcome, Snapshot, StoreError};
 use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
+use penumbra_scene::boot_screen::boot_screen_frame;
 use penumbra_scene::layout_engine::{HitTestResult, RetainedLayoutEngine};
 use penumbra_store::workers::McpReadView;
 use penumbra_store::{OsCoreStore, StoreConfig, StoreHandle};
@@ -465,6 +469,8 @@ struct MiniAppWindowHost<'a> {
     force_redraw: bool,
     last_title: String,
     startup_error: Option<CompositorError>,
+    /// 表示中の起動画面。終わるまでミニアプリは描かず、入力も渡さない。
+    splash: Option<BootSplash>,
 }
 
 impl ApplicationHandler for MiniAppWindowHost<'_> {
@@ -520,6 +526,7 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
                 self.compositor = Some(compositor);
                 self.last_title = initial_title;
                 self.force_redraw = true;
+                self.splash = Some(BootSplash::new(Instant::now(), BOOT_SPLASH_DURATION));
             }
             Err(e) => {
                 self.startup_error = Some(e);
@@ -563,6 +570,9 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
                 button: MouseButton::Left,
                 ..
             } => {
+                if self.skip_splash() {
+                    return;
+                }
                 if let (Some(runtime), Some(compositor)) =
                     (self.runtime.as_mut(), self.compositor.as_ref())
                 {
@@ -592,6 +602,9 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
                     },
                 ..
             } => {
+                if self.skip_splash() {
+                    return;
+                }
                 let Some(key) = shell_key_from_winit(code) else {
                     return;
                 };
@@ -634,17 +647,31 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
                     if size.width == 0 || size.height == 0 {
                         return;
                     }
-                    let view = runtime.read_view();
-                    match compositor.present_from_read_view(
-                        surface,
-                        &view,
-                        size.width,
-                        size.height,
-                        self.force_redraw,
-                    ) {
-                        Ok(_) => {
-                            self.force_redraw = false;
+                    let now = Instant::now();
+                    if self.splash.is_some_and(|s| s.is_done(now)) {
+                        // 起動画面を閉じ、ミニアプリを描き直す
+                        self.splash = None;
+                        self.force_redraw = true;
+                    }
+                    let presented = match self.splash {
+                        Some(splash) => {
+                            boot_screen_frame(size.width, size.height, splash.progress(now))
+                                .map_err(CompositorError::from)
+                                .and_then(|frame| compositor.present_scene(surface, &frame))
+                                .map(|_| ())
                         }
+                        None => compositor
+                            .present_from_read_view(
+                                surface,
+                                &runtime.read_view(),
+                                size.width,
+                                size.height,
+                                self.force_redraw,
+                            )
+                            .map(|_| self.force_redraw = false),
+                    };
+                    match presented {
+                        Ok(()) => {}
                         Err(CompositorError::SurfaceAcquire(msg))
                             if msg.to_ascii_lowercase().contains("lost")
                                 || msg.to_ascii_lowercase().contains("outdated")
@@ -682,7 +709,10 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
         ) {
             let size = window.inner_size();
             let view = runtime.read_view();
-            if self.force_redraw || compositor.check_needs_render(&view, size.width, size.height) {
+            if self.splash.is_some()
+                || self.force_redraw
+                || compositor.check_needs_render(&view, size.width, size.height)
+            {
                 window.request_redraw();
             }
         }
@@ -690,6 +720,18 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
 }
 
 impl MiniAppWindowHost<'_> {
+    /// 起動画面の表示中なら打ち切って `true` を返す（その入力はミニアプリへ渡さない）。
+    fn skip_splash(&mut self) -> bool {
+        let Some(splash) = self.splash.as_mut() else {
+            return false;
+        };
+        splash.skip();
+        if let Some(window) = self.window.as_ref() {
+            window.request_redraw();
+        }
+        true
+    }
+
     fn refresh_title_and_redraw(&mut self) {
         if let (Some(runtime), Some(window)) = (self.runtime.as_ref(), self.window.as_ref()) {
             let next_title = runtime.window_title();
@@ -739,6 +781,7 @@ pub fn run_mini_app_window(
         force_redraw: true,
         last_title: String::new(),
         startup_error: None,
+        splash: None,
     };
 
     let run_res = event_loop
