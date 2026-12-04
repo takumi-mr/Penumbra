@@ -104,3 +104,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0095](0095-multiple-apps-composed-as-cards-on-one-screen.md) | Multiple apps on one screen, composed as cards from their view trees | Accepted |
 | [0096](0096-secure-enclave-approval-signer-with-ephemeral-keys.md) | A Secure Enclave approval signer with ephemeral keys, through `security-framework` | Accepted |
 | [0097](0097-detect-macos-and-windows-hypervisors-through-system-tools.md) | Detect macOS and Windows hypervisors through system tools | Accepted |
+| [0098](0098-microvm-demo-in-the-daemon.md) | A microVM demo in the daemon, run without the lockdown | Accepted |

@@ -23,6 +23,8 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 mod init;
+#[cfg(feature = "microvm-demo")]
+mod microvm_demo;
 #[cfg(feature = "sync")]
 mod sync;
 
@@ -86,6 +88,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let worker_threads = std::thread::available_parallelism().map_or(1, usize::from);
     let is_mini_app = args.iter().any(|a| a == "--mini-app");
     let is_kms = args.iter().any(|a| a == "--kms");
+    let is_microvm_demo = args.iter().any(|a| a == "--microvm-demo");
+    // VM の起動には exec が要るが、封鎖は黙って外さない（ADR-0098）
+    if is_microvm_demo && !matches!(lockdown_mode(&args), Ok(LockdownMode::Off)) {
+        init::fatal(
+            "--microvm-demo starts an external VMM, which the syscall lockdown forbids: \
+             pass --no-lockdown",
+        );
+    }
 
     // ハードウェア仮想化の有無（microVM 層、ADR-0060 / ADR-0065）。封鎖後は /dev/kvm を開けないため、
     // 封鎖の前に検出し、開いたデバイスをホストが保持する。
@@ -191,10 +201,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         } else if args.iter().any(|a| a == "--interactive") {
             let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
             run_interactive_console(user_id, signer).await
+        } else if is_microvm_demo {
+            run_microvm_demo(hypervisor_status, microvm_setup, emulator_module).await
         } else {
             run_core_boot_demo(signer, hypervisor_status, microvm_setup, emulator_module).await
         }
     })
+}
+
+#[cfg(feature = "microvm-demo")]
+use microvm_demo::run as run_microvm_demo;
+
+#[cfg(not(feature = "microvm-demo"))]
+fn run_microvm_demo(
+    _hypervisor_status: HypervisorStatus,
+    _microvm_setup: Option<MicroVmSetup>,
+    _emulator_module: Option<Vec<u8>>,
+) -> std::future::Ready<Result<(), Box<dyn std::error::Error>>> {
+    std::future::ready(Err(
+        "--microvm-demo is not available: penumbrad was built without the `microvm-demo` feature"
+            .into(),
+    ))
 }
 
 #[cfg(feature = "sync")]

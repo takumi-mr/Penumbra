@@ -31,11 +31,15 @@ tracing-subscriber.workspace = true
 [features]
 # `shell`: ウィンドウモード（--mini-app）と DRM/KMS モード（--kms）。GPU・winit・evdev に依存する。
 # 無効にするとヘッドレスのみになり、C ライブラリなしの静的バイナリ（PID 1 イメージ）を作れる（ADR-0046）。
-default = ["shell", "sync"]
+default = ["shell", "sync", "microvm-demo"]
 shell = ["dep:penumbra_shell"]
 # `sync`: エッジ・クラウド同期（--sync-listen / --sync-connect、ADR-0053）。QUIC（quinn）と TLS（rustls）に依存する。
 # PID 1 イメージは既定の機能を外してビルドするため含まない（ADR-0050）。
 sync = ["dep:penumbra_sync", "dep:penumbra_vfs", "penumbra_hal_net/quic"]
+
+# `microvm-demo`: 実 microVM の中で VFS を編集するデモ（--microvm-demo、ADR-0098）。VFS ドメインに
+# 依存するため、PID 1 イメージには含まない。
+microvm-demo = ["dep:penumbra_vfs"]
 
 [dev-dependencies]
 penumbra_shell = { path = "../../crates/ui/penumbra_shell" }

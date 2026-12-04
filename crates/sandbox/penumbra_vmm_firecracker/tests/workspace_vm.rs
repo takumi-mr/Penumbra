@@ -18,6 +18,7 @@ use penumbra_capability::{
 use penumbra_core::runtime_model::BranchId;
 use penumbra_hal::storage::HostDirectoryStorage;
 use penumbra_microvm::MicroVmBackend;
+use penumbra_microvm::initramfs::initramfs;
 use penumbra_sandbox::{
     ImageFormat, SandboxBackend, SandboxImage, SandboxLimits, SandboxReport, SandboxSpec,
 };
@@ -27,35 +28,6 @@ use penumbra_vmm_firecracker::{FirecrackerConfig, FirecrackerFactory};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-/// Writes one entry of a `newc` cpio archive (what the kernel unpacks as an initramfs).
-fn cpio_entry(out: &mut Vec<u8>, ino: u32, name: &str, mode: u32, rdev: (u32, u32), data: &[u8]) {
-    let namesize = u32::try_from(name.len() + 1).expect("short name");
-    let size = u32::try_from(data.len()).expect("small file");
-    let fields = [
-        ino, mode, 0, 0, 1, 0, size, 0, 0, rdev.0, rdev.1, namesize, 0,
-    ];
-    out.extend_from_slice(b"070701");
-    for f in fields {
-        out.extend_from_slice(format!("{f:08X}").as_bytes());
-    }
-    out.extend_from_slice(name.as_bytes());
-    out.push(0);
-    out.resize(out.len().next_multiple_of(4), 0);
-    out.extend_from_slice(data);
-    out.resize(out.len().next_multiple_of(4), 0);
-}
-
-/// An initramfs holding `/init`, and `/dev/console` so that the guest's output reaches the serial
-/// console.
-fn initramfs(init: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    cpio_entry(&mut out, 1, "dev", 0o040_755, (0, 0), &[]);
-    cpio_entry(&mut out, 2, "dev/console", 0o020_600, (5, 1), &[]);
-    cpio_entry(&mut out, 3, "init", 0o100_755, (0, 0), init);
-    cpio_entry(&mut out, 4, "TRAILER!!!", 0, (0, 0), &[]);
-    out
-}
 
 struct ImageStore(PathBuf);
 
@@ -68,7 +40,11 @@ impl ImageStore {
         std::fs::create_dir_all(&root).expect("create image store");
         let _ = std::fs::remove_file(root.join("vmlinux"));
         std::os::unix::fs::symlink(run_dir.join("vmlinux"), root.join("vmlinux")).expect("link");
-        std::fs::write(root.join("initrd.cpio"), initramfs(init)).expect("write initramfs");
+        std::fs::write(
+            root.join("initrd.cpio"),
+            initramfs(init).expect("a small agent"),
+        )
+        .expect("write initramfs");
         Self(root)
     }
 }
