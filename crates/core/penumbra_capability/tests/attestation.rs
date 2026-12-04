@@ -152,7 +152,7 @@ fn signature_from_other_key_under_registered_device_id_is_rejected() {
         AttestationError::InvalidSignature
     );
     let garbage = ApprovalAttestation {
-        signature: [0xff; 64],
+        signature: vec![0xff; 64],
         ..forged
     };
     assert_eq!(
@@ -191,9 +191,9 @@ fn device_cannot_be_registered_to_two_users() {
 #[cfg_attr(miri, ignore = "P-256 scalar multiplication takes minutes under Miri")]
 fn public_key_round_trips_and_invalid_keys_are_rejected() {
     let pk = key(1).public_key();
-    let bytes = pk.to_sec1_bytes();
+    let bytes = pk.as_bytes();
     assert_eq!(bytes.len(), 65);
-    assert_eq!(DevicePublicKey::from_sec1_bytes(&bytes).expect("parse"), pk);
+    assert_eq!(DevicePublicKey::from_sec1_bytes(bytes).expect("parse"), pk);
 
     assert_eq!(
         DevicePublicKey::from_sec1_bytes(&[4; 65]).expect_err("not on curve"),
@@ -223,6 +223,7 @@ fn hardware_backed_kinds() {
     assert!(!DeviceKind::Software.is_hardware_backed());
     assert!(DeviceKind::Tpm.is_hardware_backed());
     assert!(DeviceKind::SecureEnclave.is_hardware_backed());
+    assert!(DeviceKind::WindowsHello.is_hardware_backed());
 }
 
 #[test]

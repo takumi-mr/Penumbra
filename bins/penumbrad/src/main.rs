@@ -6,6 +6,7 @@ use penumbra_core::runtime_model::{DispatchOutcome, StoreEvent};
 use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
 use penumbra_hal::hypervisor::{HypervisorKind, HypervisorStatus};
 use penumbra_hal::signer::SoftwareSigner;
+use penumbra_hal::windows_hello::{APPROVAL_KEY_NAME, WindowsHelloHelper, WindowsHelloSigner};
 use penumbra_lockdown::{LockdownError, LockdownMode, LockdownPolicy};
 use penumbra_mcp::McpRouter;
 #[cfg(unix)]
@@ -134,6 +135,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
 
+    // Windows Hello のヘルパーは、封鎖が exec を禁止する前に起動する（ADR-0100）。スレッドは作らない
+    let hello_helper = windows_hello_helper(&args).unwrap_or_else(|e| init::fatal(e));
+
     if is_mini_app {
         // ウィンドウモードは GPU ドライバ・X11 / Wayland を使うため封鎖対象外
         warn!("syscall lockdown is not applied in --mini-app (windowed) mode");
@@ -170,7 +174,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let signer = approval_signer(&args).unwrap_or_else(|e| init::fatal(e));
+    let signer = approval_signer(&args, hello_helper).unwrap_or_else(|e| init::fatal(e));
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(worker_threads)
@@ -399,16 +403,50 @@ fn run_kms(
     match devices {}
 }
 
-/// 起動の指定に応じて承認署名器を作る。`--secure-enclave-attestation`（macOS、ADR-0096）か
-/// `--dev-attestation`（開発用のソフトウェア鍵）のどちらか一方。
-fn approval_signer(args: &[String]) -> Result<Option<Arc<dyn ApprovalSigner>>, String> {
-    if !args.iter().any(|a| a == "--secure-enclave-attestation") {
-        return dev_signer(args);
+/// 承認署名器を選ぶ起動の指定。同時に指定できるのは 1 つだけ。
+const ATTESTATION_FLAGS: [&str; 3] = [
+    "--dev-attestation",
+    "--secure-enclave-attestation",
+    "--windows-hello-attestation",
+];
+
+/// `--windows-hello-attestation` 指定時だけ、Windows Hello のヘルパーを起動する（ADR-0100）。
+/// 封鎖の前に呼ぶ。署名器の指定が重なっていれば、ここで拒否する。
+fn windows_hello_helper(args: &[String]) -> Result<Option<WindowsHelloHelper>, String> {
+    let chosen: Vec<&str> = ATTESTATION_FLAGS
+        .into_iter()
+        .filter(|flag| args.iter().any(|a| a == flag))
+        .collect();
+    if chosen.len() > 1 {
+        return Err(format!("{} are exclusive", chosen.join(" and ")));
     }
-    if args.iter().any(|a| a == "--dev-attestation") {
-        return Err("--secure-enclave-attestation and --dev-attestation are exclusive".to_string());
+    if chosen != ["--windows-hello-attestation"] {
+        return Ok(None);
     }
-    secure_enclave_signer().map(Some)
+    WindowsHelloHelper::spawn()
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
+/// 起動の指定に応じて承認署名器を作る。`--windows-hello-attestation`（Windows と WSL、ADR-0100）、
+/// `--secure-enclave-attestation`（macOS、ADR-0096）、`--dev-attestation`（開発用のソフトウェア鍵）。
+fn approval_signer(
+    args: &[String],
+    hello_helper: Option<WindowsHelloHelper>,
+) -> Result<Option<Arc<dyn ApprovalSigner>>, String> {
+    if let Some(helper) = hello_helper {
+        let signer =
+            WindowsHelloSigner::open(helper, APPROVAL_KEY_NAME).map_err(|e| e.to_string())?;
+        info!(
+            device = %signer.device_id(),
+            "using the Windows Hello approval key: each irreversible approval asks for the PIN or biometrics"
+        );
+        return Ok(Some(Arc::new(signer)));
+    }
+    if args.iter().any(|a| a == "--secure-enclave-attestation") {
+        return secure_enclave_signer().map(Some);
+    }
+    dev_signer(args)
 }
 
 #[cfg(target_os = "macos")]

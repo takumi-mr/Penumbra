@@ -278,7 +278,7 @@ fn approval_proof_debug_redacts_token_signature_and_records_provenance() {
     // Human attestation record captures device id and signature digest without raw signature.
     let att = ApprovalAttestation {
         device_id: DeviceId([0xAA; 16]),
-        signature: [0xBB; 64],
+        signature: vec![0xBB; 64],
     };
     let human_rec = ApprovalRecord::from_human("alice".to_string(), Some(&att), false);
     assert_eq!(human_rec.approver_kind, ApproverKind::Human);
