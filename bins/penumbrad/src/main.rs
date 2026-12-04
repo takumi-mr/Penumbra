@@ -4,7 +4,7 @@ use penumbra_console::{ApprovalConsole, ApprovalConsoleServer, run_console_clien
 use penumbra_core::core_types::StateDomain;
 use penumbra_core::runtime_model::{DispatchOutcome, StoreEvent};
 use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
-use penumbra_hal::hypervisor::HypervisorStatus;
+use penumbra_hal::hypervisor::{HypervisorKind, HypervisorStatus};
 use penumbra_hal::signer::SoftwareSigner;
 use penumbra_lockdown::{LockdownError, LockdownMode, LockdownPolicy};
 use penumbra_mcp::McpRouter;
@@ -97,6 +97,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         HypervisorStatus::Unavailable { reason } => {
             warn!(%reason, "hardware virtualization unavailable; the microVM sandbox tier is off");
         }
+    }
+    for detail in &hypervisor.details {
+        info!(%detail, "virtualization interface");
     }
     let hypervisor_status = hypervisor.status;
     // デバイスはプロセスの終わりまで保持する（microVM 層が使う）
@@ -602,8 +605,15 @@ fn build_sandbox_registry<D: StateDomain>(
                 reason.clone(),
             )));
         }
-        HypervisorStatus::Available(_) => {
+        HypervisorStatus::Available(HypervisorKind::Kvm) => {
             register_microvm_backend(&mut registry, store.clone(), microvm_setup);
+        }
+        // 検出はできても、載せる VMM がない（Firecracker は KVM だけ、ADR-0097）
+        HypervisorStatus::Available(kind) => {
+            registry.register(Arc::new(UnavailableBackend::new(
+                SandboxTier::HardwareMicroVm,
+                format!("{kind} is available, but there is no microVM backend for it yet"),
+            )));
         }
     }
 
