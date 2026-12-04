@@ -1,0 +1,75 @@
+name: Emulator
+
+# TinyEMU の Wasm モジュール・デモイメージ（Nix）と RISC-V のゲストエージェントをビルドし、
+# エミュレータ層で Linux を起動してゲストからの VFS 編集まで確かめる（ADR-0093）。
+# 必須ステータスチェックにできるよう、ジョブは常に結果を返し、ドキュメントだけの変更では手順を飛ばす。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  boot:
+    name: Emulator Boot (TinyEMU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        name: Detect changes
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            CHANGED=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")
+          else
+            BEFORE="${{ github.event.before }}"
+            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            CHANGED=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
+          fi
+          if echo "$CHANGED" | grep -Evq '^$|\.md$|^docs/|^\.prettier(rc|ignore)$'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Docs-only change detected; skipping the emulator boot."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      # v31.11.5（2026-11-11）。サードパーティのアクションはコミット SHA で固定する
+      - if: steps.filter.outputs.run == 'true'
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - if: steps.filter.outputs.run == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: riscv64gc-unknown-linux-musl
+      - if: steps.filter.outputs.run == 'true'
+        uses: Swatinem/rust-cache@v2
+      - if: steps.filter.outputs.run == 'true'
+        name: Boot Linux on the emulator tier (task emulator-test)
+        shell: bash
+        run: |
+          nix shell --inputs-from . nixpkgs#go-task -c task emulator-test 2>&1 | tee emulator.log
+          # テストは準備がないと成功扱いで飛ぶため、ゲストが実際に動いた印を確かめる
+          for marker in "slept-42" "agent-exit-0" "agent-exit-1" "guest ABI channel failed"; do
+            if ! grep -qF -- "$marker" emulator.log; then
+              echo "missing from the log: $marker"
+              exit 1
+            fi
+          done
