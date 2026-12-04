@@ -1,4 +1,5 @@
 use crate::layout_engine::{ComputedNodeRect, LayoutRect};
+use crate::text::{TextStyle, push_text, wrap};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use thiserror::Error;
@@ -16,6 +17,52 @@ pub const QUAD_FLAG_INTERACTIVE: u32 = 1 << 3;
 
 /// WGSL インスタンスバッファの 1 インスタンスあたりバイトサイズ（48 bytes）。
 pub const QUAD_INSTANCE_BYTE_SIZE: usize = 48;
+
+/// ボタンの名前の文字色（有効）。
+pub const LABEL_TEXT: [f32; 4] = [0.95, 0.97, 1.0, 1.0];
+/// ボタンの名前の文字色（無効）。
+pub const LABEL_TEXT_DISABLED: [f32; 4] = [0.55, 0.60, 0.68, 1.0];
+/// AI のプレビュー（Layer 1）のボタンの名前の文字色。
+pub const LABEL_TEXT_SHADOW: [f32; 4] = [0.85, 1.0, 0.90, 0.90];
+/// `Secure Chrome`（Layer 2）の文字色。
+pub const SECURE_CHROME_TEXT: [f32; 4] = [1.0, 0.88, 0.84, 1.0];
+
+/// `Secure Chrome`（Layer 2）に描く文字。
+///
+/// Layer 2 のノードの名前（`label`）はドメインが作るので、アプリが紛らわしい文言を承認画面に
+/// 出せないよう、カーネルが決めたこの文言だけを描く。知らない ID には何も描かない。
+#[must_use]
+pub fn secure_chrome_text(node_id: &str) -> Option<&'static str> {
+    match node_id {
+        "kernel:btn_approve" => Some("APPROVE [Y]"),
+        "kernel:btn_reject" => Some("REJECT [N]"),
+        "kernel:secure_chrome" => Some("IRREVERSIBLE ACTION - HUMAN APPROVAL REQUIRED"),
+        _ => None,
+    }
+}
+
+/// ボタンの中央に、2 行までに折り返した文字列を描く。
+fn push_centered_label(
+    out: &mut Vec<QuadInstance>,
+    text: &str,
+    rect: LayoutRect,
+    color: [f32; 4],
+    layer_and_flags: (u32, u32),
+    viewport: (f32, f32),
+) {
+    const PADDING: f32 = 4.0;
+    const LINE_GAP: f32 = 4.0;
+    let style = TextStyle::UI;
+    let lines = wrap(text, style, rect.width - 2.0 * PADDING, 2);
+    let count = u8::try_from(lines.len()).map_or(f32::from(u8::MAX), f32::from);
+    let total = count * style.line_height() + (count - 1.0).max(0.0) * LINE_GAP;
+    let mut y = rect.y + ((rect.height - total) / 2.0).round();
+    for line in &lines {
+        let x = rect.x + ((rect.width - style.width(line)) / 2.0).round();
+        push_text(out, line, (x, y), style, color, layer_and_flags, viewport);
+        y += style.line_height() + LINE_GAP;
+    }
+}
 
 /// `SceneIrBuilder` が返すエラー型。
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -170,6 +217,21 @@ impl SceneIrBuilder {
 
         let mut buckets = LayerBuckets::default();
         let mut changed_button_ids = Vec::new();
+        let viewport = (viewport_width, viewport_height);
+        // Secure Chrome の文言は承認ボタンの行の右に置く
+        let kernel_buttons = computed_nodes
+            .iter()
+            .filter(|n| n.layer_tag >= 2 && n.kind == "KernelButton")
+            .map(|n| n.rect)
+            .reduce(|a, b| {
+                let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+                LayoutRect {
+                    x,
+                    y,
+                    width: (a.x + a.width).max(b.x + b.width) - x,
+                    height: (a.y + a.height).max(b.y + b.height) - y,
+                }
+            });
 
         for node in computed_nodes {
             // スプーフィング防止: カーネル予約プレフィックス ("kernel:") 以外は Layer 2 以上を名乗れない
@@ -189,6 +251,7 @@ impl SceneIrBuilder {
             }
 
             let (color, border_width_px, corner_radius_px) = palette_for_node(node);
+            let is_button = node.kind == "ActionButton" || node.kind == "KernelButton";
 
             match node.layer_tag {
                 0 => {
@@ -200,6 +263,21 @@ impl SceneIrBuilder {
                         border_width_px,
                         corner_radius_px,
                     });
+                    if is_button {
+                        let text_color = if node.enabled {
+                            LABEL_TEXT
+                        } else {
+                            LABEL_TEXT_DISABLED
+                        };
+                        push_centered_label(
+                            &mut buckets.main_layer,
+                            &node.label,
+                            node.rect,
+                            text_color,
+                            (LAYER_MAIN, 0),
+                            viewport,
+                        );
+                    }
                 }
                 1 => {
                     // Main と Shadow で有効状態が変化したボタンには、Main 側座標へ直接緑ハッチングを重畳
@@ -227,6 +305,16 @@ impl SceneIrBuilder {
                         border_width_px,
                         corner_radius_px,
                     });
+                    if is_button {
+                        push_centered_label(
+                            &mut buckets.shadow_diff_layer,
+                            &node.label,
+                            node.rect,
+                            LABEL_TEXT_SHADOW,
+                            (LAYER_SHADOW_DIFF, QUAD_FLAG_HATCH_PATTERN),
+                            viewport,
+                        );
+                    }
                 }
                 _ => {
                     if awaiting_approval {
@@ -238,6 +326,15 @@ impl SceneIrBuilder {
                             border_width_px,
                             corner_radius_px,
                         });
+                        if let Some(text) = secure_chrome_text(&node.id) {
+                            push_secure_chrome_text(
+                                &mut buckets.secure_chrome_layer,
+                                node,
+                                text,
+                                kernel_buttons,
+                                viewport,
+                            );
+                        }
                     }
                 }
             }
@@ -317,6 +414,41 @@ impl SceneIrBuilder {
             },
         })
     }
+}
+
+/// `Secure Chrome` の文言を描く。ボタンは中央に、承認枠は承認ボタンの行の右に置く。
+fn push_secure_chrome_text(
+    out: &mut Vec<QuadInstance>,
+    node: &ComputedNodeRect,
+    text: &str,
+    kernel_buttons: Option<LayoutRect>,
+    viewport: (f32, f32),
+) {
+    const PADDING: f32 = 16.0;
+    let flags = (LAYER_SECURE_CHROME, 0);
+    if node.kind == "KernelButton" {
+        push_centered_label(out, text, node.rect, LABEL_TEXT, flags, viewport);
+        return;
+    }
+    let rect = node.rect;
+    let row = kernel_buttons.unwrap_or(LayoutRect {
+        x: rect.x,
+        y: rect.y,
+        width: 0.0,
+        height: rect.height,
+    });
+    let left = (rect.x + PADDING).max(row.x + row.width + 2.0 * PADDING);
+    let right = rect.x + rect.width - PADDING;
+    if right - left < TextStyle::UI.advance() {
+        return;
+    }
+    let area = LayoutRect {
+        x: left,
+        y: row.y,
+        width: right - left,
+        height: row.height,
+    };
+    push_centered_label(out, text, area, SECURE_CHROME_TEXT, flags, viewport);
 }
 
 fn palette_for_node(node: &ComputedNodeRect) -> ([f32; 4], f32, f32) {

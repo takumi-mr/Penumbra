@@ -261,6 +261,32 @@ impl MiniAppRuntime {
         self.active_agent_branch
     }
 
+    /// 画面の下端に表示する 1 行（直前の操作の結果と、確定状態・AI のプレビューの要約）。
+    /// 全画面（KMS）にはウィンドウタイトルがないため、同じ情報を画面に出す。
+    pub fn status_line(&self) -> String {
+        let snap = self.read_view.snapshot();
+        let shadow = match snap.primary_shadow() {
+            Some(b) if b.status == BranchStatus::AwaitingApproval => {
+                format!(" | AWAITING APPROVAL ({} changes)", b.diff.entries.len())
+            }
+            Some(b) => format!(" | AI draft ({} changes)", b.diff.entries.len()),
+            None => String::new(),
+        };
+        let lock = if snap.main_state.workspace_locked {
+            "Locked"
+        } else {
+            "Unlocked"
+        };
+        format!(
+            "{} | Rev {} | Tasks {}/{} | Releases {} | {lock}{shadow}",
+            self.session.last_status,
+            snap.revision.0,
+            snap.main_computed.completed_tasks,
+            snap.main_computed.total_tasks,
+            snap.main_state.published_releases.len(),
+        )
+    }
+
     /// 現在の確定状態・`ShadowBranch`・`Secure Chrome` 状態を表すウィンドウタイトル文字列を組み立てる。
     pub fn window_title(&self) -> String {
         let snap = self.read_view.snapshot();
@@ -653,6 +679,7 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
                         self.splash = None;
                         self.force_redraw = true;
                     }
+                    compositor.set_status_line(Some(runtime.status_line()));
                     let presented = match self.splash {
                         Some(splash) => {
                             boot_screen_frame(size.width, size.height, splash.progress(now))
