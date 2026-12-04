@@ -99,3 +99,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0090](0090-emulator-tier-hosting-an-external-wasm-emulator.md) | The emulator tier hosts a deployment-supplied Wasm emulator behind a narrow host ABI | Accepted |
 | [0091](0091-tinyemu-as-the-first-emulator.md) | TinyEMU (RISC-V) as the first emulator, built with Nix | Accepted |
 | [0092](0092-guest-abi-channel-for-the-emulated-guest.md) | Reach the guest ABI from the emulated Linux over a second virtio console | Accepted |
+| [0093](0093-boot-the-emulator-tier-in-ci.md) | Boot the emulator tier in CI | Accepted |

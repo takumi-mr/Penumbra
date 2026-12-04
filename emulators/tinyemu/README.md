@@ -12,6 +12,8 @@ task emulator-agent  # target/tinyemu/: the same, plus images that run the guest
 task emulator-test   # boots Linux on the emulator tier and lets the guest edit the VFS
 ```
 
+The `Emulator Boot (TinyEMU)` CI job runs `task emulator-test` ([ADR-0093](../../docs/adr/0093-boot-the-emulator-tier-in-ci.md)).
+
 ## Files
 
 | File                           | Contents                                                                      |
