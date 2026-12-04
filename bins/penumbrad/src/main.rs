@@ -8,6 +8,8 @@ use penumbra_hal::hypervisor::{HypervisorKind, HypervisorStatus};
 use penumbra_hal::signer::SoftwareSigner;
 use penumbra_lockdown::{LockdownError, LockdownMode, LockdownPolicy};
 use penumbra_mcp::McpRouter;
+#[cfg(unix)]
+use penumbra_microvm::VmmFactory;
 use penumbra_sandbox::{
     EmulationPolicy, ImageFormat, SandboxError, SandboxImage, SandboxLimits, SandboxRegistry,
     SandboxSpec, SandboxTier, TierAvailability, UnavailableBackend, WorkloadClass,
@@ -574,13 +576,16 @@ async fn run_interactive_console(
     Ok(())
 }
 
-/// Firecracker microVM 層の設定（`--firecracker-bin` / `--vm-images` / `--vm-work-root`）。
-/// 封鎖後の `exec` は禁止されているため（ADR-0040 / ADR-0067）、実 VM を起動するには
+/// microVM 層の設定（`--firecracker-bin` / `--vfkit-bin` / `--vm-images` / `--vm-work-root`）。
+/// VMM は検出したハイパーバイザで決まる：KVM は Firecracker、Hypervisor.framework は vfkit
+/// （ADR-0099）。封鎖後の `exec` は禁止されているため（ADR-0040 / ADR-0067）、実 VM を起動するには
 /// `--no-lockdown` か将来の特権ランチャー経由で動かす必要がある。
 #[derive(Debug, Clone)]
 struct MicroVmSetup {
     #[cfg_attr(not(unix), allow(dead_code))]
-    firecracker_bin: PathBuf,
+    firecracker_bin: Option<PathBuf>,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    vfkit_bin: Option<PathBuf>,
     #[cfg_attr(not(unix), allow(dead_code))]
     images_root: PathBuf,
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -589,12 +594,14 @@ struct MicroVmSetup {
 
 impl MicroVmSetup {
     fn from_args(args: &[String]) -> Option<Self> {
-        let firecracker_bin = PathBuf::from(arg_value(args, "--firecracker-bin")?);
+        let firecracker_bin = arg_value(args, "--firecracker-bin").map(PathBuf::from);
+        let vfkit_bin = arg_value(args, "--vfkit-bin").map(PathBuf::from);
         let images_root = PathBuf::from(arg_value(args, "--vm-images")?);
         let work_root = arg_value(args, "--vm-work-root")
             .map_or_else(|| std::env::temp_dir().join("penumbra-vm"), PathBuf::from);
         Some(Self {
             firecracker_bin,
+            vfkit_bin,
             images_root,
             work_root,
         })
@@ -632,15 +639,8 @@ fn build_sandbox_registry<D: StateDomain>(
                 reason.clone(),
             )));
         }
-        HypervisorStatus::Available(HypervisorKind::Kvm) => {
-            register_microvm_backend(&mut registry, store.clone(), microvm_setup);
-        }
-        // 検出はできても、載せる VMM がない（Firecracker は KVM だけ、ADR-0097）
         HypervisorStatus::Available(kind) => {
-            registry.register(Arc::new(UnavailableBackend::new(
-                SandboxTier::HardwareMicroVm,
-                format!("{kind} is available, but there is no microVM backend for it yet"),
-            )));
+            register_microvm_backend(&mut registry, store.clone(), *kind, microvm_setup);
         }
     }
 
@@ -678,37 +678,80 @@ fn build_sandbox_registry<D: StateDomain>(
 fn register_microvm_backend<D: StateDomain>(
     registry: &mut SandboxRegistry,
     store: StoreHandle<D>,
+    kind: HypervisorKind,
     setup: Option<MicroVmSetup>,
 ) {
-    if let Some(setup) = setup {
-        let factory = Arc::new(penumbra_vmm_firecracker::FirecrackerFactory::new(
-            penumbra_vmm_firecracker::FirecrackerConfig {
-                binary: setup.firecracker_bin,
-                work_root: setup.work_root,
-            },
-        ));
-        registry.register(Arc::new(penumbra_microvm::MicroVmBackend::new(
-            factory,
-            store,
-            setup.images_root,
-        )));
-    } else {
-        registry.register(Arc::new(UnavailableBackend::new(
-            SandboxTier::HardwareMicroVm,
-            "hypervisor is available, but no VMM is configured (pass --firecracker-bin and --vm-images)",
-        )));
-    }
+    let (factory, images_root): (Arc<dyn VmmFactory>, PathBuf) = match (kind, setup) {
+        (
+            HypervisorKind::Kvm,
+            Some(MicroVmSetup {
+                firecracker_bin: Some(binary),
+                images_root,
+                work_root,
+                ..
+            }),
+        ) => (
+            Arc::new(penumbra_vmm_firecracker::FirecrackerFactory::new(
+                penumbra_vmm_firecracker::FirecrackerConfig { binary, work_root },
+            )),
+            images_root,
+        ),
+        (
+            HypervisorKind::Hvf,
+            Some(MicroVmSetup {
+                vfkit_bin: Some(binary),
+                images_root,
+                work_root,
+                ..
+            }),
+        ) => {
+            warn!("the vfkit driver has not passed the VMM conformance suite (ADR-0099)");
+            (
+                Arc::new(penumbra_vmm_vfkit::VfkitFactory::new(
+                    penumbra_vmm_vfkit::VfkitConfig { binary, work_root },
+                )),
+                images_root,
+            )
+        }
+        (kind, _) => {
+            let reason = match kind {
+                HypervisorKind::Kvm => {
+                    "kvm is available, but no VMM is configured (pass --firecracker-bin and --vm-images)"
+                        .to_string()
+                }
+                HypervisorKind::Hvf => {
+                    "hvf is available, but no VMM is configured (pass --vfkit-bin and --vm-images)"
+                        .to_string()
+                }
+                // 検出はできても、載せる VMM がない（ADR-0097）
+                HypervisorKind::Whp => {
+                    format!("{kind} is available, but there is no microVM backend for it yet")
+                }
+            };
+            registry.register(Arc::new(UnavailableBackend::new(
+                SandboxTier::HardwareMicroVm,
+                reason,
+            )));
+            return;
+        }
+    };
+    registry.register(Arc::new(penumbra_microvm::MicroVmBackend::new(
+        factory,
+        store,
+        images_root,
+    )));
 }
 
 #[cfg(not(unix))]
 fn register_microvm_backend<D: StateDomain>(
     registry: &mut SandboxRegistry,
     _store: StoreHandle<D>,
+    kind: HypervisorKind,
     _setup: Option<MicroVmSetup>,
 ) {
     registry.register(Arc::new(UnavailableBackend::new(
         SandboxTier::HardwareMicroVm,
-        "Firecracker microVM backend is only supported on Unix hosts",
+        format!("{kind} is available, but the microVM backends are only supported on Unix hosts"),
     )));
 }
 

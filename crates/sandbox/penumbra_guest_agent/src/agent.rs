@@ -12,16 +12,22 @@ use vsock::{VMADDR_CID_HOST, VsockStream};
 pub(crate) struct Options {
     /// A device that carries the guest ABI (the emulator tier), instead of `virtio-vsock`.
     pub(crate) channel: Option<PathBuf>,
+    /// Power the machine off when done, instead of restarting it: some VMMs only stop then
+    /// (vfkit, ADR-0099).
+    pub(crate) power_off: bool,
     tools: Vec<String>,
 }
 
 impl Options {
     pub(crate) fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
         let mut channel = None;
+        let mut power_off = false;
         let mut tools = Vec::new();
         while let Some(arg) = args.next() {
             if arg == "--channel" {
                 channel = Some(PathBuf::from(args.next().ok_or("--channel needs a path")?));
+            } else if arg == "--poweroff" {
+                power_off = true;
             } else {
                 tools.push(arg);
             }
@@ -29,7 +35,11 @@ impl Options {
         if tools.is_empty() {
             tools.push("noop".into());
         }
-        Ok(Self { channel, tools })
+        Ok(Self {
+            channel,
+            power_off,
+            tools,
+        })
     }
 }
 
@@ -223,10 +233,15 @@ fn run_tools(stream: impl Read + Write, tools: &[String]) -> Result<(), String> 
     Ok(())
 }
 
-/// Restarts the VM, which the host sees as the guest halting cleanly.
-pub(crate) fn restart() -> ! {
+/// Restarts the VM, or powers it off, which the host sees as the guest halting cleanly.
+pub(crate) fn stop_machine(power_off: bool) -> ! {
     rustix::fs::sync();
-    let _ = rustix::system::reboot(rustix::system::RebootCommand::Restart);
-    // If the restart is refused, leave init: the guest panics and the host reports a failure.
+    let command = if power_off {
+        rustix::system::RebootCommand::PowerOff
+    } else {
+        rustix::system::RebootCommand::Restart
+    };
+    let _ = rustix::system::reboot(command);
+    // If it is refused, leave init: the guest panics and the host reports a failure.
     std::process::exit(1);
 }

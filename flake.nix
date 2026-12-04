@@ -82,6 +82,55 @@
         '';
       };
 
+      # ── vfkit（macOS の microVM 層）のゲストカーネル（ADR-0099） ──
+      # 標準の x86_64 設定に virtio のコンソールと vsock を足した bzImage。
+      guestKernel = pkgs.stdenv.mkDerivation {
+        pname = "penumbra-guest-kernel";
+        inherit (pkgs.linux_6_1) version src;
+        nativeBuildInputs = with pkgs; [
+          bc
+          bison
+          flex
+          perl
+          elfutils
+          openssl
+          cpio
+        ];
+        fragment = ./os/kernel/guest-vfkit.config;
+        postPatch = "patchShebangs scripts";
+        configurePhase = ''
+          runHook preConfigure
+          make x86_64_defconfig
+          ./scripts/kconfig/merge_config.sh -m .config "$fragment"
+          make olddefconfig
+          missing=0
+          while IFS= read -r line; do
+            case "$line" in
+              CONFIG_*=*)
+                if ! grep -qxF "$line" .config; then
+                  echo "kernel config dropped: $line"
+                  missing=1
+                fi
+                ;;
+            esac
+          done < "$fragment"
+          [ "$missing" -eq 0 ]
+          runHook postConfigure
+        '';
+        buildPhase = ''
+          runHook preBuild
+          make -j"$NIX_BUILD_CORES" bzImage
+          runHook postBuild
+        '';
+        installPhase = ''
+          runHook preInstall
+          install -Dm644 arch/x86/boot/bzImage "$out/bzImage"
+          install -Dm644 .config "$out/config"
+          runHook postInstall
+        '';
+        dontFixup = true;
+      };
+
       # ── initramfs：/init = penumbrad。デバイスノードは gen_init_cpio で root 不要に作る ──
       initramfs = pkgs.runCommandCC "penumbra-initramfs" { } ''
         tar -xJf ${linux.src} --wildcards '*/usr/gen_init_cpio.c' --strip-components=2
@@ -185,6 +234,7 @@
           image
           ;
         default = image;
+        guest-kernel = guestKernel;
         tinyemu = tinyemu.emulator;
         tinyemu-demo = tinyemu.demo;
       };

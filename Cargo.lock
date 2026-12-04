@@ -2607,6 +2607,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "penumbra_vmm_vfkit"
+version = "0.1.0"
+dependencies = [
+ "penumbra_capability",
+ "penumbra_core",
+ "penumbra_hal",
+ "penumbra_microvm",
+ "penumbra_sandbox",
+ "penumbra_store",
+ "penumbra_vfs",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "penumbra_wasm"
 version = "0.1.0"
 dependencies = [
@@ -2646,6 +2661,7 @@ dependencies = [
  "penumbra_sync",
  "penumbra_vfs",
  "penumbra_vmm_firecracker",
+ "penumbra_vmm_vfkit",
  "penumbra_wasm",
  "serde",
  "serde_json",

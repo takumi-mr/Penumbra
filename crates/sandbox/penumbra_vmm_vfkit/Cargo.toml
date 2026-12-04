@@ -1,0 +1,23 @@
+[package]
+name = "penumbra_vmm_vfkit"
+description = "Platform crate: vfkit (Apple's Virtualization.framework as an external process) behind the penumbra_microvm Vmm interface."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+penumbra_microvm = { path = "../penumbra_microvm" }
+penumbra_sandbox = { path = "../penumbra_sandbox" }
+tokio.workspace = true
+
+[dev-dependencies]
+penumbra_capability = { path = "../../core/penumbra_capability" }
+penumbra_core = { path = "../../core/penumbra_core" }
+penumbra_hal = { path = "../../hal/penumbra_hal", default-features = false }
+penumbra_store = { path = "../../runtime/penumbra_store" }
+penumbra_vfs = { path = "../../domains/penumbra_vfs" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

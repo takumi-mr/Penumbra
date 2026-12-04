@@ -51,6 +51,7 @@ Penumbra/
 │   ├── sandbox/penumbra_wasm/        # PureWasm ティア（Wasmtime Fuel制限・Capabilityホスト封じ込め・Component Model（wit/））と、エミュレータ層の受け皿（ADR-0090）
 │   ├── sandbox/penumbra_microvm/      # microVM ティア：VMM 非依存のハードウェア仮想化サンドボックス（ADR-0067）
 │   ├── sandbox/penumbra_vmm_firecracker/  # Firecracker VMM 実装（プラットフォームのクレート）
+│   ├── sandbox/penumbra_vmm_vfkit/        # vfkit（macOS）の VMM 実装（プラットフォームのクレート）
 │   ├── sandbox/penumbra_guest_abi/   # ティア非依存ゲスト ABI・Cap'n Proto ワイヤー（ADR-0066）
 │   ├── sandbox/penumbra_guest_agent/ # ゲスト内エージェント・VFS 作業コピー同期（ADR-0068）
 │   ├── mcp/penumbra_mcp/              # JSON-RPC 2.0 MCPルーター・動的ツールフィルタリング
@@ -99,9 +100,9 @@ task demo
 
 Capability 承認 → 縮小委譲 → Wasm サンドボックス隔離実行 → 人間並行操作＆自動リベース → `Secure Chrome` 凍結 → 承認＆非同期 `Effect` 完了 → 無限ループ Wasm DoS の Fuel 遮断までを一気通貫で確認できます。
 
-### microVM デモ（Linux と KVM。Windows は WSL2）
+### microVM デモ（Linux と KVM、Windows は WSL2、macOS は vfkit）
 
-`penumbrad --microvm-demo` は、実 microVM の中のツールが VFS を編集し、変更が `ShadowBranch` に入り、端末で承認してから Main にコミットするまでを実行します（[ADR-0098](docs/adr/0098-microvm-demo-in-the-daemon.md)）。準備と実行の手順は [`penumbra_vmm_firecracker` の README](crates/sandbox/penumbra_vmm_firecracker/README.md#running-the-daemon-demo) を参照してください。
+`penumbrad --microvm-demo` は、実 microVM の中のツールが VFS を編集し、変更が `ShadowBranch` に入り、端末で承認してから Main にコミットするまでを実行します（[ADR-0098](docs/adr/0098-microvm-demo-in-the-daemon.md)）。準備と実行の手順は、Linux は [`penumbra_vmm_firecracker` の README](crates/sandbox/penumbra_vmm_firecracker/README.md#running-the-daemon-demo)、macOS は [`penumbra_vmm_vfkit` の README](crates/sandbox/penumbra_vmm_vfkit/README.md)（[ADR-0099](docs/adr/0099-vfkit-driver-for-the-microvm-tier-on-macos.md)）を参照してください。
 
 ### MCP stdio サーバー起動
 

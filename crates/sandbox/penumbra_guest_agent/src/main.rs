@@ -6,7 +6,7 @@
 //! connection.
 //!
 //! - In a microVM it runs as the guest's init, connects over `virtio-vsock` and restarts the VM
-//!   when it is done. The tools are the arguments after `--` on the kernel command line.
+//!   when it is done (with `--poweroff`, powers it off, for VMMs that need that). The tools are the arguments after `--` on the kernel command line.
 //! - On the emulator tier it is an ordinary program, run as `penumbra_guest_agent --channel
 //!   /dev/hvc1 <tool>...`; it exits with a status when it is done.
 //!
@@ -23,8 +23,8 @@ fn main() {
     let result = agent::Options::from_args(std::env::args().skip(1))
         .and_then(|options| agent::run(&options).map(|()| options));
     match result {
-        // As init of a microVM, finishing means restarting the VM.
-        Ok(options) if options.channel.is_none() => agent::restart(),
+        // As init of a microVM, finishing means stopping the VM.
+        Ok(options) if options.channel.is_none() => agent::stop_machine(options.power_off),
         Ok(_) => {}
         Err(e) => {
             // In a microVM, exiting init makes the guest kernel panic, which the host reports as
