@@ -98,6 +98,8 @@
 - [x] `feat/wgpu-compositor`: `gpu_compositor.rs` + `compositor.wgsl` — `wgpu` HAL 初期化、120Hz Dirty-Rect 描画ループ、1回の Instanced Draw Call による 3 レイヤー合成（Layer 1 の WGSL 差分ハッチング模様含む）
 - [x] `feat/compositor-mini-app`: 確定UI操作・AIプレビュー差分表示・`Secure Chrome` クリック承認を実演する実用ミニアプリの構築
 - [x] `feat/headless-gpu-test`: ソフトウェア / ヘッドレス `wgpu` バックエンドを用いたフレームレンダリング回帰テスト（粗グリッドテキストスナップショット・許容誤差判定・GitHub Actions lavapipe 統合、[ADR-0029](docs/adr/0029-headless-gpu-snapshot-tests-and-lavapipe-ci.md)）
+- [x] `feat/mini-app-text`: 5x7 のビットマップ文字でボタンの名前と下端の状態表示を描く。`Secure Chrome` にはアプリの名前ではなくカーネルの固定文言だけを描き、承認待ちの間は状態表示を出さない（[ADR-0094](docs/adr/0094-bitmap-text-and-kernel-owned-secure-chrome-text.md)）
+  - [ ] 残り: タスク一覧などの本文の表示、DPI に合わせた文字の大きさ、フォントのラスタライザによる文字描画（日本語を含む）
 
 ---
 

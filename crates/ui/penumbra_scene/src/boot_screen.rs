@@ -1,13 +1,14 @@
 //! 起動画面（ブートスプラッシュ）のシーン。
 //!
 //! GPU に依存しない純粋関数で、コンポジタが描ける四角形（角丸を含む）だけで組み立てる。
-//! 日食をかたどったロゴ（光の円盤と、それに重なる影の円盤）、5x7 のビットマップで組んだ
+//! 日食をかたどったロゴ（光の円盤と、それに重なる影の円盤）、5x7 のビットマップ文字（`text`）で組んだ
 //! 「PENUMBRA」の文字、進捗バーを描く。すべて Layer 0 に置き、`Secure Chrome`（Layer 2）には触れない。
 
 use crate::layout_engine::LayoutRect;
 use crate::scene_ir::{
     LAYER_MAIN, LayerBuckets, QuadInstance, SceneDiffSummary, SceneError, SceneFrame,
 };
+use crate::text::{TextStyle, push_text};
 
 /// 起動画面に表示する文字列。
 pub const BOOT_WORDMARK: &str = "PENUMBRA";
@@ -24,40 +25,6 @@ pub const BOOT_TRACK: [f32; 4] = [1.0, 1.0, 1.0, 0.10];
 pub const BOOT_PROGRESS: [f32; 4] = [0.98, 0.80, 0.45, 0.90];
 
 const HALO: [[f32; 4]; 2] = [[0.98, 0.80, 0.45, 0.06], [0.98, 0.80, 0.45, 0.12]];
-const GLYPH_COLUMNS: u8 = 5;
-const LETTER_SPACING: u8 = 2;
-
-/// 5x7 のグリフ。各行の下位 5 ビットが左から右の画素。
-fn glyph(c: char) -> Option<[u8; 7]> {
-    Some(match c {
-        'A' => [
-            0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
-        ],
-        'B' => [
-            0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110,
-        ],
-        'E' => [
-            0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111,
-        ],
-        'M' => [
-            0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001,
-        ],
-        'N' => [
-            0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
-        ],
-        'P' => [
-            0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000,
-        ],
-        'R' => [
-            0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
-        ],
-        'U' => [
-            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
-        ],
-        _ => return None,
-    })
-}
-
 struct Canvas {
     width: f32,
     height: f32,
@@ -87,39 +54,22 @@ impl Canvas {
         self.rect(cx - r, cy - r, 2.0 * r, 2.0 * r, color, r);
     }
 
-    /// 文字列を中央揃えで描く。横に続く画素は 1 つの四角形にまとめる。
+    /// 文字列を中央揃えで描く。
     fn text(&mut self, text: &str, center_x: f32, top: f32, pixel: f32, color: [f32; 4]) {
-        let mut units = 0.0_f32;
-        for (i, _) in text.chars().enumerate() {
-            if i > 0 {
-                units += f32::from(LETTER_SPACING);
-            }
-            units += f32::from(GLYPH_COLUMNS);
-        }
-        let mut left = center_x - units * pixel / 2.0;
-        for c in text.chars() {
-            if let Some(rows) = glyph(c) {
-                for (row, bits) in (0_u8..).zip(rows) {
-                    let y = top + f32::from(row) * pixel;
-                    let mut col = 0_u8;
-                    while col < GLYPH_COLUMNS {
-                        let on = |col: u8| bits & (1 << (GLYPH_COLUMNS - 1 - col)) != 0;
-                        if !on(col) {
-                            col += 1;
-                            continue;
-                        }
-                        let start = col;
-                        while col < GLYPH_COLUMNS && on(col) {
-                            col += 1;
-                        }
-                        let x = left + f32::from(start) * pixel;
-                        let w = f32::from(col - start) * pixel;
-                        self.rect(x, y, w, pixel, color, 0.0);
-                    }
-                }
-            }
-            left += f32::from(GLYPH_COLUMNS + LETTER_SPACING) * pixel;
-        }
+        let style = TextStyle {
+            pixel,
+            letter_spacing: 2,
+        };
+        let left = center_x - style.width(text) / 2.0;
+        push_text(
+            &mut self.quads,
+            text,
+            (left, top),
+            style,
+            color,
+            (LAYER_MAIN, 0),
+            (self.width, self.height),
+        );
     }
 }
 

@@ -137,7 +137,7 @@ fn default_style_for_node(node: &ViewNodeIr) -> Style {
         "ActionButton" | "KernelButton" => Style {
             display: Display::Flex,
             size: Size {
-                width: length(160.0_f32),
+                width: length(192.0_f32),
                 height: length(40.0_f32),
             },
             padding: uniform_rect(8.0_f32),

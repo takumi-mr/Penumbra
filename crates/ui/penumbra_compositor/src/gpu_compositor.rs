@@ -156,6 +156,10 @@ pub struct GpuCompositor {
     layout_engine: RetainedLayoutEngine,
     scene_builder: SceneIrBuilder,
     dirty_tracker: DirtyFrameTracker,
+    /// 画面の下端に描く 1 行の状態表示（`set_status_line`）。
+    status_line: Option<String>,
+    /// 状態表示が前回の描画から変わったか。変わっていればストアの状態が同じでも描き直す。
+    status_line_changed: bool,
 }
 
 impl std::fmt::Debug for GpuCompositor {
@@ -375,6 +379,8 @@ impl GpuCompositor {
             layout_engine: RetainedLayoutEngine::new(),
             scene_builder: SceneIrBuilder::default(),
             dirty_tracker: DirtyFrameTracker::default(),
+            status_line: None,
+            status_line_changed: false,
         })
     }
 
@@ -412,6 +418,15 @@ impl GpuCompositor {
     }
 
     /// ロックフリー `McpReadView` に対し、現在フレームの再描画が必要かを判定する。
+    /// 画面の下端に描く 1 行の状態表示を設定する（`None` で消す）。`Secure Chrome` の承認待ちの間は描かない。
+    /// 変わった場合は、ストアの状態が同じでも次の `*_from_read_view` で描き直す。
+    pub fn set_status_line(&mut self, text: Option<String>) {
+        if self.status_line != text {
+            self.status_line = text;
+            self.status_line_changed = true;
+        }
+    }
+
     pub fn check_needs_render<D: StateDomain>(
         &self,
         view: &McpReadView<D>,
@@ -423,8 +438,10 @@ impl GpuCompositor {
         }
         let snap = view.snapshot();
         let shadow_fp = DirtyFrameTracker::compute_shadow_fingerprint(&snap);
-        self.dirty_tracker
-            .needs_render(snap.revision, shadow_fp, (width, height))
+        self.status_line_changed
+            || self
+                .dirty_tracker
+                .needs_render(snap.revision, shadow_fp, (width, height))
     }
 
     fn upload_frame_buffers(&mut self, frame: &SceneFrame) -> usize {
@@ -493,6 +510,7 @@ impl GpuCompositor {
         let viewport = (width, height);
 
         if !force
+            && !self.status_line_changed
             && !self
                 .dirty_tracker
                 .needs_render(snap.revision, shadow_fp, viewport)
@@ -513,13 +531,17 @@ impl GpuCompositor {
             .sync_and_compute(&ir, width_f32, height_f32)?;
 
         let diff_count = snap.primary_shadow().map_or(0, |b| b.diff.entries.len());
-        let scene = self.scene_builder.build_frame(
+        let mut scene = self.scene_builder.build_frame(
             self.layout_engine.computed_nodes(),
             width_f32,
             height_f32,
             snap.has_pending_approval(),
             diff_count,
         )?;
+        if let Some(line) = &self.status_line {
+            scene.add_status_line(line);
+        }
+        self.status_line_changed = false;
 
         Ok(Some((snap.revision, shadow_fp, scene)))
     }

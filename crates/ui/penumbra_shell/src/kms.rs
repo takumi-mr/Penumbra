@@ -193,7 +193,8 @@ fn event_loop(
     }
 
     loop {
-        // 1. 状態が変わっていれば GPU で再描画（変化がなければ None）
+        // 1. 状態か状態表示が変わっていれば GPU で再描画（変化がなければ None）
+        compositor.set_status_line(Some(runtime.status_line()));
         match rt.block_on(compositor.render_from_read_view(
             &view,
             width,
