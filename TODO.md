@@ -193,6 +193,7 @@
   - [ ] 残り: ゲストイメージ向けの SDK の配布
 - [x] `feat/microvm-backend`: 外部 VMM（Firecracker）で microVM 層を実装。VMM に依存しない `Vmm` の IF と共通テスト（`penumbra_microvm`）、`MicroVmBackend`、プラットフォームクレート `penumbra_vmm_firecracker`。WSL の KVM で実 VM を起動し、vsock 越しのゲスト ABI で実ストアを操作するところまで確認（[ADR-0067](docs/adr/0067-microvm-tier-over-a-vmm-neutral-interface.md)）
   - [x] `penumbrad` への `SandboxRegistry` 組み込み・ハイパーバイザ検出結果の反映と `--firecracker-bin` / `--vm-images` 結線（[ADR-0078](docs/adr/0078-sandbox-spec-handles-wire-version-and-daemon-registry.md)）
+  - [x] `penumbrad --microvm-demo`: 実 VM でのゲストの編集 → `ShadowBranch` → 端末での承認を、デーモンから実行する（`--no-lockdown` が必要。WSL2 で確認、[ADR-0098](docs/adr/0098-microvm-demo-in-the-daemon.md)）
   - [ ] 残り: 封鎖下での特権ランチャー、jailer、CI の KVM ランナー、純 Rust・safe な VMM への置き換え（共通テストを通すこと）、層ごとの起動スナップショット
 - [x] `feat/microvm-vfs`: microVM のゲストを VFS につなぐ。ゲスト内の作業コピーをゲスト ABI 経由で pull / push し、変更は 1 ファイルずつ Capability 検査を通って `ShadowBranch` に入る（`penumbra_guest_abi::workspace`、ゲスト側の静的エージェント `penumbra_guest_agent`、initramfs のみで起動、[ADR-0068](docs/adr/0068-vfs-working-copy-sync-for-microvm-guests.md)）。実 VM で確認
   - [x] バイナリ・大きなツリー・増分同期（ベースラインはハッシュのみ・1 ファイルずつ・変更分だけ読む `workspace::sync`・ゲストエージェントの複数ツール実行、[ADR-0083](docs/adr/0083-binary-and-incremental-guest-working-copy-sync.md)）。実 VM で確認

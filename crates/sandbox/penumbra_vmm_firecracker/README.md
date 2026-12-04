@@ -57,5 +57,25 @@ cargo build -p penumbra_guest_agent --target x86_64-unknown-linux-musl --release
 PENUMBRA_FIRECRACKER_DIR=~/fc/run PENUMBRA_GUEST_AGENT=target/x86_64-unknown-linux-musl/release/penumbra_guest_agent   cargo test -p penumbra_vmm_firecracker
 ```
 
+## Running the daemon demo
+
+`penumbrad --microvm-demo` boots a real microVM whose guest agent edits the VFS, shows the
+changes held in a `ShadowBranch`, and asks on the terminal before committing them (ADR-0098).
+With the files of the setup above:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo build -p penumbra_guest_agent --target x86_64-unknown-linux-musl --release
+cargo run -p penumbra_vmm_firecracker --example microvm_image -- \
+    --kernel ~/fc/run/vmlinux \
+    --agent target/x86_64-unknown-linux-musl/release/penumbra_guest_agent \
+    --out ~/fc/agent-store
+cargo run -p penumbrad -- --microvm-demo --no-lockdown \
+    --firecracker-bin ~/fc/run/firecracker --vm-images ~/fc/agent-store
+```
+
+`--no-lockdown` is required: the syscall lockdown forbids starting the VMM. Under WSL2 this
+needs `/dev/kvm` inside the distribution.
+
 The images are used only as test inputs and run inside the VM's isolation, but they are not
 verified by a signature: pin the hashes above, or build your own images.

@@ -99,6 +99,10 @@ task demo
 
 Capability 承認 → 縮小委譲 → Wasm サンドボックス隔離実行 → 人間並行操作＆自動リベース → `Secure Chrome` 凍結 → 承認＆非同期 `Effect` 完了 → 無限ループ Wasm DoS の Fuel 遮断までを一気通貫で確認できます。
 
+### microVM デモ（Linux と KVM。Windows は WSL2）
+
+`penumbrad --microvm-demo` は、実 microVM の中のツールが VFS を編集し、変更が `ShadowBranch` に入り、端末で承認してから Main にコミットするまでを実行します（[ADR-0098](docs/adr/0098-microvm-demo-in-the-daemon.md)）。準備と実行の手順は [`penumbra_vmm_firecracker` の README](crates/sandbox/penumbra_vmm_firecracker/README.md#running-the-daemon-demo) を参照してください。
+
 ### MCP stdio サーバー起動
 
 ```bash
