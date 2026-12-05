@@ -233,7 +233,7 @@ fn miri_scene_ir_buckets_diff_overlay_secure_chrome_and_spoof_rejection() {
     ));
 }
 
-#[os_ui_macros::ui_component(domain = "release_gate", runtime = penumbra_store)]
+#[penumbra_ui_macros::ui_component(domain = "release_gate", runtime = penumbra_store)]
 mod release_gate_component {
     use penumbra_capability::SideEffectLevel;
     use serde::{Deserialize, Serialize};

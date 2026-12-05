@@ -103,7 +103,7 @@ pub enum WorkspaceEffectResult {
 
 // Dual Projection マクロ：
 // UI のボタン enabled と MCP の active_mcp_tools の guard が全く同一の AST 式から生成される。
-os_ui_macros::define_dual_actions! {
+penumbra_ui_macros::define_dual_actions! {
     module: dual_generated,
     state: WorkspaceState,
     computed: WorkspaceComputed,

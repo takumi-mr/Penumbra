@@ -455,7 +455,7 @@ pub enum VfsEffectResult {
 #[derive(Debug)]
 pub struct VfsDomain;
 
-os_ui_macros::define_dual_actions! {
+penumbra_ui_macros::define_dual_actions! {
     module: vfs_dual_generated,
     state: VfsState,
     computed: VfsComputed,

@@ -19,7 +19,7 @@
 > **Goal**: 純粋コアの非依存性（tokio・I/O・描画系なし）をクレート境界と CI で保証し、M3〜M5 の追加クレートを載せられる構成にする。各ステップは独立した `refactor/` PR とする。
 
 - [x] `refactor/core-crate-split`: `penumbra_capability` / `penumbra_core` の切り出し、`StateDomain` から `execute_effect` を `EffectExecutor` へ分離、`task core-purity` の CI 組み込み
-- [x] `refactor/macro-core-paths`: `os_ui_macros` の生成パスを `crate::core_types::` から `::penumbra_core::` へ変更し、`core` 引数で上書き可能にする（外部クレートからマクロを使えるようにする、[ADR-0032](docs/adr/0032-macros-reference-core-types-via-penumbra-core.md)）
+- [x] `refactor/macro-core-paths`: `penumbra_ui_macros` の生成パスを `crate::core_types::` から `::penumbra_core::` へ変更し、`core` 引数で上書き可能にする（外部クレートからマクロを使えるようにする、[ADR-0032](docs/adr/0032-macros-reference-core-types-via-penumbra-core.md)）
 - [x] `refactor/runtime-crate-split`: `penumbra_store`（store・workers・Envelope・EffectExecutor）/ `penumbra_vfs` / `penumbra_wasm` / `penumbra_mcp` の切り出しと層チェックの拡張（[ADR-0033](docs/adr/0033-extract-runtime-layer-crates.md)）
 - [x] `refactor/net-crate-split`: `l7_gateway` を `penumbra_net` へ切り出し（M4 の QUIC / gRPC 同期もここに載せる、[ADR-0036](docs/adr/0036-extract-net-and-console-crates.md)）
 - [x] `refactor/console-crate-split`: `approval_console` を独立クレート `penumbra_console` として切り出し（[ADR-0036](docs/adr/0036-extract-net-and-console-crates.md)）
@@ -71,7 +71,7 @@
 - [x] **Wasmtime サンドボックス**（`wasm_sandbox.rs`）
   - [x] `consume_fuel(true)` による決定論的 CPU 制限（無限ループ DoS 遮断）
   - [x] ホスト側 `WasmHostState` への `CapabilityToken` 完全封じ込め・ホスト関数ゲートウェイ（`os_mcp.*`）
-- [x] **MCP ルーター & Dual Projection 基盤**（`mcp_router.rs` / `os_ui_macros`）
+- [x] **MCP ルーター & Dual Projection 基盤**（`mcp_router.rs` / `penumbra_ui_macros`）
   - [x] JSON-RPC 2.0 MCP ルーター（KVキャッシュ固定化メタツール先頭配置・動的ツールフィルタリング・`--mcp-stdio`）
   - [x] `define_dual_actions!` マクロによる UI `enabled` / MCP `guard_passed` 単一ソース同時生成
 - [x] 統合テスト＆Miri UB テスト（`core_integration.rs` / `miri_core.rs`）＋ブートデモ

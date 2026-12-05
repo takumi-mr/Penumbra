@@ -1,5 +1,5 @@
 [package]
-name = "os_ui_macros"
+name = "penumbra_ui_macros"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

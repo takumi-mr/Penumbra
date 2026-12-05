@@ -14,7 +14,7 @@
 2. **不変状態（Immutable State）と副作用の完全分離**
    - すべての状態は永続データ構造（`imbl`）で表現され、純粋な状態遷移（`Transition`）と隔離された非同期副作用（`Effect`）を厳格に分離します。
 3. **単一ソースからのデュアル射影（Dual Projection）**
-   - `os_ui_macros`（`define_dual_actions!`）により、人間向け UI（`ViewNodeIr` の `enabled`）と AI 向け MCP（`McpToolSpec` の `guard_passed`）を全く同一の AST 式から同時生成し、仕様乖離を構造的に防ぎます。
+   - `penumbra_ui_macros`（`define_dual_actions!`）により、人間向け UI（`ViewNodeIr` の `enabled`）と AI 向け MCP（`McpToolSpec` の `guard_passed`）を全く同一の AST 式から同時生成し、仕様乖離を構造的に防ぎます。
 4. **トランザクション分離と人間中心の最終承認（Human-in-the-Loop）**
    - AI の `Reversible` 操作は $O(1)$ でフォークされる `ShadowBranch` に隔離し、人間の並行操作時は自動リベース（Auto-Rebase）で整合性を保ちます。
    - `Irreversible` 操作に到達すると即実行を停止・凍結し、カーネル保護 UI（`Secure Chrome` / Layer 2）での人間承認後にのみ原子的コミットおよび非同期 `Effect` 実行を行います。
@@ -43,7 +43,8 @@ Penumbra/
 │   ├── core/                          # 純粋コア（tokio・I/O・描画系に非依存、ADR-0030）
 │   │   ├── penumbra_capability/       # Macaroon CapabilityToken・縮小委譲・Manifest
 │   │   ├── penumbra_core/             # StateDomain trait・HLC・ShadowBranch・Snapshot・RiskPolicy
-│   │   └── penumbra_sys_abi/          # 安全な OS システム ABI（no_std・Capability ハンドル、ADR-0055）。ホスト実装は penumbra_hal::sys_abi
+│   │   ├── penumbra_sys_abi/          # 安全な OS システム ABI（no_std・Capability ハンドル、ADR-0055）。ホスト実装は penumbra_hal::sys_abi
+│   │   └── penumbra_ui_macros/        # Dual Projection の手続きマクロ（`define_dual_actions!`・`#[ui_component]`）
 │   ├── runtime/penumbra_store/        # 単一イベントループ OsCoreStore・EffectExecutor・自動リベース・TenantRegistry（マルチテナント）・Saga 補償トランザクション
 │   ├── domains/penumbra_vfs/          # VFS CoW オーバーレイ（VfsDomain・3方向マージ：Rust は Tree-sitter の AST 意味単位、TOML/JSON/Markdown は構造単位、ほかは行単位）・到達不能 blob GC・Merkle 差分葉
 │   ├── domains/penumbra_demo/         # リファレンスドメイン (WorkspaceDomain)・純粋コアのテストの土台
@@ -65,8 +66,7 @@ Penumbra/
 │   ├── ui/penumbra_shell/             # OS シェル（ミニアプリ・Secure Chrome 承認。winit ウィンドウ / DRM/KMS 全画面）
 │   ├── platform/penumbra_lockdown/    # ホストシステムコール封鎖（Landlock・seccomp-bpf 拒否リスト、ADR-0040）
 │   ├── hal/penumbra_hal/              # 最小 HAL：承認署名デバイス（ADR-0041）・DRM/KMS 出力・evdev 物理入力（ADR-0042 / ADR-0056）・sys_abi のホスト実装
-│   ├── hal/penumbra_hal_net/          # ホストのネットワーク（TCP・QUIC 用 UDP、プラットフォームのクレート、ADR-0050）
-│   └── os_ui_macros/                  # Dual Projection Procedural Macro
+│   └── hal/penumbra_hal_net/          # ホストのネットワーク（TCP・QUIC 用 UDP、プラットフォームのクレート、ADR-0050）
 ├── emulators/tinyemu/                 # エミュレータ層の TinyEMU（RISC-V）フロントエンド・ゲスト ABI の通信路と Nix ビルド（ADR-0091 / ADR-0092 / ADR-0102 / ADR-0103）
 ├── flake.nix / os/                    # PID 1 イメージ（最小カーネル＋initramfs）の Nix ビルドと QEMU 起動検証（ADR-0046）
 └── bins/

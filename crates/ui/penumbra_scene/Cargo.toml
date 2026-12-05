@@ -16,7 +16,7 @@ thiserror.workspace = true
 penumbra_capability = { path = "../../core/penumbra_capability" }
 penumbra_demo = { path = "../../domains/penumbra_demo" }
 penumbra_store = { path = "../../runtime/penumbra_store" }
-os_ui_macros = { path = "../../os_ui_macros" }
+penumbra_ui_macros = { path = "../../core/penumbra_ui_macros" }
 serde.workspace = true
 serde_json.workspace = true
 

@@ -4,6 +4,7 @@ members = [
     "crates/core/penumbra_capability",
     "crates/core/penumbra_core",
     "crates/core/penumbra_sys_abi",
+    "crates/core/penumbra_ui_macros",
     "crates/runtime/penumbra_store",
     "crates/domains/penumbra_vfs",
     "crates/git/penumbra_git",
@@ -28,7 +29,6 @@ members = [
     "crates/platform/penumbra_lockdown",
     "crates/hal/penumbra_hal",
     "crates/hal/penumbra_hal_net",
-    "crates/os_ui_macros",
     "bins/penumbrad",
 ]
 

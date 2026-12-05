@@ -14,7 +14,7 @@ Penumbra は、AI エージェントが MCP（Model Context Protocol）と型付
 
 1. **Object-Capability Model（OCap）の徹底** — すべての操作は HMAC チェーン署名（Macaroon 方式）付き `CapabilityToken` の検証と縮小委譲（Attenuation）を通る。トークンや秘密鍵はサンドボックスのゲストメモリに決して露出しない。
 2. **不変状態と副作用の完全分離** — `StateDomain::transition` は純粋・決定論的。副作用は `Effect` データとして返し、承認後に非同期ワーカーが実行する。時計と乱数は注入された `Environment` から取る（[ADR-0048](adr/0048-injected-clock-and-entropy.md)）。
-3. **単一ソースからのデュアル射影** — 人間向け UI の `enabled` と AI 向け MCP の `guard_passed` を、同一 AST 式から `os_ui_macros` で同時生成する。仕様の二重管理はしない。
+3. **単一ソースからのデュアル射影** — 人間向け UI の `enabled` と AI 向け MCP の `guard_passed` を、同一 AST 式から `penumbra_ui_macros` で同時生成する。仕様の二重管理はしない。
 4. **トランザクション分離と Human-in-the-Loop** — AI の `Reversible` 操作は `ShadowBranch` に隔離し `Main` を直接変更しない。`Irreversible` 操作は `ShadowBranch` を凍結し、`Secure Chrome`（Layer 2）経由の人間承認なしにはコミットしない。
 
 ## 全体像：4 層構造
@@ -82,7 +82,7 @@ OsCoreStore（単一イベントループ）
 | ui       | `penumbra_scene`           | Taffy レイアウト・ヒットテスト・Scene IR                                                                                                                         |
 | ui       | `penumbra_compositor`      | wgpu 3 レイヤーコンポジタ・WGSL・フレームスナップショット                                                                                                        |
 | ui       | `penumbra_shell`           | OS シェル（ミニアプリ・winit / DRM-KMS 全画面）                                                                                                                  |
-| macros   | `os_ui_macros`             | `#[ui_component]` と Dual Projection のコード生成                                                                                                                |
+| macros   | `penumbra_ui_macros`       | `#[ui_component]` と Dual Projection のコード生成                                                                                                                |
 | platform | `penumbra_lockdown`        | Landlock + seccomp-bpf 封鎖（[ADR-0040](adr/0040-host-syscall-lockdown-with-landlock-and-seccomp.md)）                                                           |
 | hal      | `penumbra_hal`             | 最小 HAL：署名デバイス・DRM/KMS・evdev・`sys_abi` ホスト実装                                                                                                     |
 | hal      | `penumbra_hal_net`         | ホストネットワーク（TCP・QUIC 用 UDP）                                                                                                                           |
@@ -122,7 +122,7 @@ MCP ルーターは現在アクティブな Capability に紐づくツールス�
 
 エッジ（Main を持つプライマリ）とクラウド（読み取り専用レプリカ）を QUIC の 3 ストリーム（人間操作 / AI 差分 / バルクデータ）でつなぎます（[ADR-0044](adr/0044-edge-primary-main-replication-log.md) / [ADR-0045](adr/0045-quic-state-sync-service.md)）。永続状態は Merkle ハッシュ木で差分検証し（VFS の `vfs:file:` / `vfs:persisted:` / `vfs:blob:` 葉、[ADR-0062](adr/0062-merkle-diff-verification-and-hlc-conflict-resolution.md)）、競合は HLC とノード ID の全順序による per-resource LWW で解決します。リモートの `Irreversible` 操作は自動適用せず人間承認を要求します。
 
-### UI と Secure Chrome（`os_ui_macros` / `penumbra_scene` / `penumbra_compositor` / `penumbra_shell`）
+### UI と Secure Chrome（`penumbra_ui_macros` / `penumbra_scene` / `penumbra_compositor` / `penumbra_shell`）
 
 `#[ui_component]` が State / Computed / Transition / Effect の宣言から、不変 State・Rayon 並列評価・MCP スキーマ・差分シーンビルダーを一括生成します（[ADR-0024](adr/0024-ui-component-proc-macro-pipeline.md)）。wgpu コンポジタは 1 回の描画で 3 レイヤー（確定 UI / AI 差分ハッチング / カーネル保護枠）を合成し、`Secure Chrome` は Z オーダー最前面にコンポジタ自身が強制注入するため一般アプリが覆い隠せません（[ADR-0017](adr/0017-wgpu-three-layer-compositor.md) / [ADR-0011](adr/0011-taffy-retained-layout-engine.md)）。Linux では X11 / Wayland を使わず DRM/KMS に直接出力し、evdev の物理入力だけを受け付けます（[ADR-0042](adr/0042-drm-kms-output-and-libinput-physical-input.md) / [ADR-0056](adr/0056-device-capabilities-and-evdev-input.md)）。
 

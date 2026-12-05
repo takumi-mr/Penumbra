@@ -17,7 +17,7 @@
    - `StateDomain::transition` は完全に純粋・決定論的とし、非同期処理・外部 I/O・時刻取得・乱数生成を行わない。
    - 副作用は必ず `Effect` データとして返し、承認後に非同期ワーカープール（`CancellationToken` 付き）で実行する。
 3. **単一ソースからのデュアル射影（Dual Projection）**
-   - 人間向け UI（`ViewNodeIr` の `enabled`）と AI 向け MCP（`McpToolSpec` の `guard_passed`）の判定条件を二重管理しない。必ず `os_ui_macros` により同一 AST 式から同時生成する。
+   - 人間向け UI（`ViewNodeIr` の `enabled`）と AI 向け MCP（`McpToolSpec` の `guard_passed`）の判定条件を二重管理しない。必ず `penumbra_ui_macros` により同一 AST 式から同時生成する。
 4. **トランザクション分離と人間中心の最終承認（Human-in-the-Loop）**
    - AI の `Reversible` 操作は `ShadowBranch` に隔離し、`Main` を直接変更しない。
    - `Irreversible` 操作は即実行を停止して `ShadowBranch` を凍結し、カーネル保護 UI（`Secure Chrome` / Layer 2）経由の人間承認なしにコミットしない。
@@ -76,7 +76,7 @@ Conventional なプレフィックスを用いた以下の命名規則を厳守�
 - `store`: `OsCoreStore`・`ShadowBranch`・自動リベース・`Effect` 実行
 - `wasm`: `Wasmtime` サンドボックス・Fuel 制限・ホスト関数ゲートウェイ
 - `mcp`: MCP ルーター・動的ツールフィルタリング・JSON-RPC
-- `macros`: `os_ui_macros`・Dual Projection コード生成
+- `macros`: `penumbra_ui_macros`・Dual Projection コード生成
 - `compositor`: `Taffy` レイアウト・`wgpu` コンポジタ・`Secure Chrome`
 - `net`: QUIC / gRPC 同期・Semantic L7 Gateway
 - `ci` / `deps` / `docs`: インフラ・依存関係・ドキュメント

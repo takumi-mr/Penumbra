@@ -15,7 +15,16 @@ ai-native-os/
 │   ├── core/                       # 純粋コア（tokio・I/O・描画系への依存を CI で禁止、ADR-0030）
 │   │   ├── penumbra_capability/    # CapabilityToken(Macaroon), SideEffectLevel, CapabilityManifest
 │   │   ├── penumbra_core/          # StateDomain, HLC, StateDiff, ShadowBranch, Snapshot, RiskPolicy
-│   │   └── penumbra_sys_abi/       # 安全な OS システム ABI（no_std + alloc。MemoryHal・IpcHal・TaskHal・DeviceHal・CapHandle、ADR-0047 / ADR-0055）
+│   │   ├── penumbra_sys_abi/       # 安全な OS システム ABI（no_std + alloc。MemoryHal・IpcHal・TaskHal・DeviceHal・CapHandle、ADR-0047 / ADR-0055）
+│   │   └── penumbra_ui_macros/     # Procedural Macro (#[ui_component])
+│   │       ├── Cargo.toml              # syn, quote, proc-macro2
+│   │       └── src/
+│   │           ├── lib.rs              # マクロエントリポイント
+│   │           ├── parser.rs           # 宣言的DSL -> ComponentIR パース
+│   │           ├── analyze.rs          # 依存グラフ解析・循環参照検出・Guard抽出
+│   │           ├── codegen_state.rs    # 不変State / Transition / Rayon並列Computed生成
+│   │           ├── codegen_mcp.rs      # JSON Schema & Guard連動動的MCPツール生成
+│   │           └── codegen_wgpu.rs     # 差分ハイライト付きScene IRビルダー生成
 │   │
 │   ├── runtime/penumbra_store/     # 単一イベントループ(OsCoreStore), Envelope, EffectExecutor, 自動リベース, Tokio Effect委譲, Rayon並列評価・MCPロックフリー読取(workers)
 │   ├── domains/penumbra_vfs/       # VFS CoW オーバーレイ（VfsDomain）、3方向マージ（Tree-sitter の AST 意味単位・行単位、ADR-0058）
@@ -33,17 +42,7 @@ ai-native-os/
 │   ├── hal/penumbra_hal_net/       # ホストのネットワーク（tokio TCP・QUIC 用 UDP）。プラットフォームのクレート（ADR-0050）
 │   ├── platform/penumbra_lockdown/ # ホストシステムコール封鎖：Landlock・seccomp-bpf（ADR-0040）
 │   ├── sandbox/penumbra_wasm/      # Wasmtime AOTエンジン, Capability注入ホスト関数, Fuel制限, Component Model（wit/penumbra-os.wit）
-│   ├── mcp/penumbra_mcp/           # JSON-RPC 2.0 MCP ルーター, 動的ツールフィルタリング
-│   │
-│   └── os_ui_macros/               # Procedural Macro (#[ui_component])
-│       ├── Cargo.toml              # syn, quote, proc-macro2
-│       └── src/
-│           ├── lib.rs              # マクロエントリポイント
-│           ├── parser.rs           # 宣言的DSL -> ComponentIR パース
-│           ├── analyze.rs          # 依存グラフ解析・循環参照検出・Guard抽出
-│           ├── codegen_state.rs    # 不変State / Transition / Rayon並列Computed生成
-│           ├── codegen_mcp.rs      # JSON Schema & Guard連動動的MCPツール生成
-│           └── codegen_wgpu.rs     # 差分ハイライト付きScene IRビルダー生成
+│   └── mcp/penumbra_mcp/           # JSON-RPC 2.0 MCP ルーター, 動的ツールフィルタリング
 │
 ├── flake.nix / os/kernel/         # PID 1 イメージ（最小カーネル＋initramfs）と QEMU 起動検証（ADR-0046）
 └── bins/penumbrad/                 # 統合バイナリ（ブートシーケンス: Store / Compositor / Wasm / MCP / 承認コンソール起動）と統合テスト
