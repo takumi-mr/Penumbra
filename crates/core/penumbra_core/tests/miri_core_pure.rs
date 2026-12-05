@@ -157,6 +157,85 @@ fn miri_risk_evaluator_escalation_and_hard_deny() {
     assert_eq!(denied.effective_score, 100);
 }
 
+/// 信頼済み宛先の一致は区切りの位置までで、似た名前のホストや別のポートは未知の宛先になる。
+#[test]
+fn miri_trusted_destinations_match_only_at_a_boundary() {
+    let is_unknown = |trusted: &str, dest: &str| {
+        let mut policy = RiskPolicy::default();
+        policy.trusted_destinations.insert(trusted.to_string());
+        RiskEvaluator::evaluate(
+            &policy,
+            &RiskEvalContext {
+                action_name: "workspace.sync_external",
+                resource: "/workspace/sync",
+                side_effect: SideEffectLevel::Reversible,
+                base_risk_score: 10,
+                external_destination: Some(dest),
+                monetary_amount: None,
+                used_budget_after: 1,
+                max_effect_budget: 20,
+                diff_entry_count: 1,
+            },
+        )
+        .factors
+        .iter()
+        .any(|f| matches!(f, RiskFactor::UnknownExternalDestination { .. }))
+    };
+
+    for (trusted, dest) in [
+        ("https://trusted.local", "https://trusted.local"),
+        ("https://trusted.local", "https://trusted.local/hook"),
+        ("https://trusted.local", "https://trusted.local?q=1"),
+        ("https://trusted.local/api", "https://trusted.local/api/v1"),
+        ("https://trusted.local/api/", "https://trusted.local/api/v1"),
+        (
+            "https://trusted.local",
+            "https://trusted.local/a..b?next=../x",
+        ),
+        ("git:origin", "git:origin"),
+    ] {
+        assert!(!is_unknown(trusted, dest), "{trusted} should cover {dest}");
+    }
+
+    for (trusted, dest) in [
+        (
+            "https://trusted.local",
+            "https://trusted.local.evil.example",
+        ),
+        ("https://trusted.local", "https://trusted.localhost/hook"),
+        ("https://trusted.local", "https://trusted.local:8443/hook"),
+        (
+            "https://trusted.local",
+            "https://trusted.local@evil.example",
+        ),
+        (
+            "https://trusted.local/api",
+            "https://trusted.local/api-admin",
+        ),
+        (
+            "https://trusted.local/api",
+            "https://trusted.local/api/../admin",
+        ),
+        (
+            "https://trusted.local/api/",
+            "https://trusted.local/api/%2E%2e/admin",
+        ),
+        (
+            "https://trusted.local/api",
+            "https://trusted.local/api/..%2fadmin",
+        ),
+        (
+            "https://trusted.local/api",
+            "https://trusted.local/api/..\\admin",
+        ),
+        ("https://trusted.local/api/", "https://trusted.local/api"),
+        ("git:origin", "git:origin-mirror"),
+        ("", "https://evil.example"),
+    ] {
+        assert!(is_unknown(trusted, dest), "{trusted} must not cover {dest}");
+    }
+}
+
 /// 回帰テスト：永続データ構造（`imbl`）の中間挿入・削除・ノード分割・構造共有下の変更が
 /// Stacked Borrows 違反（UB）を起こさないことを Miri で検証する。
 /// 旧依存の `im 15.1`（`sized-chunks 0.6.5`）では `Chunk::insert` のシフト処理で UB が発生していた。
