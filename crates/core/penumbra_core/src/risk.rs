@@ -58,7 +58,10 @@ pub struct RiskAssessment {
 /// OS ランタイムへ設定する動的リスクエスカレーション＆承認ポリシー。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RiskPolicy {
-    /// 許可済み外部宛先のプレフィックス集合（例: `https://trusted.local`）。
+    /// 許可済み外部宛先の集合（例: `https://trusted.local`・`https://api.example/v1/`）。
+    ///
+    /// 宛先は、項目と完全一致するか、項目の下位（区切り `/`・`?`・`#` の先）にある場合だけ信頼する。
+    /// 別のホストやポートは一致しない。項目より下の部分に `..` を含む宛先も信頼しない。
     pub trusted_destinations: BTreeSet<String>,
     /// 機密リソースとみなすパスプレフィックス一覧。
     pub sensitive_resource_prefixes: Vec<String>,
@@ -109,6 +112,33 @@ pub struct RiskEvalContext<'a> {
     pub diff_entry_count: usize,
 }
 
+/// `dest` が信頼済みの項目 `trusted` そのもの、またはその下位かを判定する。
+///
+/// 単純な前方一致では `https://trusted.local` が `https://trusted.local.evil.example` にも一致する。
+fn is_within(dest: &str, trusted: &str) -> bool {
+    if trusted.is_empty() {
+        return false;
+    }
+    let Some(rest) = dest.strip_prefix(trusted) else {
+        return false;
+    };
+    if rest.is_empty() {
+        return true;
+    }
+    (trusted.ends_with('/') || rest.starts_with(['/', '?', '#'])) && !has_dot_dot_segment(rest)
+}
+
+/// パス部分（`?`・`#` より前）に、親を指すセグメントがあるか。`%2e` で書かれた点と `\` も数える。
+fn has_dot_dot_segment(rest: &str) -> bool {
+    let path = rest.split(['?', '#']).next().unwrap_or_default();
+    path.to_ascii_lowercase()
+        .replace("%2e", ".")
+        .replace("%2f", "/")
+        .replace("%5c", "/")
+        .split(['/', '\\'])
+        .any(|segment| segment == "..")
+}
+
 /// 純粋・決定論的な動的リスク評価器（外部 I/O・時刻・乱数を持たない）。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RiskEvaluator;
@@ -129,7 +159,7 @@ impl RiskEvaluator {
             let is_trusted = policy
                 .trusted_destinations
                 .iter()
-                .any(|prefix| dest.starts_with(prefix));
+                .any(|trusted| is_within(dest, trusted));
             if !is_trusted {
                 let penalty = policy.unknown_destination_penalty;
                 score = score.saturating_add(u16::from(penalty));
