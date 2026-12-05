@@ -22,6 +22,7 @@ The `Emulator Boot (TinyEMU)` CI job runs `task emulator-test` ([ADR-0093](../..
 | `penumbra_emu.c`               | The front end: image loading, console, disks, main loop, WASI stubs.        |
 | `cpu_hook.c`, `machine_hook.c` | Appended to TinyEMU's sources to reach private state (virtual time).        |
 | `penumbra_hooks.h`             | Declarations of those hooks.                                                |
+| `penumbra_clock.c`             | The clock console, `/dev/hvc2` in the guest.                                |
 | `penumbra_channel.c`           | The guest ABI channel, `/dev/hvc1` in the guest.                            |
 | `agent_image.py`               | Puts the guest agent into the demo disk and writes manifests that run it.   |
 | `manifest.py`                  | Writes the manifest of a demo guest.                                        |
@@ -35,6 +36,16 @@ penumbra_guest_agent --channel /dev/hvc1 uppercase
 ```
 
 It pulls the VFS into `/work`, runs the tool and pushes the changes, which land in a `ShadowBranch` under the session's capability. Bytes on the device that are not a frame end the run.
+
+## Time and random numbers
+
+The guest starts in 1970. The agent can set its clock to the host's, which it reads from a third console, `/dev/hvc2` ([ADR-0103](../../docs/adr/0103-give-the-emulated-guest-the-clock-but-no-entropy.md)):
+
+```sh
+penumbra_guest_agent --channel /dev/hvc1 --clock /dev/hvc2 uppercase
+```
+
+**Random numbers in the guest are predictable.** The emulator has no entropy source and the machine boots the same way every time. Do not generate keys, tokens or nonces there.
 
 ## Your own image
 

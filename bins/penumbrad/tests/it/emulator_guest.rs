@@ -1,8 +1,9 @@
 //! A Linux guest on the emulator tier edits the host's VFS through the guest agent (ADR-0092).
 //!
 //! Needs `PENUMBRA_TINYEMU_DIR`: an image store with `tinyemu.wasm` and the manifests
-//! `agent.json` and `bad-frame.json`, which `task emulator-test` builds. Without it the tests print a note and pass.
+//! `agent.json`, `clock.json` and `bad-frame.json`, which `task emulator-test` builds. Without it the tests print a note and pass.
 
+use penumbra_capability::env::{Clock, ManualClock};
 use penumbra_capability::{
     CapabilityAuthority, CapabilityManifest, CapabilityToken, Caveat, SideEffectLevel,
 };
@@ -35,6 +36,11 @@ struct Fixture {
 }
 
 async fn fixture() -> Option<Fixture> {
+    fixture_with(penumbra_hal::env::system().clock).await
+}
+
+/// `clock` is what the emulator is given; the store keeps the system's.
+async fn fixture_with(clock: Arc<dyn Clock>) -> Option<Fixture> {
     let Some(dir) = std::env::var_os(ENV).map(PathBuf::from) else {
         eprintln!("skipped: set {ENV} to run the emulator guest tests");
         return None;
@@ -87,9 +93,14 @@ async fn fixture() -> Option<Fixture> {
     });
     let emulator = std::fs::read(dir.join("tinyemu.wasm")).expect("tinyemu.wasm");
     let images = Arc::new(HostImageStorage::new(&dir).expect("image store"));
-    let backend =
-        EmulatedWasmBackend::new(EmulatorConfig::default(), &emulator, store.clone(), images)
-            .expect("the emulator module matches the ABI");
+    let backend = EmulatedWasmBackend::new(
+        EmulatorConfig::default(),
+        &emulator,
+        store.clone(),
+        images,
+        clock,
+    )
+    .expect("the emulator module matches the ABI");
     Some(Fixture {
         backend,
         store,
@@ -218,4 +229,22 @@ async fn bytes_that_are_not_a_frame_end_the_run() {
     assert!(console.contains("impossible length"), "{console}");
     assert!(!console.contains("still-2-running"), "{console}");
     assert_eq!(report.dispatched_count, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    miri,
+    ignore = "requires Cranelift JIT/Wasmtime unsupported under Miri"
+)]
+async fn the_guest_sets_its_clock_to_the_injected_one() {
+    // 2040-01-01T00:00:00Z, which no host clock shows today.
+    let clock = Arc::new(ManualClock::new(2_208_988_800_000));
+    let Some(fx) = fixture_with(clock).await else {
+        return;
+    };
+    let report = run(&fx, "clock.json", fx.token.clone()).await;
+    let console = report.console.as_deref().expect("console");
+    assert_eq!(report.outcome, Ok(()), "{console}");
+    assert!(console.contains("agent-exit-0"), "{console}");
+    assert!(console.contains("guest-year-2040"), "{console}");
 }

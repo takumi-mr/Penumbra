@@ -10,7 +10,7 @@ license.workspace = true
 penumbra_guest_abi = { path = "../penumbra_guest_abi", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { workspace = true, features = ["system", "fs", "termios"] }
+rustix = { workspace = true, features = ["system", "fs", "termios", "time"] }
 vsock.workspace = true
 
 [lints]
