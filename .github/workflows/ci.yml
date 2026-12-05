@@ -147,9 +147,12 @@ jobs:
           sudo chmod 0666 /dev/uinput || true
           ls -l /dev/uinput || true
       - if: needs.changes.outputs.rust == 'true'
+        name: Install the software TPM (ADR-0101)
+        run: sudo apt-get install -y swtpm
+      - if: needs.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@v2
       - if: needs.changes.outputs.rust == 'true'
-        run: cargo test --workspace
+        run: PENUMBRA_SWTPM="$(command -v swtpm)" cargo test --workspace
       - if: needs.changes.outputs.rust == 'true'
         run: cargo build --workspace
 

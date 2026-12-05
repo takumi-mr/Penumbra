@@ -157,8 +157,9 @@ sudo ./target/debug/penumbrad --kms --kms-card /dev/dri/card1      # 出力先�
 
 ### 不可逆操作の承認署名
 
-`Irreversible` な Effect（例：リリース公開）は、承認者本人に登録された署名デバイスで承認内容に署名しないとコミットできません（[ADR-0041](docs/adr/0041-hardware-attested-approval-of-irreversible-commits.md)）。署名器は `penumbra_hal` にあり、次のどれか一つを起動時に選びます（TPM を直接使う署名器は未実装です）。
+`Irreversible` な Effect（例：リリース公開）は、承認者本人に登録された署名デバイスで承認内容に署名しないとコミットできません（[ADR-0041](docs/adr/0041-hardware-attested-approval-of-irreversible-commits.md)）。署名器は `penumbra_hal` にあり、次のどれか一つを起動時に選びます。
 
+- `--tpm-attestation`（Linux）：TPM 2.0 の鍵で署名し、承認のたびに端末で PIN を尋ねる。初回に鍵を作り、TPM が暗号化した鍵ブロブを `~/.config/penumbra/tpm-approval.key`（`--tpm-key` で変更）に保存する。`/dev/tpmrm0`（`--tpm-device` で変更）を使えること（通常は `tss` グループ）と、端末から起動することが必要で、`--kms` とは併用できない（[ADR-0101](docs/adr/0101-tpm-approval-signer-speaking-tpm-commands-directly.md)）。実機の確認は `cargo run -p penumbra_hal --no-default-features --example tpm_check`。
 - `--windows-hello-attestation`（Windows と WSL）：Windows Hello の鍵で署名し、承認のたびに PIN・指紋・顔の確認を求める。鍵は `PenumbraApproval` という名前で Windows に残り、次の起動でも使う（[ADR-0100](docs/adr/0100-windows-hello-approval-signer-with-a-persisted-rsa-key.md)）。画面にログインした状態で使う。実機の確認と鍵の削除は `windows_hello_check` の例で行う（手順はその先頭のコメント）。
 - `--secure-enclave-attestation`（macOS）：Secure Enclave の鍵で署名し、承認のたびに Touch ID かパスワードを求める。鍵は起動のたびに作り直す（[ADR-0096](docs/adr/0096-secure-enclave-approval-signer-with-ephemeral-keys.md)）。
 - `--dev-attestation`：起動時にメモリ上の開発用鍵を生成し、承認者の署名デバイスとして登録する（本人確認なし・開発専用）。`task demo` / `task mcp` / `task interactive` / `task mini-app` はこのフラグ付きで起動する。

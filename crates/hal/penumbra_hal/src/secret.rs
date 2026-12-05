@@ -9,9 +9,35 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 
 /// 1 ファイルの上限（身元のような小さな秘密を想定）。
 pub const MAX_SECRET_BYTES: u64 = 64 * 1024;
+
+/// 利用者ごとの Penumbra の秘密を置くディレクトリ（`$XDG_CONFIG_HOME/penumbra`、なければ
+/// `~/.config/penumbra`）を、所有者だけが使える権限で作って返す。
+///
+/// # Errors
+/// どちらの環境変数もないか、ディレクトリを作れない場合。
+#[cfg(unix)]
+pub fn user_directory() -> io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let absolute = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let base = absolute("XDG_CONFIG_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".config")))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))?;
+    let directory = base.join("penumbra");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&directory)?;
+    Ok(directory)
+}
 
 /// `path` の秘密を読み込む。なければ `generate` で作って保存する。
 /// 戻り値の `bool` は新しく作ったかどうか。
