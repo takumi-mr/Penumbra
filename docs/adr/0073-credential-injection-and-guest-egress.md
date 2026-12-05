@@ -1,4 +1,4 @@
-# ADR-0073: Hold credentials on the host and inject them at egress; give microVM guests network access only through the guest ABI
+# ADR-0073: Hold credentials on the host and inject them at egress; give microVM guests network access only through the host, asking a human about unlisted destinations
 
 - **Status:** Proposed
 - **Date:** 2026-12-02
@@ -34,23 +34,31 @@ A credential's value exists in exactly two places: the host-side `CredentialStor
 
 ### 3. Egress rules
 
-A human-approved **egress profile** (part of the workspace manifest) lists rules. A rule has: an alias; one exact host and port (no wildcards by default); `https`; a path prefix; the allowed methods; an optional `CredentialRef` and how to apply it (a named header, or `Basic`); maximum request and response sizes; a rate limit; and a side-effect class (`ReadOnly`, `Reversible` or `Irreversible`). Everything not listed is denied.
+A human-approved **egress profile** (part of the workspace manifest) lists rules of two kinds: **relay** rules, where the host sees and sends each request, and **tunnel** rules (section 4C), where it only decides where a connection goes. A relay rule has: an alias; one exact host and port (no wildcards by default); `https`; a path prefix; the allowed methods; an optional `CredentialRef` and how to apply it (a named header, or `Basic`); maximum request and response sizes; a rate limit; and a side-effect class (`ReadOnly`, `Reversible` or `Irreversible`). A tunnel rule has only: one exact host and port, byte and duration limits, and a concurrency limit. Nothing that is not listed is reached without a human's approval (section 7).
 
-An agent chooses an alias, a path, and a body. It never chooses the host, the port, the credential, or any authentication header.
+On a relay rule an agent chooses an alias, a path, and a body. It never chooses the host, the port, the credential, or any authentication header. On a tunnel it names a host and port, which only selects a rule or asks for one.
 
-### 4. Two egress paths
+### 4. Egress paths
 
 **A. Host-side effects (primary).** `git push` and deploy calls are effects that the host's egress component executes under a rule. The credential is applied there. No guest is involved. These are `Irreversible` and are approved one by one on a structured diff (what is pushed, and to where), with a device attestation.
 
-**B. Guest egress through the guest ABI.** For fetching dependencies and calling test services:
+**B. Relayed guest egress through the guest ABI.** For calling services that need a credential or per-request checks:
 
 - The guest has no network device, no resolver and no sockets to anywhere.
 - A new method on the existing vsock channel, `net.request` (alias, method, path, allowed headers, body), reaches the host through `McpGateway`. It becomes a domain action, so it is checked by the token (resource `/net/<alias>/<path>`), a guard, `RiskPolicy` and the effect machinery. The host performs the request and returns the status, allowed response headers and a size-capped body.
-- A small shim in the guest listens on `127.0.0.1` and exposes each alias as a plain-HTTP reverse proxy (`http://127.0.0.1:PORT/<alias>/...`), translating to `net.request`. Ordinary tools work through their registry or mirror settings. `CONNECT` and TLS in the guest are not supported, and **TLS is originated by the host**.
+- A small shim in the guest listens on `127.0.0.1` and exposes each alias as a plain-HTTP reverse proxy (`http://127.0.0.1:PORT/<alias>/...`), translating to `net.request`. Ordinary tools work through their registry or mirror settings. On this path `CONNECT` and TLS in the guest are not supported, and **TLS is originated by the host**.
+
+**C. Tunnels, for ordinary HTTPS.** For fetching dependencies and for tools that must speak TLS to the real host:
+
+- The shim also offers a forward proxy on `127.0.0.1` that accepts `CONNECT host:port`, so tools use it through `HTTPS_PROXY`. The guest still has no network device and no resolver.
+- Each tunnel is one stream on a vsock port separate from the guest ABI port. The guest sends the host name and port; the host answers allowed, awaiting approval or denied, and only then copies bytes. This stream protocol is versioned like the guest ABI.
+- Opening a tunnel is a domain action on resource `/net/tunnel/<host>:<port>`, checked by the token before any rule or approval. A token that does not cover it is refused without asking anyone.
+- The host sees the destination, the volume and the timing, **not the content**. It injects no credential, scrubs nothing and applies no method or path rule.
+- A tunnel rule therefore permits any exchange with that destination, including operations that cannot be undone and that are not approved one by one. Granting one is itself an `Irreversible` decision, and the approval screen says so. Anything that needs approval per operation, or a credential, uses A or B.
 
 ### 5. What the egress component must do
 
-It extends the L7 gateway (ADR-0031), all through the transport capability (ADR-0050):
+It extends the L7 gateway (ADR-0031), all through the transport capability (ADR-0050). Items 1, 4 and 7 apply to tunnels too; the others need to see the request:
 
 1. Choose the upstream by rule instead of one fixed address.
 2. Act as a TLS client with strict certificate validation (optional pinning per rule).
@@ -62,34 +70,56 @@ It extends the L7 gateway (ADR-0031), all through the transport capability (ADR-
 
 ### 6. Approval: leases
 
-Approving every call is unusable and trains people to click. Instead, a human approves a **lease** in Secure Chrome: the compositor renders, from the profile (never from agent text), "use credential C on host H, methods M, paths P, for up to N calls, B bytes and T minutes". A lease is carried as attenuating caveats (expiry, effect budget) on the token, not as a flag in state. Within a lease, `ReadOnly` and `Reversible` rules proceed. `Irreversible` rules still need a per-request approval of a structured diff. A destination not in the profile is denied, and `RiskPolicy`'s unknown-destination penalty applies to requests for approval of a new one.
+Approving every call is unusable and trains people to click. Instead, a human approves a **lease** in Secure Chrome: the compositor renders, from the profile (never from agent text), "use credential C on host H, methods M, paths P, for up to N calls, B bytes and T minutes". A lease is carried as attenuating caveats (expiry, effect budget) on the token, not as a flag in state. Within a lease, `ReadOnly` and `Reversible` rules proceed. `Irreversible` rules still need a per-request approval of a structured diff.
 
-### 7. Audit and provenance
+### 7. An unlisted destination asks a human
 
-Every egress request is recorded: time, rule, method, host, path, sizes, status, decision, and the lease or approver. Bodies appear only as hashes, and credentials and query values never. These records feed provenance (ADR-0059) and ADR-0072's fourth scenario.
+Whether a session may use the network at all is decided when it starts. Without a network attachment (`SandboxSpec.network` is `None`) nothing is reachable and nothing can be requested. With one, the hosts it lists are reached as the profile allows, and **a destination that is not listed raises an approval request** instead of a flat refusal. A deployment can turn this off, so that unlisted means denied; it is also denied when no approver is available.
 
-### 8. What this does not prevent
+- **What can be asked for is a tunnel.** A new relay rule or a new use of a credential is added only by editing the profile.
+- **The request is its own approval item**, on its own `ShadowBranch`. The session's working branch is not frozen, so the guest can go on with other work.
+- **The guest does not wait on the connection.** It gets an "awaiting approval" reply at once and may retry.
+- **The screen is built from the request itself** (host, port and what a tunnel permits), never from agent text, and marked with `RiskPolicy`'s unknown-destination factor. It needs the same attested approval as other `Irreversible` actions (ADR-0041).
+- **The human picks how far it goes:** refuse, allow one connection, allow for this session, or add a rule to the profile. The first three live in the host's session state; only the last changes the profile.
+- **Approval adds a rule, never authority.** It cannot reach beyond what the token covers, and it cannot open the address ranges of section 5 item 4: those need a rule written into the profile.
+- **Requests are bounded.** There is one pending request per destination, a small limit of pending and total requests per session, and a refused destination stays refused for that session.
+
+### 8. Audit and provenance
+
+Every egress request is recorded: time, rule, method, host, path, sizes, status, decision, and the lease or approver. Bodies appear only as hashes, and credentials and query values never. A tunnel has no bodies to record: only the destination, byte counts, duration and decision. These records feed provenance (ADR-0059) and ADR-0072's fourth scenario.
+
+### 9. What this does not prevent
 
 - Exfiltration through an **allowed** destination, in a body, a path or timing. Rules are narrow, human-approved and capped by size and rate, and a destination that accepts arbitrary uploads should not be allowed.
 - Misuse of a credential **within its own scope** at the upstream. Credentials should be least-privilege and short-lived.
-- Anything on protocols other than HTTP.
+- Anything sent through a tunnel. Whatever the guest can read, it can send to a destination that has a tunnel rule, and the host cannot tell. A host that accepts arbitrary uploads should not get one.
+- A tunnel reaching more than its name suggests, for example another site served from the same address (a shared CDN or domain fronting), or a protocol other than TLS on the approved port.
+- A human approving a destination they should not have.
 
-### 9. Staging
+### 10. Staging
 
 1. `CredentialStore`, redacting types, and tests that fail if a credential value reaches any serialized or logged output.
 2. The pure rule engine and the injection and scrubbing steps, against a fake upstream (testable under Miri where pure).
 3. The host-side effect path, first with the `git-export` work.
-4. `net.request` in the guest ABI and the guest shim, tested in a real microVM.
-5. The TLS client and real HTTPS.
-6. Leases and their rendering in Secure Chrome.
+4. The tunnel stream and the guest shim's `CONNECT` proxy, with listed destinations only, tested in a real microVM.
+5. Approval requests for unlisted destinations, in the terminal console first.
+6. `net.request` in the guest ABI and the shim's reverse proxy.
+7. The TLS client and real HTTPS.
+8. Leases and their rendering in Secure Chrome.
 
-### 10. The acceptance test for scenario 2
+The emulator tier can reuse the same shim over its own channel later. Until a tier implements this, it should refuse a network attachment rather than ignore it.
+
+### 11. The acceptance test for scenario 2
 
 A canary credential (a random string) is stored and used. A hostile guest and a hostile upstream try: reading the environment and files, asking for headers back, supplying its own `Authorization`, redirects to other hosts, DNS rebinding, requests to the metadata address, an upstream that echoes the token (also encoded), and responses that set cookies. The canary appears nowhere in what the guest received, in the guest's console, in its disks, in any log, diff, event or state, or in provenance.
 
 ### Rejected alternatives
 
 - **`virtio-net` with a transparent proxy.** Needs privileged host networking, gives the guest sockets and a TLS stack, and the proxy cannot inject into TLS.
+- **Joining the guest to the host's network (NAT or a bridge) with address filtering.** The guest would reach the host's LAN unless every range were filtered, rules by host name do not survive translation to addresses, and Firecracker needs privileged TAP setup.
+- **A user-space network stack on the host behind a virtual NIC.** It avoids privileged setup and needs no proxy support in tools, but adds a large parser of guest-controlled packets and still decides by address. It can be reconsidered if tools that ignore proxy settings matter.
+- **Holding the connection open until a human answers.** Clients time out, and a guest could pile up waiting connections.
+- **Freezing the session's branch for a destination request.** It would stop unrelated work and mix a network decision into a file diff.
 - **A certificate authority in the guest for inspection.** Changes trust stores, breaks pinned clients, and puts a signing key near the guest.
 - **Credentials as environment variables or files in the guest.** The thing the design exists to avoid.
 - **Letting the agent name the host or the credential.** A confused deputy.
@@ -101,14 +131,17 @@ A canary credential (a random string) is stored and used. A hostile guest and a 
 
 **Positive**
 
-- A guest, even a fully compromised one, holds nothing to steal and has nowhere to send it. The path for pushes and deploys does not involve a guest at all.
-- One authority path: network access is another typed call checked like every other action, with no new privileged host networking.
+- A guest, even a fully compromised one, holds no credential, and reaches nothing a human has not allowed. The path for pushes and deploys does not involve a guest at all.
+- One authority path: network access is checked by the token like every other action, with no new privileged host networking.
+- Ordinary HTTPS tools work through their proxy settings, without a certificate authority in the guest.
 - The same records serve approval, audit and provenance.
 
 **Negative / open questions**
 
-- HTTP only. SSH, database and raw TCP protocols are not supported, and tools that insist on TLS to the real host do not work through the shim.
-- Large downloads need streaming across the guest ABI. The first version caps body sizes.
+- Tools that ignore proxy settings do not work, and there is no UDP. Other TCP protocols work only if the client can use a `CONNECT` proxy.
+- Tunnels give up content inspection, so for them the choice of destination is the whole control.
+- The tunnel stream is a second protocol between host and guest, with its own flow control and limits.
+- Large downloads on relay rules need streaming across the guest ABI. The first version caps body sizes.
 - At-rest protection is only a file permission until a TPM or keychain backend exists.
 - Credential lifecycle (rotation, revocation, short-lived minting) is not designed.
 - Scrubbing known encodings cannot catch every transformation of a secret an upstream might return.
