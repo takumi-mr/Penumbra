@@ -140,13 +140,19 @@ impl<D: StateDomain> SandboxBackend for MicroVmBackend<D> {
                 limits,
                 entry: _,
                 vfs: _,
-                network: _,
+                network,
             } = spec;
             if image.format != ImageFormat::DiskImage {
                 return Err(SandboxError::UnsupportedImage {
                     tier: SandboxTier::HardwareMicroVm,
                     format: image.format,
                 });
+            }
+            // Refused rather than ignored, so no caller believes something is attached.
+            if network.is_some_and(|n| !n.allowed_hosts.is_empty()) {
+                return Err(SandboxError::Backend(
+                    "the microVM tier has no network egress yet".into(),
+                ));
             }
             if let TierAvailability::Unavailable { reason } = self.factory.availability() {
                 return Err(SandboxError::TierUnavailable {

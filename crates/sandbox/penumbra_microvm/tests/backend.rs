@@ -10,8 +10,8 @@ use penumbra_microvm::{
     ConsoleLog, MicroVmBackend, Vm, VmConfig, VmExit, VmStream, VmmError, VmmFactory, VsockListener,
 };
 use penumbra_sandbox::{
-    BoxFuture, ImageFormat, SandboxBackend, SandboxError, SandboxImage, SandboxLimits, SandboxSpec,
-    SandboxTier, TierAvailability,
+    BoxFuture, ImageFormat, NetworkHandle, SandboxBackend, SandboxError, SandboxImage,
+    SandboxLimits, SandboxSpec, SandboxTier, TierAvailability,
 };
 use penumbra_store::OsCoreStore;
 use std::io::{self, Read, Write};
@@ -507,4 +507,26 @@ async fn other_image_formats_and_an_unavailable_vmm_are_refused() {
             .expect_err("unavailable"),
         SandboxError::TierUnavailable { .. }
     ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(miri, ignore = "uses threads")]
+async fn a_requested_network_is_refused_before_any_vm_exists() {
+    let fx = fixture(true, sdk_guest());
+    let mut with_hosts = spec(good_manifest(), fx.token.clone(), 1000);
+    with_hosts.network = Some(NetworkHandle {
+        allowed_hosts: vec!["example.com".into()],
+        gateway_id: None,
+    });
+    let err = fx.backend.start(with_hosts).await.expect_err("network");
+    assert!(matches!(err, SandboxError::Backend(_)), "{err:?}");
+    assert!(
+        fx.created.lock().expect("lock").is_empty(),
+        "no VM was created"
+    );
+
+    // A handle that allows no host asks for no egress.
+    let mut empty = spec(good_manifest(), fx.token.clone(), 1000);
+    empty.network = Some(NetworkHandle::default());
+    fx.backend.start(empty).await.expect("no egress asked for");
 }
