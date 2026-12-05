@@ -24,10 +24,12 @@
 //! | `console_write(ptr: i32, len: i32) -> i32` | Appends to the console. Only the last [`CONSOLE_CAPACITY`] bytes are kept. |
 //! | `guest_call(ptr: i32, len: i32) -> i32` | Sends one guest ABI request message (ADR-0066) for the emulated guest; returns the reply's length. |
 //! | `guest_reply(ptr: i32, cap: i32) -> i32` | Copies the last reply; returns its length. |
+//! | `clock_now_ms() -> i64` | The wall clock, in milliseconds since the Unix epoch. |
 //!
-//! There is deliberately no clock, entropy, file or socket import (ADR-0048 / ADR-0049 /
-//! ADR-0050): the emulator reads only the files its image names, and the only way out of it is
-//! the guest ABI, checked against the token.
+//! The clock is the one the backend was built with (ADR-0048 / ADR-0103). There is deliberately
+//! no entropy, file or socket import (ADR-0049 / ADR-0050 / ADR-0103): the emulator reads only
+//! the files its image names, and the only way out of it is the guest ABI, checked against the
+//! token.
 //!
 //! # Limits
 //!
@@ -39,6 +41,7 @@
 //! a session that ran out of a limit or trapped can be read.
 
 use crate::sandbox::WasmSandboxError;
+use penumbra_capability::env::Clock;
 use penumbra_capability::storage::{ImageFile, ImageStorage};
 use penumbra_core::core_types::StateDomain;
 use penumbra_guest_abi::codes::{
@@ -222,6 +225,7 @@ struct EmulatorState<D: StateDomain> {
     proxy: GuestProxy<D>,
     rt: tokio::runtime::Handle,
     machine: Machine,
+    clock: Arc<dyn Clock>,
     console: Arc<Console>,
     reply: Vec<u8>,
     limits: StoreLimits,
@@ -234,6 +238,7 @@ pub struct EmulatedWasmBackend<D: StateDomain> {
     config: EmulatorConfig,
     store: StoreHandle<D>,
     images: Arc<dyn ImageStorage>,
+    clock: Arc<dyn Clock>,
 }
 
 impl<D: StateDomain> std::fmt::Debug for EmulatedWasmBackend<D> {
@@ -246,7 +251,8 @@ impl<D: StateDomain> std::fmt::Debug for EmulatedWasmBackend<D> {
 
 impl<D: StateDomain> EmulatedWasmBackend<D> {
     /// Compiles the emulator module (binary or WAT) and checks it against the emulator ABI.
-    /// Nothing in it runs yet. `images` is the image store that manifests' file names refer to.
+    /// Nothing in it runs yet. `images` is the image store that manifests' file names refer to,
+    /// and `clock` is the wall clock the emulator is given.
     ///
     /// # Errors
     /// [`WasmSandboxError::CompileFailed`] for a bad module, [`WasmSandboxError::EntryNotFound`]
@@ -257,6 +263,7 @@ impl<D: StateDomain> EmulatedWasmBackend<D> {
         emulator: &[u8],
         store: StoreHandle<D>,
         images: Arc<dyn ImageStorage>,
+        clock: Arc<dyn Clock>,
     ) -> Result<Self, WasmSandboxError> {
         let mut wasm = Config::new();
         wasm.consume_fuel(true);
@@ -277,6 +284,7 @@ impl<D: StateDomain> EmulatedWasmBackend<D> {
             config,
             store,
             images,
+            clock,
         })
     }
 }
@@ -460,6 +468,15 @@ fn linker<D: StateDomain>(engine: &Engine) -> Result<Linker<EmulatorState<D>>, W
     linker
         .func_wrap(module, "guest_reply", guest_reply::<D>)
         .map_err(failed)?;
+    linker
+        .func_wrap(
+            module,
+            "clock_now_ms",
+            |caller: Caller<'_, EmulatorState<D>>| -> i64 {
+                i64::try_from(caller.data().clock.now_ms()).unwrap_or(i64::MAX)
+            },
+        )
+        .map_err(failed)?;
     Ok(linker)
 }
 
@@ -522,6 +539,7 @@ impl<D: StateDomain> SandboxBackend for EmulatedWasmBackend<D> {
                 config: self.config,
                 fuel: limits.cpu_budget,
                 machine,
+                clock: self.clock.clone(),
                 proxy: GuestProxy::new(gateway),
                 console: Arc::default(),
             }) as Box<dyn SandboxSession>)
@@ -535,6 +553,7 @@ struct EmulatorSession<D: StateDomain> {
     config: EmulatorConfig,
     fuel: u64,
     machine: Machine,
+    clock: Arc<dyn Clock>,
     proxy: GuestProxy<D>,
     console: Arc<Console>,
 }
@@ -608,6 +627,7 @@ impl<D: StateDomain> EmulatorSession<D> {
             config,
             fuel,
             machine,
+            clock,
             proxy,
             console,
         } = self;
@@ -624,6 +644,7 @@ impl<D: StateDomain> EmulatorSession<D> {
                 proxy,
                 rt,
                 machine,
+                clock,
                 console: console.clone(),
                 reply: Vec::new(),
                 limits,

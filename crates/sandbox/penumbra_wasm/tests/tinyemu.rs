@@ -44,8 +44,14 @@ async fn run(
     });
 
     let started = Instant::now();
-    let backend = EmulatedWasmBackend::new(EmulatorConfig::default(), emulator, store, images)
-        .expect("the emulator module matches the ABI");
+    let backend = EmulatedWasmBackend::new(
+        EmulatorConfig::default(),
+        emulator,
+        store,
+        images,
+        penumbra_hal::env::system().clock,
+    )
+    .expect("the emulator module matches the ABI");
     eprintln!("compiled the emulator in {:.2?}", started.elapsed());
 
     let session = backend

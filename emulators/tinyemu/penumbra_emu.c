@@ -4,7 +4,8 @@
  * It replaces TinyEMU's temu.c and machine.c: the machine is described by the session's image
  * manifest instead of a configuration file, whose parts the host serves, and the console goes to
  * the host. Disks are read from the host as the guest asks for them, and what the guest writes
- * stays in memory. There is no clock, entropy or network: virtual time is the instruction count.
+ * stays in memory. There is no entropy or network. Virtual time is the instruction count; the
+ * host's clock reaches the guest only when it asks for it (penumbra_clock.c).
  *
  * The console input is typed once the `after` text has appeared in the output (at once if it is
  * empty).
@@ -426,9 +427,11 @@ __attribute__((export_name("penumbra_emu_v2_run"))) int32_t penumbra_emu_v2_run(
         }
         /* Delivering raises an interrupt, so a waiting CPU wakes before any time is skipped. */
         fed += penumbra_channel_feed();
+        fed += penumbra_clock_feed();
         jumped = penumbra_machine_skip_idle(m);
         if (jumped < 0) {
-            if (!fed && !input_pending(&con) && !penumbra_channel_pending()) {
+            if (!fed && !input_pending(&con) && !penumbra_channel_pending() &&
+                !penumbra_clock_pending()) {
                 report("\n[penumbra-tinyemu] the guest is idle and nothing can wake it\n");
                 return EXIT_STUCK;
             }

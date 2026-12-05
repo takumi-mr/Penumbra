@@ -8,7 +8,8 @@
 //! - In a microVM it runs as the guest's init, connects over `virtio-vsock` and restarts the VM
 //!   when it is done (with `--poweroff`, powers it off, for VMMs that need that). The tools are the arguments after `--` on the kernel command line.
 //! - On the emulator tier it is an ordinary program, run as `penumbra_guest_agent --channel
-//!   /dev/hvc1 <tool>...`; it exits with a status when it is done.
+//!   /dev/hvc1 <tool>...`; it exits with a status when it is done. With `--clock /dev/hvc2` it
+//!   first sets the guest's clock to the host's (ADR-0103).
 //!
 //! The tools run in turn; before each one the working copy is synced, reading only what changed on
 //! the host. These are small tools

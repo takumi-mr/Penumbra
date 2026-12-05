@@ -23,6 +23,12 @@ SCRIPTS = {
         "penumbra_guest_agent --channel /dev/hvc1 binary uppercase; echo agent-exit-$?\n"
         "poweroff -f\n"
     ),
+    # The agent takes the host's clock, then runs nothing else.
+    "clock.json": (
+        "penumbra_guest_agent --channel /dev/hvc1 --clock /dev/hvc2 noop;"
+        " echo agent-exit-$?; echo guest-year-$(date -u +%Y)\n"
+        "poweroff -f\n"
+    ),
     # Bytes that are not a frame: the run must end.
     "bad-frame.json": (
         "printf '\\377\\377\\377\\377' > /dev/hvc1\n"
