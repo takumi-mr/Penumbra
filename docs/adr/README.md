@@ -110,3 +110,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0101](0101-tpm-approval-signer-speaking-tpm-commands-directly.md) | A TPM 2.0 approval signer that speaks TPM commands directly, with a PIN typed on the terminal | Accepted |
 | [0102](0102-shared-image-manifest-read-through-a-storage-capability.md) | One image manifest for the native tiers, read through an image storage capability | Accepted |
 | [0103](0103-give-the-emulated-guest-the-clock-but-no-entropy.md) | Give the emulated guest the host's clock, but no entropy yet | Accepted |
+| [0104](0104-separate-privileges-into-processes-with-a-brokering-parent.md) | Separate privileges into processes on Linux, with a brokering parent that imposes each worker's lockdown | Proposed |
