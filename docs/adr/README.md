@@ -111,3 +111,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0102](0102-shared-image-manifest-read-through-a-storage-capability.md) | One image manifest for the native tiers, read through an image storage capability | Accepted |
 | [0103](0103-give-the-emulated-guest-the-clock-but-no-entropy.md) | Give the emulated guest the host's clock, but no entropy yet | Accepted |
 | [0104](0104-separate-privileges-into-processes-with-a-brokering-parent.md) | Separate privileges into processes on Linux, with a brokering parent that imposes each worker's lockdown | Proposed |
+| [0105](0105-bind-a-shadow-branch-to-its-token-and-contributors.md) | Bind a ShadowBranch to the token that created it, and refuse approval by anyone who wrote into it | Accepted |

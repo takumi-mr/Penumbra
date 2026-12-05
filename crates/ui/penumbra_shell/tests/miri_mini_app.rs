@@ -97,6 +97,7 @@ fn miri_mini_app_pointer_routing_and_secure_chrome_exclusivity() {
         Box::new(ShadowBranch {
             branch_id: bid,
             agent_id: "ai".to_string(),
+            contributors: std::collections::BTreeSet::new(),
             base_revision: Revision(0),
             draft_state: main_state,
             draft_computed: main_computed,

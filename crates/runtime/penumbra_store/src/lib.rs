@@ -38,7 +38,7 @@ use penumbra_core::runtime_model::{
     BranchId, BranchStatus, DispatchOutcome, EffectId, Origin, PendingEffect, ShadowBranch,
     Snapshot, StoreError, StoreEvent,
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -1083,6 +1083,10 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                 .get(&bid)
                 .cloned()
                 .ok_or(StoreError::BranchNotFound(bid))?;
+            // 書き込めるのは、ブランチを作ったトークン（とその縮小委譲）だけ（ADR-0105）
+            if existing.provenance.token_id != Some(token.id) {
+                return Err(StoreError::NotBranchOwner(bid));
+            }
             if existing.status == BranchStatus::AwaitingApproval {
                 return Err(StoreError::BranchFrozen(bid));
             }
@@ -1091,6 +1095,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
             Box::new(ShadowBranch {
                 branch_id: BranchId::random(self.env.entropy.as_ref()),
                 agent_id: agent_id.clone(),
+                contributors: BTreeSet::new(),
                 base_revision: self.revision,
                 draft_state: self.main_state.clone(),
                 draft_computed: self.main_computed.clone(),
@@ -1151,6 +1156,7 @@ impl<D: EffectExecutor> OsCoreStore<D> {
 
         // 予算計上
         *self.token_budget_used.entry(token.id).or_insert(0) = used_budget_after;
+        branch.contributors.insert(agent_id.clone());
 
         let branch_id = branch.branch_id;
 
@@ -1561,8 +1567,8 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                         "human approver user_id must not be empty".to_string(),
                     ));
                 }
-                // 人間であっても、ブランチを作ったエージェント本人としては承認できない
-                if *user_id == branch.agent_id {
+                // 人間であっても、ブランチに書き込んだエージェントとしては承認できない
+                if branch.was_written_by(user_id) {
                     return Err(StoreError::ApprovalProofRejected(
                         "self-approval is not permitted".to_string(),
                     ));
@@ -1618,9 +1624,9 @@ impl<D: EffectExecutor> OsCoreStore<D> {
                 if requirement == ApprovalRequirement::HumanOnly {
                     return Err(StoreError::HumanApprovalRequired);
                 }
-                // 自己承認の拒否: 作業エージェント本人または同一トークンによる承認を禁止する
-                if *agent_id == branch.agent_id
-                    || token.subject == branch.agent_id
+                // 自己承認の拒否: ブランチに書き込んだエージェントと、同じトークン（派生を含む）を禁止する
+                if branch.was_written_by(agent_id)
+                    || branch.was_written_by(&token.subject)
                     || Some(token.id) == branch.provenance.token_id
                 {
                     return Err(StoreError::ApprovalProofRejected(

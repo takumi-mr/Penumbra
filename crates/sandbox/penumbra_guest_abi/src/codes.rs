@@ -25,7 +25,9 @@ pub const SYNC_RC_OUTSIDE_PREFIX: i32 = -101;
 pub fn store_error_code(err: &penumbra_core::runtime_model::StoreError) -> i32 {
     use penumbra_core::runtime_model::StoreError;
     match err {
-        StoreError::CapabilityDenied(_) => HOST_RC_CAPABILITY_DENIED,
+        StoreError::CapabilityDenied(_) | StoreError::NotBranchOwner(_) => {
+            HOST_RC_CAPABILITY_DENIED
+        }
         StoreError::GuardFailed(_) => HOST_RC_GUARD_FAILED,
         _ => HOST_RC_INTERNAL_ERROR,
     }

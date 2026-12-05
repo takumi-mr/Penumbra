@@ -111,6 +111,7 @@ fn snapshot_with(branches: &[(u128, BranchStatus)]) -> Snapshot<WorkspaceDomain>
             Box::new(ShadowBranch::<WorkspaceDomain> {
                 branch_id,
                 agent_id: "agent".to_string(),
+                contributors: std::collections::BTreeSet::new(),
                 base_revision: Revision(0),
                 draft_state: state.clone(),
                 draft_computed: computed.clone(),
