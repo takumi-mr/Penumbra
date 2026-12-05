@@ -1267,7 +1267,7 @@ async fn wgpu_headless_compositor_renders_3_layers_and_secure_chrome_border() {
     let _ = store_handle.await;
 }
 
-#[os_ui_macros::ui_component(domain = "deploy_gate", runtime = penumbra_store)]
+#[penumbra_ui_macros::ui_component(domain = "deploy_gate", runtime = penumbra_store)]
 mod deploy_gate_ui {
     use penumbra_capability::SideEffectLevel;
     use serde::{Deserialize, Serialize};

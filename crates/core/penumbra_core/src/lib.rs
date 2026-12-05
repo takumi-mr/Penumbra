@@ -4,7 +4,7 @@
 //! 動的リスク評価ポリシーを提供する。非同期ランタイム（tokio）・I/O・描画系に依存せず、
 //! 不変条件 §0-2（純粋・決定論的な状態遷移）をクレート境界で保証する。
 
-// マクロ生成コード（`os_ui_macros`）が `::penumbra_core::SideEffectLevel` で参照できるよう再エクスポートする（ADR-0032）。
+// マクロ生成コード（`penumbra_ui_macros`）が `::penumbra_core::SideEffectLevel` で参照できるよう再エクスポートする（ADR-0032）。
 pub use penumbra_capability::SideEffectLevel;
 
 pub mod approval;

@@ -2185,15 +2185,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "os_ui_macros"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "owned_ttf_parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2331,10 +2322,10 @@ version = "0.1.0"
 dependencies = [
  "arc-swap",
  "imbl",
- "os_ui_macros",
  "penumbra_capability",
  "penumbra_core",
  "penumbra_store",
+ "penumbra_ui_macros",
  "serde",
  "serde_json",
  "tokio",
@@ -2510,11 +2501,11 @@ dependencies = [
 name = "penumbra_scene"
 version = "0.1.0"
 dependencies = [
- "os_ui_macros",
  "penumbra_capability",
  "penumbra_core",
  "penumbra_demo",
  "penumbra_store",
+ "penumbra_ui_macros",
  "serde",
  "serde_json",
  "taffy",
@@ -2602,6 +2593,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "penumbra_ui_macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "penumbra_vfs"
 version = "0.1.0"
 dependencies = [
@@ -2609,12 +2609,12 @@ dependencies = [
  "diffy",
  "hex",
  "imbl",
- "os_ui_macros",
  "penumbra_capability",
  "penumbra_core",
  "penumbra_git",
  "penumbra_hal",
  "penumbra_store",
+ "penumbra_ui_macros",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2682,7 +2682,6 @@ dependencies = [
 name = "penumbrad"
 version = "0.1.0"
 dependencies = [
- "os_ui_macros",
  "penumbra_capability",
  "penumbra_compositor",
  "penumbra_console",
@@ -2698,6 +2697,7 @@ dependencies = [
  "penumbra_shell",
  "penumbra_store",
  "penumbra_sync",
+ "penumbra_ui_macros",
  "penumbra_vfs",
  "penumbra_vmm_firecracker",
  "penumbra_vmm_vfkit",

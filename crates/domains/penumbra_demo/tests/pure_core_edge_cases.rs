@@ -915,7 +915,7 @@ mod dual_core_override {
         Inc,
     }
 
-    os_ui_macros::define_dual_actions! {
+    penumbra_ui_macros::define_dual_actions! {
         module: projection,
         core: crate::core_facade,
         state: CounterState,
@@ -935,7 +935,7 @@ mod dual_core_override {
     }
 }
 
-#[os_ui_macros::ui_component(domain = "core_override", runtime = penumbra_store, core = crate::core_facade)]
+#[penumbra_ui_macros::ui_component(domain = "core_override", runtime = penumbra_store, core = crate::core_facade)]
 mod core_override_component {
     use penumbra_capability::SideEffectLevel;
     use serde::{Deserialize, Serialize};
