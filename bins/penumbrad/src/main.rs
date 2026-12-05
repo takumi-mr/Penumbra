@@ -762,6 +762,7 @@ fn build_sandbox_registry<D: StateDomain>(
             &module,
             store,
             images,
+            penumbra_hal::env::system().clock,
         )?)),
         other => {
             let reason = if other.is_some() {

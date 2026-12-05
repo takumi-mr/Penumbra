@@ -1,6 +1,7 @@
 use penumbra_guest_abi::workspace::{Baseline, LocalTree, TreeError, push, sync};
 use penumbra_guest_abi::{GuestSdk, StreamTransport};
 use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
+use rustix::time::{ClockId, Timespec, clock_settime};
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::fs::{File, OpenOptions};
@@ -12,6 +13,8 @@ use vsock::{VMADDR_CID_HOST, VsockStream};
 pub(crate) struct Options {
     /// A device that carries the guest ABI (the emulator tier), instead of `virtio-vsock`.
     pub(crate) channel: Option<PathBuf>,
+    /// A device that serves the host's clock (the emulator tier, ADR-0103).
+    pub(crate) clock: Option<PathBuf>,
     /// Power the machine off when done, instead of restarting it: some VMMs only stop then
     /// (vfkit, ADR-0099).
     pub(crate) power_off: bool,
@@ -21,11 +24,14 @@ pub(crate) struct Options {
 impl Options {
     pub(crate) fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
         let mut channel = None;
+        let mut clock = None;
         let mut power_off = false;
         let mut tools = Vec::new();
         while let Some(arg) = args.next() {
             if arg == "--channel" {
                 channel = Some(PathBuf::from(args.next().ok_or("--channel needs a path")?));
+            } else if arg == "--clock" {
+                clock = Some(PathBuf::from(args.next().ok_or("--clock needs a path")?));
             } else if arg == "--poweroff" {
                 power_off = true;
             } else {
@@ -37,6 +43,7 @@ impl Options {
         }
         Ok(Self {
             channel,
+            clock,
             power_off,
             tools,
         })
@@ -56,6 +63,25 @@ fn open_channel(path: &Path) -> Result<File, String> {
     tcsetattr(&file, OptionalActions::Now, &mode)
         .map_err(|e| fail("set the channel to raw mode")(&e))?;
     Ok(file)
+}
+
+/// Sets the guest's clock to the host's, asking the clock console for it
+/// (`emulators/tinyemu/penumbra_clock.c`).
+fn set_clock(device: &Path) -> Result<(), String> {
+    let mut console = open_channel(device)?;
+    console
+        .write_all(&[1])
+        .map_err(|e| fail("ask for the time")(&e))?;
+    let mut reply = [0_u8; 8];
+    console
+        .read_exact(&mut reply)
+        .map_err(|e| fail("read the time")(&e))?;
+    let now_ms = u64::from_le_bytes(reply);
+    let now = Timespec {
+        tv_sec: i64::try_from(now_ms / 1000).map_err(|e| fail("read the time")(&e))?,
+        tv_nsec: i64::from(u32::try_from(now_ms % 1000).unwrap_or(0)) * 1_000_000,
+    };
+    clock_settime(ClockId::Realtime, now).map_err(|e| fail("set the clock")(&e))
 }
 
 /// The host serves the guest ABI on this vsock port (`penumbra_microvm::GUEST_ABI_PORT`).
@@ -186,6 +212,9 @@ pub(crate) fn run(options: &Options) -> Result<(), String> {
         .is_some()
     {
         return Err(format!("the working copy {WORK_DIR} is not empty"));
+    }
+    if let Some(path) = &options.clock {
+        set_clock(path)?;
     }
     if let Some(path) = &options.channel {
         run_tools(open_channel(path)?, &options.tools)

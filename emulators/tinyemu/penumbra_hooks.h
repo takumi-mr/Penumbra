@@ -23,16 +23,24 @@ int64_t penumbra_machine_skip_idle(struct VirtMachine *m);
 uint64_t penumbra_machine_cycles(struct VirtMachine *m);
 
 /*
- * The guest ABI channel (penumbra_channel.c, ADR-0092). The macro is expanded inside TinyEMU's
- * machine setup, before the device tree is built, and adds the next virtio device there.
+ * The guest ABI channel (penumbra_channel.c, ADR-0092) and the clock console
+ * (penumbra_clock.c, ADR-0103). The macro is expanded inside TinyEMU's machine setup,
+ * before the device tree is built, and adds the next virtio devices there; their order makes them
+ * /dev/hvc1 and /dev/hvc2 in the guest.
  */
-#define PENUMBRA_ADD_CHANNEL(s, vbus, irq_num)          \
+#define PENUMBRA_ADD_DEVICE(s, vbus, irq_num, init)     \
     do {                                                \
         (vbus)->irq = &(s)->plic_irq[(irq_num)];        \
-        penumbra_channel_init(vbus);                    \
+        init(vbus);                                     \
         (vbus)->addr += VIRTIO_SIZE;                    \
         (irq_num)++;                                    \
         (s)->virtio_count++;                            \
+    } while (0)
+
+#define PENUMBRA_ADD_CONSOLES(s, vbus, irq_num)                         \
+    do {                                                                \
+        PENUMBRA_ADD_DEVICE(s, vbus, irq_num, penumbra_channel_init);   \
+        PENUMBRA_ADD_DEVICE(s, vbus, irq_num, penumbra_clock_init);     \
     } while (0)
 
 /* Creates the channel's device on the bus (a VIRTIOBusDef) and returns it. */
@@ -43,5 +51,12 @@ int penumbra_channel_feed(void);
 int penumbra_channel_pending(void);
 /* Why the channel failed, or NULL. */
 const char *penumbra_channel_error(void);
+
+/* Creates the clock console's device on the bus and returns it. */
+void *penumbra_clock_init(void *bus);
+/* Delivers as much of a pending reply as the guest has room for; returns the bytes delivered. */
+int penumbra_clock_feed(void);
+/* Whether a reply is still waiting to be delivered. */
+int penumbra_clock_pending(void);
 
 #endif

@@ -2,6 +2,7 @@
 //! modules that exercise the ABI and every limit; no real CPU emulator is bundled.
 //! Cranelift JIT / tokio are not supported under Miri.
 
+use penumbra_capability::env::ManualClock;
 use penumbra_capability::storage::{ImageStorage, MemoryImageStorage};
 use penumbra_capability::{
     CapabilityAuthority, CapabilityManifest, CapabilityToken, SideEffectLevel,
@@ -60,6 +61,7 @@ fn emulator_with(data: &str, body: &str) -> String {
             (import "penumbra_emu_v2" "console_write" (func $console (param i32 i32) (result i32)))
             (import "penumbra_emu_v2" "guest_call" (func $call (param i32 i32) (result i32)))
             (import "penumbra_emu_v2" "guest_reply" (func $reply (param i32 i32) (result i32)))
+            (import "penumbra_emu_v2" "clock_now_ms" (func $now (result i64)))
             (memory (export "memory") 2)
             {data}
             (func (export "penumbra_emu_v2_run") (result i32) {body}))"#
@@ -112,8 +114,14 @@ fn backend_with(
     wat: &str,
     images: Arc<dyn ImageStorage>,
 ) -> EmulatedWasmBackend<WorkspaceDomain> {
-    EmulatedWasmBackend::new(config, wat.as_bytes(), fx.store.clone(), images)
-        .expect("emulator loads")
+    EmulatedWasmBackend::new(
+        config,
+        wat.as_bytes(),
+        fx.store.clone(),
+        images,
+        penumbra_hal::env::system().clock,
+    )
+    .expect("emulator loads")
 }
 
 fn spec(fx: &Fixture, cpu_budget: u64) -> SandboxSpec {
@@ -548,7 +556,14 @@ async fn a_trap_is_a_typed_error() {
 async fn modules_outside_the_abi_are_rejected_before_anything_runs() {
     let fx = fixture();
     let load = |wat: &str, config: EmulatorConfig| {
-        EmulatedWasmBackend::new(config, wat.as_bytes(), fx.store.clone(), images(b"")).unwrap_err()
+        EmulatedWasmBackend::new(
+            config,
+            wat.as_bytes(),
+            fx.store.clone(),
+            images(b""),
+            penumbra_hal::env::system().clock,
+        )
+        .unwrap_err()
     };
     let default = EmulatorConfig::default();
 
@@ -632,4 +647,36 @@ async fn unsupported_requests_are_refused_rather_than_ignored() {
         backend.start(with_network).await.unwrap_err(),
         SandboxError::Backend(_)
     ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    miri,
+    ignore = "requires Cranelift JIT/Wasmtime unsupported under Miri"
+)]
+async fn the_clock_is_the_injected_one() {
+    let fx = fixture();
+    // Printable bytes only, because the console is read back as text.
+    let clock = Arc::new(ManualClock::new(0x4142_4344));
+    let print_clock = emulator(
+        r"
+    (i64.store (i32.const 0) (call $now))
+    (drop (call $console (i32.const 0) (i32.const 8)))
+    (i32.const 0)",
+    );
+    let backend = EmulatedWasmBackend::new(
+        EmulatorConfig::default(),
+        print_clock.as_bytes(),
+        fx.store.clone(),
+        images(b""),
+        clock.clone(),
+    )
+    .expect("emulator loads");
+    // The clock is read when the emulator asks, not when the backend or the session is made.
+    let session = backend.start(spec(&fx, FUEL)).await.expect("starts");
+    clock.advance(1);
+
+    let report = session.run().await.expect("runs");
+    assert_eq!(report.return_code, Some(0));
+    assert_eq!(report.console.as_deref(), Some("ECBA\0\0\0\0"));
 }

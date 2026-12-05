@@ -216,7 +216,9 @@
     - [ ] 保留: unkernel（AArch64）は今は扱わない。カーネルのタスク切り替えが JSPI 前提で、Wasmtime で動かせるか未確認（調べるなら Binaryen の Asyncify を最初に試す）。x86_64（Bochs / container2wasm）は命令セットが複雑なため後回し
   - [ ] 第 3 段階
     - [x] microVM 層と共通のイメージマニフェスト（`penumbra_sandbox::ImageManifest`）。大きなファイルは読み取り専用のイメージ置き場の Capability（`ImageStorage`）から位置指定で読み、エミュレータ ABI は v2 にした。TinyEMU はディスクを要求されただけ読み、書いた分だけをメモリに持つ（[ADR-0102](docs/adr/0102-shared-image-manifest-read-through-a-storage-capability.md)）
-    - [ ] 注入された `Environment` による時刻・乱数の import（ゲストへは `/dev/hvc2` で渡し、ゲストエージェントが時計の設定と乱数の混合をする）
+    - [x] 注入された `Clock` による時刻の import（ゲストへは 3 本目の virtio コンソール `/dev/hvc2` で渡し、ゲストエージェントが `--clock` で時計を合わせる、[ADR-0103](docs/adr/0103-give-the-emulated-guest-the-clock-but-no-entropy.md)）
+    - [ ] ゲストの乱数（**現状は予測可能で、ゲスト内で鍵を作ってはならない**）: `/dev/urandom` への書き込みはデモカーネル（Linux 4.15）の出力を変えないため渡していない。エミュレータのハードウェア乱数デバイス（virtio-rng）と、そのドライバを持つ自前ビルドのゲストカーネルが必要
+  - [ ] 検討: TinyEMU をやめ、RISC-V エミュレータを Rust で書き直す（`unsafe` なし・同じエミュレータ ABI。virtio-rng もその際に載せる）
   - [ ] 第 4 段階（保留）: `VfsHandle`（マウント先の接頭辞・読み取り専用）をこの層で強制して受け付ける、L7 ゲートウェイ経由のネットワーク、`penumbrad` から OS 系処理を実行する経路と許可の指定
 - [ ] 層ごとの起動スナップショット（microVM のメモリの CoW 復元・Wasm の事前初期化）。層をまたいだ持ち運びはしない
 
