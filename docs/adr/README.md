@@ -108,3 +108,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0099](0099-vfkit-driver-for-the-microvm-tier-on-macos.md) | A vfkit driver for the microVM tier on macOS | Accepted |
 | [0100](0100-windows-hello-approval-signer-with-a-persisted-rsa-key.md) | A Windows Hello approval signer with a persisted RSA key, through a PowerShell helper | Accepted |
 | [0101](0101-tpm-approval-signer-speaking-tpm-commands-directly.md) | A TPM 2.0 approval signer that speaks TPM commands directly, with a PIN typed on the terminal | Accepted |
+| [0102](0102-shared-image-manifest-read-through-a-storage-capability.md) | One image manifest for the native tiers, read through an image storage capability | Accepted |

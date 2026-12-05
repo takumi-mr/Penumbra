@@ -77,7 +77,8 @@ pub enum ImageFormat {
     WasmCoreModule,
     /// A Wasm component for the `penumbra:os` `agent` world (ADR-0025).
     WasmComponent,
-    /// A native image, for the microVM and emulator tiers. Each backend defines its bytes.
+    /// A native image, for the microVM and emulator tiers. The bytes are an
+    /// [`ImageManifest`](crate::ImageManifest).
     DiskImage,
 }
 

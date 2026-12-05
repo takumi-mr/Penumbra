@@ -1,4 +1,4 @@
-# TinyEMU（RISC-V、MIT）をエミュレータ ABI v1 の Wasm モジュールとしてビルドする（ADR-0091）。
+# TinyEMU（RISC-V、MIT）をエミュレータ ABI v2 の Wasm モジュールとしてビルドする（ADR-0091 / ADR-0102）。
 # ソースとデモ用のゲストイメージは取り込まず、ハッシュを固定して取得する。
 { pkgs }:
 let
@@ -57,7 +57,7 @@ let
       runHook preCheck
       wasm-tools print tinyemu.wasm | grep -E '^\s*\(import ' > imports.txt
       cat imports.txt
-      if grep -v '(import "penumbra_emu_v1" ' imports.txt; then
+      if grep -v '(import "penumbra_emu_v2" ' imports.txt; then
         echo "imports outside the emulator ABI"
         exit 1
       fi
@@ -83,14 +83,15 @@ let
     uname -a
     i=0; while [ $i -lt 2000 ]; do i=$((i+1)); done; echo loop-done-$i
     sleep 30; echo slept-$((6*7))
+    seq 1 20000 > /big; a=$(md5sum < /big); sync; echo 3 > /proc/sys/vm/drop_caches
+    [ "$(md5sum < /big)" = "$a" ] && echo disk-kept-$((6*7))
     poweroff -f
     INPUT
     mkdir -p "$out"
-    python3 -I ${./pack.py} --bios bbl64.bin --kernel kernel-riscv64.bin \
-      --rootfs root-riscv64.bin --expect '~ # ' --input input --output "$out/linux.img"
+    # 出力ディレクトリがそのままイメージ置き場になる（ADR-0102）
+    install -Dm644 -t "$out" bbl64.bin kernel-riscv64.bin root-riscv64.bin
+    python3 -I ${./manifest.py} --rootfs root-riscv64.bin --input input --output "$out/linux.json"
     cp ${emulator}/tinyemu.wasm "$out/tinyemu.wasm"
-    # ゲストエージェントを入れたイメージを作る材料（agent_image.py、ADR-0092）
-    install -Dm644 -t "$out/guest" bbl64.bin kernel-riscv64.bin root-riscv64.bin
   '';
 in
 {

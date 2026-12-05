@@ -214,7 +214,9 @@
     - [ ] 残り: ゲストイメージの自前ビルド（デモは 2018 年の配布物を取得するだけで再配布しない。microVM 層のイメージとは非共通）
     - [ ] 残り: 速度（ホスト直接実行の 100 倍以上遅く、大半はインタプリタのエミュレーション。JIT 型のエミュレータは保留中の unkernel とあわせて扱う）
     - [ ] 保留: unkernel（AArch64）は今は扱わない。カーネルのタスク切り替えが JSPI 前提で、Wasmtime で動かせるか未確認（調べるなら Binaryen の Asyncify を最初に試す）。x86_64（Bochs / container2wasm）は命令セットが複雑なため後回し
-  - [ ] 第 3 段階（保留）: microVM 層と共通のイメージマニフェスト（大きなファイルをストレージ Capability 経由で読む）、注入された `Environment` による時刻・乱数の import
+  - [ ] 第 3 段階
+    - [x] microVM 層と共通のイメージマニフェスト（`penumbra_sandbox::ImageManifest`）。大きなファイルは読み取り専用のイメージ置き場の Capability（`ImageStorage`）から位置指定で読み、エミュレータ ABI は v2 にした。TinyEMU はディスクを要求されただけ読み、書いた分だけをメモリに持つ（[ADR-0102](docs/adr/0102-shared-image-manifest-read-through-a-storage-capability.md)）
+    - [ ] 注入された `Environment` による時刻・乱数の import（ゲストへは `/dev/hvc2` で渡し、ゲストエージェントが時計の設定と乱数の混合をする）
   - [ ] 第 4 段階（保留）: `VfsHandle`（マウント先の接頭辞・読み取り専用）をこの層で強制して受け付ける、L7 ゲートウェイ経由のネットワーク、`penumbrad` から OS 系処理を実行する経路と許可の指定
 - [ ] 層ごとの起動スナップショット（microVM のメモリの CoW 復元・Wasm の事前初期化）。層をまたいだ持ち運びはしない
 

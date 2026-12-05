@@ -5,7 +5,7 @@
 //! ときだけ動く。イメージ置き場（`--vm-images`）は
 //! `penumbra_vmm_firecracker` の `microvm_image` で作る。
 
-use crate::{MicroVmSetup, build_sandbox_registry, store_config};
+use crate::{EmulatorSetup, MicroVmSetup, build_sandbox_registry, store_config};
 use penumbra_capability::{CapabilityAuthority, CapabilityManifest, SideEffectLevel};
 use penumbra_hal::hypervisor::{HypervisorKind, HypervisorStatus};
 use penumbra_sandbox::{
@@ -73,7 +73,7 @@ async fn confirm() -> Result<bool, Box<dyn std::error::Error>> {
 pub(crate) async fn run(
     hypervisor_status: HypervisorStatus,
     microvm_setup: Option<MicroVmSetup>,
-    emulator_module: Option<Vec<u8>>,
+    emulator: Option<EmulatorSetup>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     println!("=== Penumbra microVM demo ===");
     let authority = Arc::new(CapabilityAuthority::new_ephemeral(
@@ -100,12 +100,8 @@ pub(crate) async fn run(
     }
     println!("[1] Main seeded with {} files", SEED.len());
 
-    let registry = build_sandbox_registry(
-        store.clone(),
-        &hypervisor_status,
-        microvm_setup,
-        emulator_module,
-    )?;
+    let registry =
+        build_sandbox_registry(store.clone(), &hypervisor_status, microvm_setup, emulator)?;
     // エミュレータへは切り替えない：実 VM がなければ失敗する
     let backend = registry
         .select(WorkloadClass::OsClass, EmulationPolicy::Refuse)
