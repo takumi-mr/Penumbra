@@ -17,6 +17,6 @@ mod console;
 pub mod initramfs;
 pub mod vmm;
 
-pub use backend::{GUEST_ABI_PORT, MicroVmBackend, MicroVmManifest};
+pub use backend::{GUEST_ABI_PORT, MicroVmBackend};
 pub use console::{CONSOLE_CAPACITY, ConsoleLog};
 pub use vmm::{DiskSpec, Vm, VmConfig, VmExit, VmStream, VmmError, VmmFactory, VsockListener};

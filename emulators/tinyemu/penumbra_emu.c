@@ -1,18 +1,13 @@
 /*
- * TinyEMU front end for the Penumbra emulator ABI, version 1 (ADR-0090 / ADR-0091).
+ * TinyEMU front end for the Penumbra emulator ABI, version 2 (ADR-0090 / ADR-0091 / ADR-0102).
  *
  * It replaces TinyEMU's temu.c and machine.c: the machine is described by the session's image
- * instead of a configuration file, the console goes to the host, and the disk lives in memory.
- * There is no clock, entropy, file or network: virtual time is the instruction count.
+ * manifest instead of a configuration file, whose parts the host serves, and the console goes to
+ * the host. Disks are read from the host as the guest asks for them, and what the guest writes
+ * stays in memory. There is no clock, entropy or network: virtual time is the instruction count.
  *
- * Image format, version 1 (little endian), written by pack.py:
- *
- *   char     magic[8] = "PNMBRTE1"
- *   uint32_t ram_mib, bios_len, kernel_len, rootfs_len, cmdline_len, expect_len, input_len
- *   then the bytes of: bios, kernel, rootfs, cmdline, expect, input
- *
- * `input` is typed into the console once `expect` has appeared in the output (at once if
- * `expect` is empty).
+ * The console input is typed once the `after` text has appeared in the output (at once if it is
+ * empty).
  */
 #include <inttypes.h>
 #include <stdarg.h>
@@ -27,13 +22,15 @@
 #include "machine.h"
 #include "penumbra_hooks.h"
 
-#define HOST(name) __attribute__((import_module("penumbra_emu_v1"), import_name(#name)))
+#define HOST(name) __attribute__((import_module("penumbra_emu_v2"), import_name(#name)))
 
-HOST(image_size) int64_t host_image_size(void);
-HOST(image_read) int32_t host_image_read(int64_t offset, void *ptr, int32_t len);
+HOST(memory_mib) int32_t host_memory_mib(void);
+HOST(part_size) int64_t host_part_size(int32_t part, int32_t index);
+HOST(part_read)
+int32_t host_part_read(int32_t part, int32_t index, int64_t offset, void *ptr, int32_t len);
 HOST(console_write) int32_t host_console_write(const void *ptr, int32_t len);
 
-/* Return values of penumbra_emu_v1_run. */
+/* Return values of penumbra_emu_v2_run. */
 enum {
     EXIT_POWERED_OFF = 0,
     EXIT_BAD_IMAGE = 2,
@@ -41,11 +38,24 @@ enum {
     EXIT_BAD_CHANNEL = 4,
 };
 
-#define MAGIC "PNMBRTE1"
-#define HEADER_LEN (8 + 7 * 4)
+/* The parts of an image (penumbra_wasm::emulator::parts). */
+enum {
+    PART_ARCH,
+    PART_FIRMWARE,
+    PART_KERNEL,
+    PART_INITRD,
+    PART_DISK,
+    PART_BOOT_ARGS,
+    PART_CONSOLE_AFTER,
+    PART_CONSOLE_INPUT,
+};
+
 #define MIN_RAM_MIB 32
 #define MAX_RAM_MIB 512
 #define MAX_CMDLINE 1024
+#define MAX_CONSOLE_TEXT (64 * 1024)
+#define MAX_DISK_BYTES (64ull << 30)
+#define CHUNK_BYTES (64u << 10)
 #define SECTOR_SIZE 512
 #define CYCLES_PER_SLICE 500000
 
@@ -139,16 +149,22 @@ _Noreturn void __imported_wasi_snapshot_preview1_proc_exit(int32_t code)
     __builtin_trap();
 }
 
-/* ── disk in memory ──────────────────────────────────────────────────────── */
+/* ── disks ───────────────────────────────────────────────────────────────── */
 
+/*
+ * A disk is the host's image file with the guest's writes on top. Only chunks the guest has
+ * written are held in memory; everything else is read from the host when asked for.
+ */
 struct disk {
-    uint8_t *data;
+    int index;
+    uint64_t bytes;
     uint64_t sectors;
+    uint8_t **chunks; /* NULL where the guest has written nothing */
 };
 
-static int64_t disk_sector_count(BlockDevice *bs)
+static int read_host(int part, int index, uint64_t offset, uint8_t *buf, uint32_t len)
 {
-    return ((struct disk *)bs->opaque)->sectors;
+    return host_part_read(part, index, offset, buf, len) == (int32_t)len ? 0 : -1;
 }
 
 static int disk_in_range(const struct disk *d, uint64_t sector, int n)
@@ -156,13 +172,50 @@ static int disk_in_range(const struct disk *d, uint64_t sector, int n)
     return n >= 0 && sector <= d->sectors && (uint64_t)n <= d->sectors - sector;
 }
 
+/* The guest's own copy of a chunk, made from the host's on the first write. */
+static uint8_t *disk_chunk(struct disk *d, uint64_t chunk)
+{
+    uint64_t start = chunk * CHUNK_BYTES;
+    uint32_t have = d->bytes - start < CHUNK_BYTES ? d->bytes - start : CHUNK_BYTES;
+    uint8_t *copy = d->chunks[chunk];
+
+    if (copy)
+        return copy;
+    copy = calloc(1, CHUNK_BYTES);
+    if (!copy || read_host(PART_DISK, d->index, start, copy, have)) {
+        free(copy);
+        return NULL;
+    }
+    d->chunks[chunk] = copy;
+    return copy;
+}
+
+static int64_t disk_sector_count(BlockDevice *bs)
+{
+    return ((struct disk *)bs->opaque)->sectors;
+}
+
 static int disk_read(BlockDevice *bs, uint64_t sector, uint8_t *buf, int n,
                      BlockDeviceCompletionFunc *cb, void *opaque)
 {
     struct disk *d = bs->opaque;
+    uint64_t at = sector * SECTOR_SIZE, left;
+
     if (!disk_in_range(d, sector, n))
         return -1;
-    memcpy(buf, d->data + sector * SECTOR_SIZE, (size_t)n * SECTOR_SIZE);
+    for (left = (uint64_t)n * SECTOR_SIZE; left;) {
+        uint32_t within = at % CHUNK_BYTES;
+        uint32_t len = left < CHUNK_BYTES - within ? left : CHUNK_BYTES - within;
+        const uint8_t *copy = d->chunks[at / CHUNK_BYTES];
+
+        if (copy)
+            memcpy(buf, copy + within, len);
+        else if (read_host(PART_DISK, d->index, at, buf, len))
+            return -1;
+        buf += len;
+        at += len;
+        left -= len;
+    }
     return 0;
 }
 
@@ -170,9 +223,39 @@ static int disk_write(BlockDevice *bs, uint64_t sector, const uint8_t *buf, int 
                       BlockDeviceCompletionFunc *cb, void *opaque)
 {
     struct disk *d = bs->opaque;
+    uint64_t at = sector * SECTOR_SIZE, left;
+
     if (!disk_in_range(d, sector, n))
         return -1;
-    memcpy(d->data + sector * SECTOR_SIZE, buf, (size_t)n * SECTOR_SIZE);
+    for (left = (uint64_t)n * SECTOR_SIZE; left;) {
+        uint32_t within = at % CHUNK_BYTES;
+        uint32_t len = left < CHUNK_BYTES - within ? left : CHUNK_BYTES - within;
+        uint8_t *copy = disk_chunk(d, at / CHUNK_BYTES);
+
+        if (!copy)
+            return -1;
+        memcpy(copy + within, buf, len);
+        buf += len;
+        at += len;
+        left -= len;
+    }
+    return 0;
+}
+
+static int disk_open(struct disk *d, BlockDevice *block, int index, int64_t size)
+{
+    if ((uint64_t)size > MAX_DISK_BYTES)
+        return -1;
+    d->index = index;
+    d->sectors = size / SECTOR_SIZE;
+    d->bytes = d->sectors * SECTOR_SIZE;
+    d->chunks = calloc(d->bytes / CHUNK_BYTES + 1, sizeof(*d->chunks));
+    if (!d->chunks)
+        return -1;
+    block->opaque = d;
+    block->get_sector_count = disk_sector_count;
+    block->read_async = disk_read;
+    block->write_async = disk_write;
     return 0;
 }
 
@@ -232,91 +315,97 @@ static int feed_input(VirtMachine *m, struct console *c)
 
 /* ── image ───────────────────────────────────────────────────────────────── */
 
-static uint8_t *read_section(int64_t *offset, uint32_t len)
+/*
+ * A whole part in memory, followed by a zero byte; an absent part is empty. NULL if it is
+ * larger than `max` or cannot be read.
+ */
+static uint8_t *load_part(int part, uint32_t max, uint32_t *len)
 {
-    uint8_t *buf = malloc((size_t)len + 1);
+    int64_t size = host_part_size(part, 0);
+    uint8_t *buf;
+
+    if (size < 0)
+        size = 0;
+    if (size > max)
+        return NULL;
+    buf = malloc((size_t)size + 1);
     if (!buf)
         return NULL;
-    if (len && host_image_read(*offset, buf, len) != (int32_t)len) {
+    if (size && read_host(part, 0, 0, buf, size)) {
         free(buf);
         return NULL;
     }
-    buf[len] = 0;
-    *offset += len;
+    buf[size] = 0;
+    *len = size;
     return buf;
 }
 
-__attribute__((export_name("penumbra_emu_v1_run"))) int32_t penumbra_emu_v1_run(void)
+static int32_t bad_image(const char *why)
 {
-    static struct disk disk;
+    report("[penumbra-tinyemu] %s\n", why);
+    return EXIT_BAD_IMAGE;
+}
+
+__attribute__((export_name("penumbra_emu_v2_run"))) int32_t penumbra_emu_v2_run(void)
+{
+    static struct disk disks[MAX_DRIVE_DEVICE];
+    static BlockDevice blocks[MAX_DRIVE_DEVICE];
     static struct console con;
-    static BlockDevice block;
     static CharacterDevice chardev;
     static VirtMachineParams params;
-    uint8_t header[HEADER_LEN];
-    uint32_t f[7];
-    uint8_t *bios, *kernel, *rootfs, *cmdline, *expect, *input;
-    int64_t offset = HEADER_LEN, total = HEADER_LEN, skipped = 0;
+    uint8_t *arch, *bios, *kernel, *cmdline, *after, *input;
+    uint32_t arch_len, bios_len, kernel_len, cmdline_len, after_len, input_len;
+    uint32_t ram_mib = host_memory_mib();
+    int64_t skipped = 0, size;
     VirtMachine *m;
     int i;
 
-    if (host_image_read(0, header, HEADER_LEN) != HEADER_LEN || memcmp(header, MAGIC, 8)) {
-        report("[penumbra-tinyemu] not a version 1 image\n");
-        return EXIT_BAD_IMAGE;
-    }
-    memcpy(f, header + 8, sizeof(f));
-    for (i = 1; i < 7; i++)
-        total += f[i];
-    /* Every length is bounded by the image's size, so later sums fit in 32 bits. */
-    if (f[0] < MIN_RAM_MIB || f[0] > MAX_RAM_MIB || total != host_image_size() ||
-        total > INT32_MAX || !f[1] || f[4] > MAX_CMDLINE) {
-        report("[penumbra-tinyemu] inconsistent image header\n");
-        return EXIT_BAD_IMAGE;
-    }
-    bios = read_section(&offset, f[1]);
-    kernel = read_section(&offset, f[2]);
-    rootfs = read_section(&offset, f[3]);
-    cmdline = read_section(&offset, f[4]);
-    expect = read_section(&offset, f[5]);
-    input = read_section(&offset, f[6]);
-    if (!bios || !kernel || !rootfs || !cmdline || !expect || !input) {
-        report("[penumbra-tinyemu] out of memory while loading the image\n");
-        return EXIT_BAD_IMAGE;
-    }
-    /* TinyEMU exits on these; check them first to report them properly. */
-    if ((uint64_t)f[1] + f[2] + (4u << 20) > (uint64_t)f[0] << 20) {
-        report("[penumbra-tinyemu] bios and kernel do not fit in RAM\n");
-        return EXIT_BAD_IMAGE;
-    }
+    if (ram_mib < MIN_RAM_MIB || ram_mib > MAX_RAM_MIB)
+        return bad_image("this machine has 32 to 512 MiB of RAM");
+    arch = load_part(PART_ARCH, 16, &arch_len);
+    if (!arch || (arch_len && strcmp((char *)arch, "riscv64")))
+        return bad_image("this emulator runs only riscv64 images");
+    if (host_part_size(PART_INITRD, 0) >= 0)
+        return bad_image("an initrd is not supported");
+    bios = load_part(PART_FIRMWARE, ram_mib << 20, &bios_len);
+    kernel = load_part(PART_KERNEL, ram_mib << 20, &kernel_len);
+    cmdline = load_part(PART_BOOT_ARGS, MAX_CMDLINE, &cmdline_len);
+    after = load_part(PART_CONSOLE_AFTER, MAX_CONSOLE_TEXT, &after_len);
+    input = load_part(PART_CONSOLE_INPUT, MAX_CONSOLE_TEXT, &input_len);
+    if (!bios || !kernel || !cmdline || !after || !input)
+        return bad_image("cannot load the image: a part is too large or unreadable");
+    if (!bios_len)
+        return bad_image("the image needs firmware (a RISC-V boot loader)");
+    /* TinyEMU exits on this; check it first to report it properly. */
+    if ((uint64_t)bios_len + kernel_len + (4u << 20) > (uint64_t)ram_mib << 20)
+        return bad_image("firmware and kernel do not fit in RAM");
 
-    con.expect = (const char *)expect;
-    con.expect_len = f[5];
-    con.armed = f[5] == 0;
+    con.expect = (const char *)after;
+    con.expect_len = after_len;
+    con.armed = after_len == 0;
     con.input = input;
-    con.input_len = f[6];
+    con.input_len = input_len;
     chardev.opaque = &con;
     chardev.write_data = console_output;
     chardev.read_data = console_input;
 
     params.vmc = &riscv_machine_class;
     params.machine_name = "riscv64";
-    params.ram_size = (uint64_t)f[0] << 20;
+    params.ram_size = (uint64_t)ram_mib << 20;
     params.rtc_real_time = FALSE;
     params.console = &chardev;
     params.cmdline = (char *)cmdline;
     params.files[VM_FILE_BIOS].buf = bios;
-    params.files[VM_FILE_BIOS].len = f[1];
+    params.files[VM_FILE_BIOS].len = bios_len;
     params.files[VM_FILE_KERNEL].buf = kernel;
-    params.files[VM_FILE_KERNEL].len = f[2];
-    if (f[3]) {
-        disk.data = rootfs;
-        disk.sectors = f[3] / SECTOR_SIZE;
-        block.opaque = &disk;
-        block.get_sector_count = disk_sector_count;
-        block.read_async = disk_read;
-        block.write_async = disk_write;
-        params.tab_drive[0].block_dev = &block;
-        params.drive_count = 1;
+    params.files[VM_FILE_KERNEL].len = kernel_len;
+    for (i = 0; (size = host_part_size(PART_DISK, i)) >= 0; i++) {
+        if (i == MAX_DRIVE_DEVICE)
+            return bad_image("too many disks");
+        if (disk_open(&disks[i], &blocks[i], i, size))
+            return bad_image("a disk is too large");
+        params.tab_drive[i].block_dev = &blocks[i];
+        params.drive_count = i + 1;
     }
 
     m = riscv_machine_class.virt_machine_init(&params);

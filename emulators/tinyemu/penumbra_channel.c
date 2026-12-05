@@ -15,7 +15,7 @@
 #include "virtio.h"
 #include "penumbra_hooks.h"
 
-#define HOST(name) __attribute__((import_module("penumbra_emu_v1"), import_name(#name)))
+#define HOST(name) __attribute__((import_module("penumbra_emu_v2"), import_name(#name)))
 
 HOST(guest_call) int32_t host_guest_call(const void *ptr, int32_t len);
 HOST(guest_reply) int32_t host_guest_reply(void *ptr, int32_t cap);

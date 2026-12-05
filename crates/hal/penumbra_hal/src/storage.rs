@@ -10,11 +10,13 @@
 //! - 書き込みは同一ディレクトリの一時ファイルへ書いてから `rename` する（部分書き込みを残さない）。
 
 use penumbra_capability::storage::{
-    LoadedTree, MAX_FILE_BYTES, MAX_LOAD_FILES, TreeStorage, normalize_path,
+    ImageFile, ImageStorage, LoadedTree, MAX_FILE_BYTES, MAX_LOAD_FILES, TreeStorage,
+    normalize_path, validate_image_name,
 };
 use std::fs;
-use std::io;
+use std::io::{self, Read as _, Seek as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 /// 起動時の引数で指定されたファイル（サンドボックスのモジュールなど）を `max_bytes` まで読み込む。
 /// 封鎖の前に呼ぶ。
@@ -42,6 +44,65 @@ pub fn read_startup_file(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
         ));
     }
     Ok(bytes)
+}
+
+/// ホストのディレクトリをゲストイメージの置き場にする（読み取り専用、ADR-0102）。
+/// 置き場の直下の通常ファイルだけを開き、シンボリックリンクはたどらない。
+#[derive(Debug, Clone)]
+pub struct HostImageStorage {
+    directory: PathBuf,
+}
+
+impl HostImageStorage {
+    /// `directory` の直下のファイルだけを開くイメージ置き場を作る。
+    ///
+    /// # Errors
+    /// `directory` が存在しないかディレクトリでない場合。
+    pub fn new(directory: impl AsRef<Path>) -> io::Result<Self> {
+        let directory = HostDirectoryStorage::new(directory)?.granted;
+        Ok(Self { directory })
+    }
+}
+
+#[derive(Debug)]
+struct HostImageFile {
+    file: Mutex<fs::File>,
+    size: u64,
+}
+
+impl ImageFile for HostImageFile {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), String> {
+        let end = offset.checked_add(buf.len() as u64);
+        if end.is_none_or(|end| end > self.size) {
+            return Err("read past the end of the image file".to_string());
+        }
+        let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
+        file.seek(io::SeekFrom::Start(offset))
+            .and_then(|_| file.read_exact(buf))
+            .map_err(|e| format!("cannot read the image file: {e}"))
+    }
+}
+
+impl ImageStorage for HostImageStorage {
+    fn open_image(&self, name: &str) -> Result<Box<dyn ImageFile>, String> {
+        validate_image_name(name)?;
+        let path = self.directory.join(name);
+        let failed = |e: io::Error| format!("image file '{name}': {e}");
+        // FIFO などを開くと止まるため、開く前に種類を確かめる（リンクはたどらない）
+        if !fs::symlink_metadata(&path).map_err(failed)?.is_file() {
+            return Err(format!("image file '{name}' is not a regular file"));
+        }
+        let file = fs::File::open(&path).map_err(failed)?;
+        let size = file.metadata().map_err(failed)?.len();
+        Ok(Box::new(HostImageFile {
+            file: Mutex::new(file),
+            size,
+        }))
+    }
 }
 
 /// 許可したホストディレクトリの配下だけを読み書きするストレージ。

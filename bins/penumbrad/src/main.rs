@@ -1,4 +1,5 @@
 use penumbra_capability::attestation::{ApprovalSigner, DeviceRegistry};
+use penumbra_capability::storage::ImageStorage;
 use penumbra_capability::{CapabilityAuthority, CapabilityManifest, Caveat, SideEffectLevel};
 use penumbra_console::{ApprovalConsole, ApprovalConsoleServer, run_console_client};
 use penumbra_core::core_types::StateDomain;
@@ -6,6 +7,7 @@ use penumbra_core::runtime_model::{DispatchOutcome, StoreEvent};
 use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
 use penumbra_hal::hypervisor::{HypervisorKind, HypervisorStatus};
 use penumbra_hal::signer::SoftwareSigner;
+use penumbra_hal::storage::HostImageStorage;
 use penumbra_hal::windows_hello::{APPROVAL_KEY_NAME, WindowsHelloHelper, WindowsHelloSigner};
 use penumbra_lockdown::{LockdownError, LockdownMode, LockdownPolicy};
 use penumbra_mcp::McpRouter;
@@ -122,8 +124,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         "hypervisor device handle"
     );
     let microvm_setup = MicroVmSetup::from_args(&args);
-    // エミュレータ層のモジュール（ADR-0090）。封鎖後はファイルを読めないため、ここで読み込む
-    let emulator_module = load_emulator_module(&args).unwrap_or_else(|e| init::fatal(e));
+    // エミュレータ層のモジュールとイメージ置き場（ADR-0090 / ADR-0102）。封鎖後はファイルを
+    // 読めないため、ここで用意する
+    let emulator = load_emulator(&args).unwrap_or_else(|e| init::fatal(e));
 
     // KMS モードの表示・入力デバイスは封鎖の前に開く（スレッドは作らない、ADR-0043）
     let kms_devices = if is_kms {
@@ -208,9 +211,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let user_id = arg_value(&args, "--user").unwrap_or_else(|| "human".to_string());
             run_interactive_console(user_id, signer).await
         } else if is_microvm_demo {
-            run_microvm_demo(hypervisor_status, microvm_setup, emulator_module).await
+            run_microvm_demo(hypervisor_status, microvm_setup, emulator).await
         } else {
-            run_core_boot_demo(signer, hypervisor_status, microvm_setup, emulator_module).await
+            run_core_boot_demo(signer, hypervisor_status, microvm_setup, emulator).await
         }
     })
 }
@@ -222,7 +225,7 @@ use microvm_demo::run as run_microvm_demo;
 fn run_microvm_demo(
     _hypervisor_status: HypervisorStatus,
     _microvm_setup: Option<MicroVmSetup>,
-    _emulator_module: Option<Vec<u8>>,
+    _emulator: Option<EmulatorSetup>,
 ) -> std::future::Ready<Result<(), Box<dyn std::error::Error>>> {
     std::future::ready(Err(
         "--microvm-demo is not available: penumbrad was built without the `microvm-demo` feature"
@@ -702,14 +705,29 @@ impl MicroVmSetup {
 /// `--emulator-module` で読み込むエミュレータの Wasm モジュールの上限。
 const MAX_EMULATOR_MODULE_BYTES: u64 = 256 << 20;
 
+/// エミュレータ層の設定（`--emulator-module` と `--vm-images`）。
+#[derive(Debug)]
+struct EmulatorSetup {
+    module: Vec<u8>,
+    /// マニフェストが名前で指すファイルの置き場。microVM 層と同じ `--vm-images`（ADR-0102）。
+    images: Option<Arc<dyn ImageStorage>>,
+}
+
 /// `--emulator-module <path>` のエミュレータを読み込む。指定がなければエミュレータ層は使えない。
-fn load_emulator_module(args: &[String]) -> Result<Option<Vec<u8>>, String> {
-    arg_value(args, "--emulator-module")
-        .map(|path| {
-            penumbra_hal::storage::read_startup_file(path.as_ref(), MAX_EMULATOR_MODULE_BYTES)
-                .map_err(|e| format!("--emulator-module {path}: {e}"))
+fn load_emulator(args: &[String]) -> Result<Option<EmulatorSetup>, String> {
+    let Some(path) = arg_value(args, "--emulator-module") else {
+        return Ok(None);
+    };
+    let module = penumbra_hal::storage::read_startup_file(path.as_ref(), MAX_EMULATOR_MODULE_BYTES)
+        .map_err(|e| format!("--emulator-module {path}: {e}"))?;
+    let images = arg_value(args, "--vm-images")
+        .map(|dir| {
+            HostImageStorage::new(&dir)
+                .map(|storage| Arc::new(storage) as Arc<dyn ImageStorage>)
+                .map_err(|e| format!("--vm-images {dir}: {e}"))
         })
-        .transpose()
+        .transpose()?;
+    Ok(Some(EmulatorSetup { module, images }))
 }
 
 /// 検出済みのハイパーバイザ状態と VMM 設定から `SandboxRegistry` を構築する（ADR-0064 / ADR-0067）。
@@ -717,7 +735,7 @@ fn build_sandbox_registry<D: StateDomain>(
     store: StoreHandle<D>,
     hypervisor_status: &HypervisorStatus,
     microvm_setup: Option<MicroVmSetup>,
-    emulator_module: Option<Vec<u8>>,
+    emulator: Option<EmulatorSetup>,
 ) -> Result<SandboxRegistry, Box<dyn std::error::Error>> {
     let mut registry = SandboxRegistry::new();
     let engine = WasmSandboxEngine::new()?;
@@ -735,17 +753,27 @@ fn build_sandbox_registry<D: StateDomain>(
         }
     }
 
-    if let Some(module) = emulator_module {
-        registry.register(Arc::new(EmulatedWasmBackend::new(
+    match emulator {
+        Some(EmulatorSetup {
+            module,
+            images: Some(images),
+        }) => registry.register(Arc::new(EmulatedWasmBackend::new(
             EmulatorConfig::default(),
             &module,
             store,
-        )?));
-    } else {
-        registry.register(Arc::new(UnavailableBackend::new(
-            SandboxTier::EmulatedWasm,
-            "no emulator module is configured (pass --emulator-module)",
-        )));
+            images,
+        )?)),
+        other => {
+            let reason = if other.is_some() {
+                "no image store is configured (pass --vm-images)"
+            } else {
+                "no emulator module is configured (pass --emulator-module)"
+            };
+            registry.register(Arc::new(UnavailableBackend::new(
+                SandboxTier::EmulatedWasm,
+                reason,
+            )));
+        }
     }
 
     for row in registry.status() {
@@ -851,7 +879,7 @@ async fn run_core_boot_demo(
     signer: Option<Arc<dyn ApprovalSigner>>,
     hypervisor_status: HypervisorStatus,
     microvm_setup: Option<MicroVmSetup>,
-    emulator_module: Option<Vec<u8>>,
+    emulator: Option<EmulatorSetup>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     const APPROVER: &str = "takumi";
     println!("=== Penumbra AI-Native OS Core Runtime Boot Sequence ===");
@@ -868,12 +896,8 @@ async fn run_core_boot_demo(
         store_config(APPROVER, signer.as_ref()),
     );
     let mut events = store.subscribe_events();
-    let registry = build_sandbox_registry(
-        store.clone(),
-        &hypervisor_status,
-        microvm_setup,
-        emulator_module,
-    )?;
+    let registry =
+        build_sandbox_registry(store.clone(), &hypervisor_status, microvm_setup, emulator)?;
     let wasm_backend = registry.select(WorkloadClass::ToolOrAgent, EmulationPolicy::Refuse)?;
 
     // 2. 事前宣言型 Capability マニフェストの承認

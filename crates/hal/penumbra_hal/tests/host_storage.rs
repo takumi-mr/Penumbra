@@ -2,8 +2,8 @@
 //! 許可ディレクトリの外・シンボリックリンク経由の脱出・不正パスを拒否し、正常な読み書きができることを確かめる。
 //! 実ファイルシステムを使うため Miri では実行しない。
 
-use penumbra_capability::storage::TreeStorage;
-use penumbra_hal::storage::HostDirectoryStorage;
+use penumbra_capability::storage::{ImageStorage, TreeStorage};
+use penumbra_hal::storage::{HostDirectoryStorage, HostImageStorage};
 use std::path::{Path, PathBuf};
 
 /// テスト終了時に削除される一時ディレクトリ。
@@ -190,4 +190,52 @@ fn granting_a_missing_directory_fails() {
     assert!(HostDirectoryStorage::new(dir.path().join("missing")).is_err());
     std::fs::write(dir.path().join("file"), "f").unwrap();
     assert!(HostDirectoryStorage::new(dir.path().join("file")).is_err());
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "uses the host filesystem")]
+fn an_image_store_reads_plain_files_piece_by_piece() {
+    let dir = TempDir::new();
+    std::fs::write(dir.path().join("disk.img"), b"0123456789").unwrap();
+    let images = HostImageStorage::new(dir.path()).unwrap();
+
+    let file = images.open_image("disk.img").unwrap();
+    assert_eq!(file.size(), 10);
+    let mut buf = [0_u8; 4];
+    file.read_at(6, &mut buf).unwrap();
+    assert_eq!(&buf, b"6789");
+    file.read_at(0, &mut buf).unwrap();
+    assert_eq!(&buf, b"0123");
+    assert!(file.read_at(7, &mut buf).is_err());
+    assert!(file.read_at(u64::MAX, &mut buf).is_err());
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "uses the host filesystem")]
+fn an_image_store_opens_nothing_outside_its_directory() {
+    let dir = TempDir::new();
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    std::fs::write(dir.path().join("sub").join("inner"), "x").unwrap();
+    let images = HostImageStorage::new(dir.path()).unwrap();
+    for name in [
+        "",
+        "..",
+        "sub",
+        "sub/inner",
+        "sub\\inner",
+        "/etc/passwd",
+        "missing",
+    ] {
+        assert!(images.open_image(name).is_err(), "{name}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            dir.path().join("sub").join("inner"),
+            dir.path().join("link"),
+        )
+        .unwrap();
+        assert!(images.open_image("link").is_err());
+    }
+    assert!(HostImageStorage::new(dir.path().join("missing")).is_err());
 }

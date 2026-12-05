@@ -436,6 +436,27 @@ async fn bad_images_are_rejected_before_any_vm_exists() {
             "kernel": "k", "rootfs": "r", "boot_args": "", "vcpus": 200 })),
         ),
         (
+            "too little memory for a microVM",
+            manifest(&serde_json::json!({
+            "kernel": "k", "rootfs": "r", "boot_args": "", "memory_mib": 32 })),
+        ),
+        (
+            "another architecture",
+            manifest(&serde_json::json!({
+            "kernel": "k", "rootfs": "r", "boot_args": "",
+            "arch": if cfg!(target_arch = "riscv64") { "x86_64" } else { "riscv64" } })),
+        ),
+        (
+            "firmware",
+            manifest(&serde_json::json!({
+            "kernel": "k", "rootfs": "r", "boot_args": "", "firmware": "bbl" })),
+        ),
+        (
+            "console script",
+            manifest(&serde_json::json!({
+            "kernel": "k", "rootfs": "r", "boot_args": "", "console_script": { "input": "ls" } })),
+        ),
+        (
             "tiny memory",
             manifest(&serde_json::json!({
             "kernel": "k", "rootfs": "r", "boot_args": "", "memory_mib": 1 })),

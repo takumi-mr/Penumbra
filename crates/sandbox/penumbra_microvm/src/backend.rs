@@ -1,6 +1,6 @@
 //! The microVM tier as a [`SandboxBackend`] (ADR-0067).
 //!
-//! It is independent of the VMM: it resolves an image manifest to host paths, asks a
+//! It is independent of the VMM: it resolves an [`ImageManifest`] to host paths, asks a
 //! [`VmmFactory`] for a VM, and serves the guest ABI (ADR-0066) over `virtio-vsock` with a
 //! [`GuestProxy`]. The capability token stays in the proxy, on the host.
 
@@ -8,12 +8,11 @@ use crate::vmm::{DiskSpec, Vm, VmConfig, VmExit, VmmError, VmmFactory, VsockList
 use penumbra_core::core_types::StateDomain;
 use penumbra_guest_abi::{FrameError, GuestProxy, McpGateway, read_frame, write_frame};
 use penumbra_sandbox::{
-    BoxFuture, ConsoleHandle, ImageFormat, SandboxBackend, SandboxError, SandboxReport,
-    SandboxSession, SandboxSpec, SandboxTier, TierAvailability,
+    BoxFuture, ConsoleHandle, GuestArch, ImageFormat, ImageManifest, SandboxBackend, SandboxError,
+    SandboxReport, SandboxSession, SandboxSpec, SandboxTier, TierAvailability,
 };
 use penumbra_store::StoreHandle;
-use serde::Deserialize;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -21,100 +20,59 @@ use std::time::{Duration, Instant};
 /// The vsock port on which the host serves the guest ABI.
 pub const GUEST_ABI_PORT: u32 = 1024;
 
-const MAX_VCPUS: u8 = 8;
-const MAX_MEMORY_MIB: u32 = 8192;
+const MIN_MEMORY_MIB: u32 = 64;
 const POLL: Duration = Duration::from_millis(100);
 const FORMATS: &[ImageFormat] = &[ImageFormat::DiskImage];
 
-fn default_vcpus() -> u8 {
-    1
-}
-
-fn default_memory_mib() -> u32 {
-    256
-}
-
-/// The bytes of a [`ImageFormat::DiskImage`] image: a manifest naming files in the image store.
-///
-/// Names are plain file names inside the store's directory. The guest's kernel and disks are
-/// read-only. A manifest cannot point outside the store.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MicroVmManifest {
-    pub kernel: String,
-    /// The root disk. A manifest needs this, `initrd`, or both.
-    #[serde(default)]
-    pub rootfs: Option<String>,
-    /// An initial RAM file system, for guests that run entirely from memory.
-    #[serde(default)]
-    pub initrd: Option<String>,
-    #[serde(default)]
-    pub extra_disks: Vec<String>,
-    pub boot_args: String,
-    #[serde(default = "default_vcpus")]
-    pub vcpus: u8,
-    #[serde(default = "default_memory_mib")]
-    pub memory_mib: u32,
-}
-
-fn store_path(root: &Path, name: &str) -> Result<PathBuf, SandboxError> {
-    let mut parts = Path::new(name).components();
-    match (parts.next(), parts.next()) {
-        (Some(Component::Normal(_)), None) if !name.contains(['/', '\\']) => Ok(root.join(name)),
-        _ => Err(SandboxError::ImageRejected(format!(
-            "'{name}' is not a plain file name in the image store"
-        ))),
-    }
-}
-
-impl MicroVmManifest {
-    fn to_config(&self, root: &Path) -> Result<VmConfig, SandboxError> {
-        if self.vcpus == 0 || self.vcpus > MAX_VCPUS {
-            return Err(SandboxError::ImageRejected(format!(
-                "vcpus must be 1..={MAX_VCPUS}"
+/// What this tier makes of a manifest: the VMM gets the kernel and disks as paths in the image
+/// store, and the disks are read-only.
+fn vm_config(manifest: &ImageManifest, root: &Path) -> Result<VmConfig, SandboxError> {
+    let rejected = |reason: String| SandboxError::ImageRejected(reason);
+    if let Some(arch) = manifest.arch {
+        if GuestArch::host() != Some(arch) {
+            return Err(rejected(format!(
+                "the image is for {arch}, and a microVM runs only the host's architecture"
             )));
         }
-        if self.memory_mib < 64 || self.memory_mib > MAX_MEMORY_MIB {
-            return Err(SandboxError::ImageRejected(format!(
-                "memory_mib must be 64..={MAX_MEMORY_MIB}"
-            )));
-        }
-        let disk = |id: String, name: &str| -> Result<DiskSpec, SandboxError> {
-            Ok(DiskSpec {
-                id,
-                path: store_path(root, name)?,
-                read_only: true,
-            })
-        };
-        if self.rootfs.is_none() && self.initrd.is_none() {
-            return Err(SandboxError::ImageRejected(
-                "a manifest needs a rootfs, an initrd, or both".into(),
-            ));
-        }
-        Ok(VmConfig {
-            vcpus: self.vcpus,
-            memory_mib: self.memory_mib,
-            kernel: store_path(root, &self.kernel)?,
-            boot_args: self.boot_args.clone(),
-            initrd: self
-                .initrd
-                .as_deref()
-                .map(|name| store_path(root, name))
-                .transpose()?,
-            root_disk: self
-                .rootfs
-                .as_deref()
-                .map(|name| disk("rootfs".into(), name))
-                .transpose()?,
-            extra_disks: self
-                .extra_disks
-                .iter()
-                .enumerate()
-                .map(|(i, name)| disk(format!("disk{}", i + 1), name))
-                .collect::<Result<_, _>>()?,
-            vsock: true,
-        })
     }
+    if manifest.firmware.is_some() {
+        return Err(rejected(
+            "the microVM tier boots the kernel directly and takes no firmware".into(),
+        ));
+    }
+    if manifest.console_script.is_some() {
+        return Err(rejected(
+            "the microVM tier cannot type a console script into the guest".into(),
+        ));
+    }
+    if manifest.memory_mib < MIN_MEMORY_MIB {
+        return Err(rejected(format!(
+            "memory_mib must be at least {MIN_MEMORY_MIB} on the microVM tier"
+        )));
+    }
+    let disk = |id: String, name: &str| DiskSpec {
+        id,
+        path: root.join(name),
+        read_only: true,
+    };
+    Ok(VmConfig {
+        vcpus: manifest.vcpus,
+        memory_mib: manifest.memory_mib,
+        kernel: root.join(&manifest.kernel),
+        boot_args: manifest.boot_args.clone(),
+        initrd: manifest.initrd.as_deref().map(|name| root.join(name)),
+        root_disk: manifest
+            .rootfs
+            .as_deref()
+            .map(|name| disk("rootfs".into(), name)),
+        extra_disks: manifest
+            .extra_disks
+            .iter()
+            .enumerate()
+            .map(|(i, name)| disk(format!("disk{}", i + 1), name))
+            .collect(),
+        vsock: true,
+    })
 }
 
 fn map_vmm(e: VmmError) -> SandboxError {
@@ -196,9 +154,8 @@ impl<D: StateDomain> SandboxBackend for MicroVmBackend<D> {
                     reason,
                 });
             }
-            let manifest: MicroVmManifest = serde_json::from_slice(&image.bytes)
-                .map_err(|e| SandboxError::ImageRejected(format!("bad manifest: {e}")))?;
-            let config = manifest.to_config(&self.images_root)?;
+            let manifest = ImageManifest::parse(&image.bytes)?;
+            let config = vm_config(&manifest, &self.images_root)?;
 
             let mut vm = self.factory.create(config).await.map_err(map_vmm)?;
             let listener = vm.listen_vsock(GUEST_ABI_PORT).map_err(map_vmm)?;

@@ -1,12 +1,12 @@
 //! A Linux guest on the emulator tier edits the host's VFS through the guest agent (ADR-0092).
 //!
-//! Needs `PENUMBRA_TINYEMU_DIR` holding `tinyemu.wasm`, `agent.img` and `bad-frame.img`, which
-//! `task emulator-test` builds. Without it the tests print a note and pass.
+//! Needs `PENUMBRA_TINYEMU_DIR`: an image store with `tinyemu.wasm` and the manifests
+//! `agent.json` and `bad-frame.json`, which `task emulator-test` builds. Without it the tests print a note and pass.
 
 use penumbra_capability::{
     CapabilityAuthority, CapabilityManifest, CapabilityToken, Caveat, SideEffectLevel,
 };
-use penumbra_hal::storage::HostDirectoryStorage;
+use penumbra_hal::storage::{HostDirectoryStorage, HostImageStorage};
 use penumbra_sandbox::{
     ImageFormat, SandboxBackend, SandboxImage, SandboxLimits, SandboxReport, SandboxSpec,
 };
@@ -86,8 +86,10 @@ async fn fixture() -> Option<Fixture> {
         max_effect_budget: 100,
     });
     let emulator = std::fs::read(dir.join("tinyemu.wasm")).expect("tinyemu.wasm");
-    let backend = EmulatedWasmBackend::new(EmulatorConfig::default(), &emulator, store.clone())
-        .expect("the emulator module matches the ABI");
+    let images = Arc::new(HostImageStorage::new(&dir).expect("image store"));
+    let backend =
+        EmulatedWasmBackend::new(EmulatorConfig::default(), &emulator, store.clone(), images)
+            .expect("the emulator module matches the ABI");
     Some(Fixture {
         backend,
         store,
@@ -156,7 +158,7 @@ async fn run(fx: &Fixture, image: &str, token: CapabilityToken) -> SandboxReport
 )]
 async fn an_emulated_linux_edits_the_vfs_only_through_a_shadow_branch() {
     let Some(fx) = fixture().await else { return };
-    let report = run(&fx, "agent.img", fx.token.clone()).await;
+    let report = run(&fx, "agent.json", fx.token.clone()).await;
     let console = report.console.as_deref().expect("console");
     assert_eq!(report.outcome, Ok(()), "{console}");
     assert!(console.contains("agent-exit-0"), "{console}");
@@ -193,7 +195,7 @@ async fn a_read_only_token_lets_the_guest_read_but_every_change_is_refused() {
         .token
         .attenuate(Caveat::MaxSideEffect(SideEffectLevel::ReadOnly))
         .expect("attenuate");
-    let report = run(&fx, "agent.img", read_only).await;
+    let report = run(&fx, "agent.json", read_only).await;
     let console = report.console.as_deref().expect("console");
     // The machine powers off cleanly; it is the agent in it that failed.
     assert_eq!(report.outcome, Ok(()), "{console}");
@@ -210,7 +212,7 @@ async fn a_read_only_token_lets_the_guest_read_but_every_change_is_refused() {
 )]
 async fn bytes_that_are_not_a_frame_end_the_run() {
     let Some(fx) = fixture().await else { return };
-    let report = run(&fx, "bad-frame.img", fx.token.clone()).await;
+    let report = run(&fx, "bad-frame.json", fx.token.clone()).await;
     let console = report.console.as_deref().expect("console");
     assert_eq!(report.return_code, Some(4), "{console}");
     assert!(console.contains("impossible length"), "{console}");

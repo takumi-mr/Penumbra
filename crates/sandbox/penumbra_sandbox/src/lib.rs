@@ -9,10 +9,12 @@
 //! in `penumbra_wasm`, the microVM tier in `penumbra_microvm`.
 
 mod console;
+mod manifest;
 mod registry;
 mod spec;
 
 pub use console::{ConsoleHandle, ConsoleView};
+pub use manifest::{ConsoleScript, GuestArch, ImageManifest, MAX_MEMORY_MIB, MAX_VCPUS};
 pub use registry::{SandboxRegistry, TierStatus, UnavailableBackend};
 pub use spec::{
     EmulationPolicy, ImageFormat, NetworkHandle, SandboxImage, SandboxLimits, SandboxReport,
