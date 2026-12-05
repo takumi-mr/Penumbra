@@ -660,3 +660,111 @@ async fn policy_verdict_replay_staleness_and_human_attestation_guards() {
 
     h.shutdown().await;
 }
+
+fn add_task(id: &str) -> WorkspaceAction {
+    WorkspaceAction::AddTask {
+        id: id.to_string(),
+        title: id.to_string(),
+        priority: 1,
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires tokio runtime")]
+async fn only_the_creating_token_may_write_into_a_branch() {
+    let h = Harness::boot(RiskPolicy::default(), &[], 10);
+    let branch = h.stage_action(None, add_task("T-owner")).await;
+    let other = h.auth.approve_manifest(&CapabilityManifest {
+        task_name: "second worker".to_string(),
+        justification: "write elsewhere".to_string(),
+        requested_subject: SUPERVISOR.to_string(),
+        requested_actions: ["*"].into_iter().map(String::from).collect(),
+        resource_prefix: "/workspace".to_string(),
+        max_side_effect: SideEffectLevel::Reversible,
+        ttl_ms: 60_000,
+        max_effect_budget: 10,
+    });
+
+    // Another token cannot add to the branch, so its holder cannot slip a change into it and
+    // then approve it.
+    let err = h
+        .store
+        .dispatch_agent(
+            SUPERVISOR,
+            other.clone(),
+            Some(branch),
+            add_task("T-intruder"),
+        )
+        .await
+        .expect_err("another token");
+    assert!(
+        matches!(err, StoreError::NotBranchOwner(b) if b == branch),
+        "{err:?}"
+    );
+    let snap = h.store.snapshot();
+    assert_eq!(snap.shadow_branches[&branch].action_log.len(), 1);
+
+    // It can still open a branch of its own.
+    h.store
+        .dispatch_agent(SUPERVISOR, other, None, add_task("T-own"))
+        .await
+        .expect("own branch");
+    h.shutdown().await;
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "requires tokio runtime")]
+async fn a_delegate_that_wrote_into_a_branch_cannot_approve_it() {
+    let h = Harness::boot(RiskPolicy::default(), &[], 10);
+    let branch = h.stage_action(None, add_task("T-parent")).await;
+    let delegated = h
+        .worker_token
+        .attenuate(Caveat::BoundSubject(SUPERVISOR.to_string()))
+        .expect("bind subject");
+    h.store
+        .dispatch_agent(SUPERVISOR, delegated, Some(branch), add_task("T-delegate"))
+        .await
+        .expect("a token attenuated from the creator's may write");
+    let contributors = h.store.snapshot().shadow_branches[&branch]
+        .contributors
+        .clone();
+    assert_eq!(
+        contributors,
+        BTreeSet::from([SUPERVISOR.to_string(), WORKER.to_string()])
+    );
+
+    // The delegate holds a separate approver token, but it wrote into this branch.
+    let eval = h.eval_for(branch, PolicyVerdict::Approve);
+    let err = h
+        .store
+        .approve_branch_as_agent(SUPERVISOR, h.supervisor_token.clone(), branch, None, eval)
+        .await
+        .expect_err("self-approval by a contributor");
+    assert!(
+        matches!(err, StoreError::ApprovalProofRejected(ref r) if r.contains("self-approval")),
+        "{err:?}"
+    );
+    let err = h
+        .store
+        .approve_branch(SUPERVISOR, branch, None)
+        .await
+        .expect_err("nor under a human label");
+    assert!(
+        matches!(err, StoreError::ApprovalProofRejected(ref r) if r.contains("self-approval")),
+        "{err:?}"
+    );
+
+    // Someone who wrote nothing can.
+    h.store
+        .approve_branch(ALICE, branch, None)
+        .await
+        .expect("an uninvolved approver");
+    assert!(
+        h.store
+            .snapshot()
+            .main_state
+            .tasks
+            .contains_key("T-delegate")
+    );
+    h.shutdown().await;
+}

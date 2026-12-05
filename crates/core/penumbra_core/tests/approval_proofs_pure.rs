@@ -138,6 +138,7 @@ fn sample_branch(base_revision: u64, branch_id: BranchId) -> ShadowBranch<DummyD
     ShadowBranch {
         branch_id,
         agent_id: "worker-1".to_string(),
+        contributors: std::collections::BTreeSet::new(),
         base_revision: Revision(base_revision),
         draft_state: draft,
         draft_computed,

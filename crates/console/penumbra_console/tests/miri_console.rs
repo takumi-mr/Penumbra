@@ -85,6 +85,7 @@ fn miri_console_command_parsing_branch_resolution_and_formatting() {
         Box::new(ShadowBranch {
             branch_id: b1,
             agent_id: "mcp-agent".to_string(),
+            contributors: std::collections::BTreeSet::new(),
             base_revision: Revision(0),
             draft_state: draft,
             draft_computed: draft_comp,

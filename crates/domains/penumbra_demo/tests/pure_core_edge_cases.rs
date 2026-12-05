@@ -588,6 +588,7 @@ fn shadow(status: BranchStatus, with_pending: bool) -> ShadowBranch<WorkspaceDom
     ShadowBranch {
         branch_id: BranchId::random(&fresh_entropy()),
         agent_id: "agent".to_string(),
+        contributors: std::collections::BTreeSet::new(),
         base_revision: Revision(0),
         draft_state: state,
         draft_computed: computed,

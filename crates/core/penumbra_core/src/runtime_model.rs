@@ -6,6 +6,7 @@ use penumbra_capability::env::{Entropy, random_uuid};
 use penumbra_capability::{CapabilityError, CapabilityToken, SideEffectLevel};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fmt::Debug;
 use thiserror::Error;
 use uuid::Uuid;
@@ -91,7 +92,11 @@ impl<D: StateDomain> Clone for PendingEffect<D> {
 #[serde(bound = "")]
 pub struct ShadowBranch<D: StateDomain> {
     pub branch_id: BranchId,
+    /// ブランチを作ったエージェント。
     pub agent_id: String,
+    /// このブランチに変更を書き込んだすべてのエージェント（作成者を含む、ADR-0105）。
+    /// 同じトークンから派生した委譲先は別の名前を持てるので、自己承認の判定に使う。
+    pub contributors: BTreeSet<String>,
     pub base_revision: Revision,
     pub draft_state: D::State,
     pub draft_computed: D::Computed,
@@ -111,6 +116,7 @@ impl<D: StateDomain> Clone for ShadowBranch<D> {
         Self {
             branch_id: self.branch_id,
             agent_id: self.agent_id.clone(),
+            contributors: self.contributors.clone(),
             base_revision: self.base_revision,
             draft_state: self.draft_state.clone(),
             draft_computed: self.draft_computed.clone(),
@@ -125,6 +131,12 @@ impl<D: StateDomain> Clone for ShadowBranch<D> {
 }
 
 impl<D: StateDomain> ShadowBranch<D> {
+    /// `principal` がこのブランチの作成者か、変更を書き込んだエージェントか。
+    #[must_use]
+    pub fn was_written_by(&self, principal: &str) -> bool {
+        self.agent_id == principal || self.contributors.contains(principal)
+    }
+
     /// Deterministic SHA-256 digest of the branch inputs that a supervisor policy evaluates.
     ///
     /// Binds policy evaluations to the domain, branch identity, base revision, action log,
@@ -399,6 +411,10 @@ pub enum StoreError {
     BranchNotFound(BranchId),
     #[error("branch {0:?} is frozen awaiting approval and cannot accept new actions")]
     BranchFrozen(BranchId),
+    #[error(
+        "branch {0:?} accepts actions only under the token that created it, or one attenuated from it"
+    )]
+    NotBranchOwner(BranchId),
     #[error("conflict during auto-rebase: {0}")]
     ConflictError(String),
     #[error("approval requires Human origin")]
