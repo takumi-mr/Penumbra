@@ -188,6 +188,7 @@
 
 - [x] `feat/sandbox-backend-trait`: `penumbra_sandbox`（`SandboxBackend` / `SandboxSession`・型付きエラー・層の選択と状態の表示）と、Wasmtime を `PureWasm` 層として載せる `PureWasmBackend`（[ADR-0064](docs/adr/0064-sandbox-backend-trait-and-pure-wasm-tier.md)）
   - [x] `penumbrad` をレジストリ経由にする、VFS・ネットワークのハンドル（`VfsHandle`・`NetworkHandle`）を `SandboxSpec` に加える、Component 経路のバックエンド越しのテスト（[ADR-0078](docs/adr/0078-sandbox-spec-handles-wire-version-and-daemon-registry.md)）
+  - [ ] 残り: `PureWasm` と microVM の層は `VfsHandle` を黙って無視する（エミュレータ層は拒否する）。読み取り専用やマウント先の接頭辞を指定しても効かないので、各層で強制するか拒否する。何も指定しない場合（`None`）と既定値（読み取り専用）の扱いを決めてから直す
 - [x] `feat/hypervisor-probe`: Linux KVM の検出（`/dev/kvm` を封鎖前に開いて 10:232 の文字デバイスか確認）と、開いたデバイスをホストが保持する Capability として扱う（`penumbra_hal::hypervisor`、[ADR-0065](docs/adr/0065-hypervisor-probe-before-lockdown.md)）
   - [x] macOS（Hypervisor.framework）と Windows（WHP）の検出。`unsafe` を使わずシステムのツールに問い合わせる。Windows は WSL2 用の機能と Hyper-V の状態も報告する（[ADR-0097](docs/adr/0097-detect-macos-and-windows-hypervisors-through-system-tools.md)）
   - [x] macOS の microVM バックエンド: vfkit（Virtualization.framework）を外部プロセスとして使う `penumbra_vmm_vfkit`。Intel Mac の実機で `--microvm-demo` と実 VM テストを確認（[ADR-0099](docs/adr/0099-vfkit-driver-for-the-microvm-tier-on-macos.md)）

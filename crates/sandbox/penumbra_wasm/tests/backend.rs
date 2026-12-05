@@ -4,8 +4,8 @@
 use penumbra_capability::{CapabilityAuthority, CapabilityManifest, Caveat, SideEffectLevel};
 use penumbra_demo::WorkspaceDomain;
 use penumbra_sandbox::{
-    EmulationPolicy, ImageFormat, SandboxError, SandboxImage, SandboxLimits, SandboxRegistry,
-    SandboxSpec, SandboxTier, WorkloadClass,
+    EmulationPolicy, ImageFormat, NetworkHandle, SandboxError, SandboxImage, SandboxLimits,
+    SandboxRegistry, SandboxSpec, SandboxTier, WorkloadClass,
 };
 use penumbra_store::OsCoreStore;
 use penumbra_wasm::{PureWasmBackend, WasmSandboxEngine};
@@ -198,6 +198,40 @@ async fn bad_images_and_unsupported_formats_are_rejected_before_running() {
             format: ImageFormat::DiskImage
         }
     ));
+}
+
+#[tokio::test]
+#[cfg_attr(
+    miri,
+    ignore = "requires Cranelift JIT/Wasmtime unsupported under Miri"
+)]
+async fn a_requested_network_is_refused_rather_than_ignored() {
+    let fx = fixture();
+    let backend = fx
+        .registry
+        .select(WorkloadClass::ToolOrAgent, EmulationPolicy::Refuse)
+        .unwrap();
+    let wasm = || {
+        spec(
+            &fx,
+            ImageFormat::WasmCoreModule,
+            core_module(&call_cmd()),
+            1_000_000,
+        )
+    };
+
+    let mut with_hosts = wasm();
+    with_hosts.network = Some(NetworkHandle {
+        allowed_hosts: vec!["example.com".into()],
+        gateway_id: None,
+    });
+    let err = backend.start(with_hosts).await.unwrap_err();
+    assert!(matches!(err, SandboxError::Backend(_)), "{err:?}");
+
+    // A handle that allows no host asks for no egress.
+    let mut empty = wasm();
+    empty.network = Some(NetworkHandle::default());
+    backend.start(empty).await.unwrap();
 }
 
 #[tokio::test]

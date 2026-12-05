@@ -76,8 +76,14 @@ impl<D: StateDomain> SandboxBackend for PureWasmBackend<D> {
                 limits,
                 entry,
                 vfs: _,
-                network: _,
+                network,
             } = spec;
+            // Refused rather than ignored, so no caller believes something is attached.
+            if network.is_some_and(|n| !n.allowed_hosts.is_empty()) {
+                return Err(SandboxError::Backend(
+                    "the PureWasm tier has no network egress yet".into(),
+                ));
+            }
             let program = match image.format {
                 ImageFormat::WasmCoreModule => Program::Core {
                     module: self.engine.compile(&image.bytes).map_err(map_error)?,
