@@ -8,6 +8,9 @@
 //!   `Secure Chrome` を名乗れない。
 //! - 承認待ちのアプリがあれば、承認枠（Layer 2）はここで、カーネルとして 1 つだけ作る。
 //!   対象は並び順で最初の承認待ちのアプリ（[`approval_owner`]）。
+//! - アプリの起動・終了・再起動のボタンもここでカーネルとして作る（ADR-0106）。ID は
+//!   `kernel:` で始まるので、アプリは偽装できない。意味は [`shell_command`] で取り出す。
+//! - 異常終了したアプリの画面は捨て、停止の表示と再起動のボタンに置き換える。
 
 use penumbra_core::core_types::ViewNodeIr;
 use thiserror::Error;
@@ -20,8 +23,20 @@ pub const CARD_ID_PREFIX: &str = "card:";
 const SHADOW_PREFIX: &str = "shadow:";
 /// カーネルが予約するノード ID の接頭辞（ADR-0019）。
 const KERNEL_PREFIX: &str = "kernel:";
-/// アプリが使えないノードの種類（カーネルの承認画面用）。
-const KERNEL_KINDS: [&str; 2] = ["SecureChromeApprovalGate", "KernelButton"];
+/// アプリが使えないノードの種類（カーネルの承認画面・ランチャー・停止表示用）。
+const KERNEL_KINDS: [&str; 5] = [
+    "SecureChromeApprovalGate",
+    "KernelButton",
+    "ShellButton",
+    "CardCloseButton",
+    "StoppedNotice",
+];
+/// 起動ボタンのノード ID の接頭辞。
+const LAUNCH_PREFIX: &str = "kernel:launch/";
+/// 終了ボタンのノード ID の接頭辞。
+const CLOSE_PREFIX: &str = "kernel:close/";
+/// 再起動ボタンのノード ID の接頭辞。
+const RESTART_PREFIX: &str = "kernel:restart/";
 
 /// 画面にまとめる 1 つのアプリ。ドメインの型には依らない。
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +53,49 @@ pub struct AppFrame {
     pub diff_count: usize,
     /// 入力の対象として選ばれているか（キー操作はこのアプリへ送る）。
     pub focused: bool,
+    /// 異常終了したか。`true` なら `view` は描かず、承認枠の対象にもしない。
+    pub stopped: bool,
+}
+
+/// ランチャーに並べる 1 つのアプリ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LauncherEntry {
+    /// アプリの ID（[`AppFrame::app_id`] と同じ規則）。
+    pub app_id: String,
+    /// ボタンに出す名前。アプリを登録する側が付ける。
+    pub title: String,
+    /// 起動中か。起動中のアプリのボタンは押せない（1 つの ID につき 1 つだけ動かす）。
+    pub running: bool,
+}
+
+/// 画面全体の入力：並べるアプリと、ランチャーの内容。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WorkspaceFrame {
+    pub apps: Vec<AppFrame>,
+    pub launcher: Vec<LauncherEntry>,
+}
+
+/// カーネルが作ったボタンが表す、アプリの管理操作。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShellCommand {
+    Launch(String),
+    Close(String),
+    Restart(String),
+}
+
+/// ノード ID がカーネルの起動・終了・再起動ボタンなら、その操作を返す。
+#[must_use]
+pub fn shell_command(node_id: &str) -> Option<ShellCommand> {
+    let parse = |prefix: &str| {
+        node_id
+            .strip_prefix(prefix)
+            .filter(|app| valid_app_id(app))
+            .map(str::to_string)
+    };
+    parse(LAUNCH_PREFIX)
+        .map(ShellCommand::Launch)
+        .or_else(|| parse(CLOSE_PREFIX).map(ShellCommand::Close))
+        .or_else(|| parse(RESTART_PREFIX).map(ShellCommand::Restart))
 }
 
 /// [`compose_workspace`] が返すエラー。
@@ -81,10 +139,10 @@ pub fn split_node_id(id: &str) -> Option<(String, String)> {
     valid_app_id(app).then(|| (app.to_string(), format!("{shadow}{original}")))
 }
 
-/// 承認枠の対象：並び順で最初の承認待ちのアプリ。
+/// 承認枠の対象：並び順で最初の承認待ちのアプリ。停止したアプリは承認できないので除く。
 #[must_use]
 pub fn approval_owner(apps: &[AppFrame]) -> Option<&AppFrame> {
-    apps.iter().find(|a| a.awaiting_approval)
+    apps.iter().find(|a| a.awaiting_approval && !a.stopped)
 }
 
 /// アプリのノードを名前空間へ移し、カーネル用のノードを部分木ごと捨てる。
@@ -110,50 +168,120 @@ fn sanitize(app_id: &str, node: &ViewNodeIr) -> Option<ViewNodeIr> {
     })
 }
 
-fn kernel_node(id: &str, kind: &str, label: &str, children: Vec<ViewNodeIr>) -> ViewNodeIr {
+fn node(
+    id: String,
+    kind: &str,
+    label: &str,
+    enabled: bool,
+    layer_tag: u8,
+    children: Vec<ViewNodeIr>,
+) -> ViewNodeIr {
     ViewNodeIr {
-        id: id.to_string(),
+        id,
         kind: kind.to_string(),
         label: label.to_string(),
-        enabled: true,
-        layer_tag: 2,
+        enabled,
+        layer_tag,
         diff_badge: None,
         children,
     }
 }
 
-/// 複数のアプリの画面を、アプリごとのカードを並べた 1 つの木にまとめる。
+fn kernel_node(id: &str, kind: &str, label: &str, children: Vec<ViewNodeIr>) -> ViewNodeIr {
+    node(id.to_string(), kind, label, true, 2, children)
+}
+
+/// 1 つのアプリのカード。中身の前に、カーネルの終了ボタンを置く。
+fn app_card(app: &AppFrame) -> ViewNodeIr {
+    let id = &app.app_id;
+    let mut children = vec![node(
+        format!("{CLOSE_PREFIX}{id}"),
+        "CardCloseButton",
+        "X",
+        true,
+        0,
+        Vec::new(),
+    )];
+    if app.stopped {
+        children.push(node(
+            format!("kernel:stopped/{id}"),
+            "StoppedNotice",
+            "APP STOPPED",
+            false,
+            0,
+            Vec::new(),
+        ));
+        children.push(node(
+            format!("{RESTART_PREFIX}{id}"),
+            "ShellButton",
+            "Restart",
+            true,
+            0,
+            Vec::new(),
+        ));
+    } else {
+        children.extend(app.view.children.iter().filter_map(|c| sanitize(id, c)));
+    }
+    // カードの `enabled` は「入力の対象として選ばれている」を表す
+    node(
+        format!("{CARD_ID_PREFIX}{id}"),
+        "AppCard",
+        &app.title,
+        app.focused,
+        0,
+        children,
+    )
+}
+
+/// 複数のアプリの画面を、ランチャーと、アプリごとのカードを並べた 1 つの木にまとめる。
 ///
 /// # Errors
 /// アプリの ID が不正か重複している場合。
-pub fn compose_workspace(apps: &[AppFrame]) -> Result<ViewNodeIr, WorkspaceError> {
-    let mut seen = std::collections::BTreeSet::new();
-    let mut children = Vec::with_capacity(apps.len() + 1);
-    for app in apps {
-        if !valid_app_id(&app.app_id) {
-            return Err(WorkspaceError::InvalidAppId(app.app_id.clone()));
+pub fn compose_workspace(frame: &WorkspaceFrame) -> Result<ViewNodeIr, WorkspaceError> {
+    let check = |ids: &mut std::collections::BTreeSet<String>, id: &str| {
+        if !valid_app_id(id) {
+            return Err(WorkspaceError::InvalidAppId(id.to_string()));
         }
-        if !seen.insert(app.app_id.as_str()) {
-            return Err(WorkspaceError::DuplicateAppId(app.app_id.clone()));
+        if !ids.insert(id.to_string()) {
+            return Err(WorkspaceError::DuplicateAppId(id.to_string()));
         }
-        children.push(ViewNodeIr {
-            id: format!("{CARD_ID_PREFIX}{}", app.app_id),
-            kind: "AppCard".to_string(),
-            label: app.title.clone(),
-            // カードの `enabled` は「入力の対象として選ばれている」を表す
-            enabled: app.focused,
-            layer_tag: 0,
-            diff_badge: None,
-            children: app
-                .view
-                .children
-                .iter()
-                .filter_map(|c| sanitize(&app.app_id, c))
-                .collect(),
-        });
+        Ok(())
+    };
+
+    let mut listed = std::collections::BTreeSet::new();
+    let mut buttons = Vec::with_capacity(frame.launcher.len());
+    for entry in &frame.launcher {
+        check(&mut listed, &entry.app_id)?;
+        buttons.push(node(
+            format!("{LAUNCH_PREFIX}{}", entry.app_id),
+            "ShellButton",
+            &entry.title,
+            !entry.running,
+            0,
+            Vec::new(),
+        ));
     }
 
-    if approval_owner(apps).is_some() {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut cards = Vec::with_capacity(frame.apps.len());
+    for app in &frame.apps {
+        check(&mut seen, &app.app_id)?;
+        cards.push(app_card(app));
+    }
+
+    let mut children = vec![
+        node(
+            "kernel:launcher".to_string(),
+            "LauncherBar",
+            "Apps",
+            true,
+            0,
+            buttons,
+        ),
+        node("kernel:cards".to_string(), "CardRow", "", true, 0, cards),
+    ];
+
+    if approval_owner(&frame.apps).is_some() {
         children.push(kernel_node(
             "kernel:secure_chrome",
             "SecureChromeApprovalGate",
@@ -165,13 +293,12 @@ pub fn compose_workspace(apps: &[AppFrame]) -> Result<ViewNodeIr, WorkspaceError
         ));
     }
 
-    Ok(ViewNodeIr {
-        id: "root:desktop".to_string(),
-        kind: "Desktop".to_string(),
-        label: "Penumbra".to_string(),
-        enabled: true,
-        layer_tag: 0,
-        diff_badge: None,
+    Ok(node(
+        "root:desktop".to_string(),
+        "Desktop",
+        "Penumbra",
+        true,
+        0,
         children,
-    })
+    ))
 }

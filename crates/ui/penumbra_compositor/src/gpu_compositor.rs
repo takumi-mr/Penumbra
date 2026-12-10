@@ -5,7 +5,9 @@ use penumbra_scene::scene_ir::{
     QUAD_INSTANCE_BYTE_SIZE, QuadInstance, SceneError, SceneFrame, SceneIrBuilder,
 };
 use penumbra_scene::text::approval_target_text;
-use penumbra_scene::workspace::{AppFrame, WorkspaceError, approval_owner, compose_workspace};
+use penumbra_scene::workspace::{
+    WorkspaceError, WorkspaceFrame, approval_owner, compose_workspace,
+};
 use penumbra_store::workers::McpReadView;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -570,7 +572,7 @@ impl GpuCompositor {
     /// 複数のアプリの画面をカードとして並べたシーンを作る（ADR-0095）。変化がなく `force` でもなければ `None`。
     fn build_workspace_scene(
         &mut self,
-        apps: &[AppFrame],
+        workspace: &WorkspaceFrame,
         fingerprint: u64,
         width: u32,
         height: u32,
@@ -590,7 +592,8 @@ impl GpuCompositor {
             .map(f32::from)
             .map_err(|_| CompositorError::InvalidTargetSize { width, height })?;
 
-        let ir = compose_workspace(apps)?;
+        let ir = compose_workspace(workspace)?;
+        let apps = &workspace.apps;
         self.layout_engine
             .sync_and_compute(&ir, width_f32, height_f32)?;
         let diff_count = apps.iter().map(|a| a.diff_count).sum();
@@ -621,13 +624,14 @@ impl GpuCompositor {
     /// アプリの ID が不正・重複している場合や、レイアウト・描画に失敗した場合。
     pub async fn render_workspace(
         &mut self,
-        apps: &[AppFrame],
+        workspace: &WorkspaceFrame,
         fingerprint: u64,
         width: u32,
         height: u32,
         force: bool,
     ) -> Result<Option<RenderedFrame>, CompositorError> {
-        let Some(scene) = self.build_workspace_scene(apps, fingerprint, width, height, force)?
+        let Some(scene) =
+            self.build_workspace_scene(workspace, fingerprint, width, height, force)?
         else {
             return Ok(None);
         };
@@ -648,13 +652,14 @@ impl GpuCompositor {
     pub fn present_workspace(
         &mut self,
         surface: &wgpu::Surface<'_>,
-        apps: &[AppFrame],
+        workspace: &WorkspaceFrame,
         fingerprint: u64,
         width: u32,
         height: u32,
         force: bool,
     ) -> Result<Option<usize>, CompositorError> {
-        let Some(scene) = self.build_workspace_scene(apps, fingerprint, width, height, force)?
+        let Some(scene) =
+            self.build_workspace_scene(workspace, fingerprint, width, height, force)?
         else {
             return Ok(None);
         };

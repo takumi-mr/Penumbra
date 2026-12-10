@@ -89,6 +89,14 @@ struct CachedNodeSignature {
     style_version: u64,
 }
 
+/// 押せるボタンのノードの種類か。
+pub(crate) fn is_button_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "ActionButton" | "KernelButton" | "ShellButton" | "CardCloseButton"
+    )
+}
+
 fn uniform_rect(val: f32) -> Rect<LengthPercentage> {
     Rect {
         left: length(val),
@@ -118,10 +126,10 @@ fn default_style_for_node(node: &ViewNodeIr) -> Style {
             gap: uniform_gap(12.0_f32),
             ..Style::default()
         },
-        // 複数のアプリのカードを横に並べる画面の根（`workspace`）。下端は状態表示の分を空ける
+        // ランチャーとカードの列を縦に並べる画面の根（`workspace`）。下端は状態表示の分を空ける
         "Desktop" => Style {
             display: Display::Flex,
-            flex_direction: FlexDirection::Row,
+            flex_direction: FlexDirection::Column,
             size: Size {
                 width: percent(1.0_f32),
                 height: percent(1.0_f32),
@@ -133,6 +141,53 @@ fn default_style_for_node(node: &ViewNodeIr) -> Style {
                 bottom: length(16.0_f32 + crate::text::STATUS_BAR_HEIGHT),
             },
             gap: uniform_gap(16.0_f32),
+            ..Style::default()
+        },
+        "LauncherBar" => Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Row,
+            flex_shrink: 0.0_f32,
+            size: Size {
+                width: percent(1.0_f32),
+                height: length(32.0_f32),
+            },
+            gap: uniform_gap(8.0_f32),
+            ..Style::default()
+        },
+        // アプリのカードを横に並べ、残りの高さを使う
+        "CardRow" => Style {
+            display: Display::Flex,
+            flex_direction: FlexDirection::Row,
+            flex_grow: 1.0_f32,
+            min_size: Size {
+                width: auto(),
+                height: length(0.0_f32),
+            },
+            gap: uniform_gap(16.0_f32),
+            ..Style::default()
+        },
+        "ShellButton" => Style {
+            display: Display::Flex,
+            size: Size {
+                width: length(192.0_f32),
+                height: length(32.0_f32),
+            },
+            ..Style::default()
+        },
+        // カードの右上に、見出しと同じ高さで重ねる
+        "CardCloseButton" => Style {
+            display: Display::Flex,
+            position: Position::Absolute,
+            inset: Rect {
+                left: auto(),
+                right: length(8.0_f32),
+                top: length(6.0_f32),
+                bottom: auto(),
+            },
+            size: Size {
+                width: length(28.0_f32),
+                height: length(24.0_f32),
+            },
             ..Style::default()
         },
         // 1 つのアプリのカード。幅を等分し、上端に見出しの分を空ける
@@ -502,8 +557,7 @@ impl RetainedLayoutEngine {
             if secure_chrome_active && node.layer_tag < 2 {
                 return None;
             }
-            let is_button = node.kind == "ActionButton" || node.kind == "KernelButton";
-            if is_button && node.enabled && node.rect.contains_point(px, py) {
+            if is_button_kind(&node.kind) && node.enabled && node.rect.contains_point(px, py) {
                 return Some(HitTestResult {
                     node_id: node.id.clone(),
                     kind: node.kind.clone(),

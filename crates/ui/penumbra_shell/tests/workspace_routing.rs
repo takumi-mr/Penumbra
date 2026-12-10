@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 fn layout(workspace: &MiniAppWorkspace) -> RetainedLayoutEngine {
     let mut engine = RetainedLayoutEngine::new();
-    let tree = compose_workspace(&workspace.app_frames()).expect("valid apps");
+    let tree = compose_workspace(&workspace.frame()).expect("valid apps");
     engine
         .sync_and_compute(&tree, 1280.0, 720.0)
         .expect("layout");
@@ -31,12 +31,37 @@ fn revision(workspace: &MiniAppWorkspace, app: usize) -> u64 {
         .0
 }
 
+fn focused(workspace: &MiniAppWorkspace) -> &str {
+    &workspace.focused().expect("an app is running").app_id
+}
+
+fn running(workspace: &MiniAppWorkspace) -> Vec<&str> {
+    workspace.apps().iter().map(|a| a.app_id.as_str()).collect()
+}
+
+async fn click(workspace: &mut MiniAppWorkspace, id: &str) -> WorkspaceOutcome {
+    let engine = layout(workspace);
+    let (x, y) = centre(&engine, id);
+    workspace
+        .handle_click(&engine, x, y)
+        .await
+        .expect("the click is accepted")
+}
+
+/// Ends an app's store without the workspace asking for it, as a crash would.
+async fn crash(workspace: &MiniAppWorkspace, app: usize) {
+    workspace.apps()[app].runtime.store().shutdown().await;
+    while !workspace.apps()[app].is_stopped() {
+        tokio::task::yield_now().await;
+    }
+}
+
 #[tokio::test]
 #[cfg_attr(miri, ignore = "runs the tokio store actors")]
 async fn input_reaches_the_right_app_and_approval_is_exclusive() {
     let signer = Arc::new(SoftwareSigner::generate().expect("software signer"));
-    let (mut ws, handles) = MiniAppWorkspace::spawn_demo(Some(signer));
-    assert_eq!(ws.focused().app_id, "alpha");
+    let mut ws = MiniAppWorkspace::spawn_demo(Some(signer));
+    assert_eq!(focused(&ws), "alpha");
 
     // 1. A click on beta's "Add Task" changes beta only, and focuses beta.
     let engine = layout(&ws);
@@ -46,7 +71,7 @@ async fn input_reaches_the_right_app_and_approval_is_exclusive() {
         matches!(&out, WorkspaceOutcome::Handled { app_id, command: MiniAppCommand::HumanAction(_), .. } if app_id == "beta"),
         "{out:?}"
     );
-    assert_eq!(ws.focused().app_id, "beta");
+    assert_eq!(focused(&ws), "beta");
     assert_eq!((revision(&ws, 0), revision(&ws, 1)), (0, 1));
     assert!(ws.status_line().starts_with("[Workspace Beta]"));
 
@@ -71,7 +96,7 @@ async fn input_reaches_the_right_app_and_approval_is_exclusive() {
             "{out:?}"
         );
     }
-    let frames = ws.app_frames();
+    let frames = ws.frame().apps;
     assert!(frames[0].awaiting_approval && !frames[1].awaiting_approval);
 
     // 4. While alpha awaits approval, beta's buttons and other keys are blocked.
@@ -105,22 +130,19 @@ async fn input_reaches_the_right_app_and_approval_is_exclusive() {
         "{out:?}"
     );
     assert!(revision(&ws, 0) > alpha_before);
-    assert!(ws.app_frames().iter().all(|a| !a.awaiting_approval));
+    assert!(ws.frame().apps.iter().all(|a| !a.awaiting_approval));
     assert_eq!(
         ws.handle_key(ShellKey::Quit).await.unwrap(),
         WorkspaceOutcome::Quit
     );
 
     ws.shutdown().await;
-    for h in handles {
-        h.await.unwrap();
-    }
 }
 
 #[tokio::test]
 #[cfg_attr(miri, ignore = "runs the tokio store actors")]
 async fn the_fingerprint_follows_each_app_and_the_focus() {
-    let (mut ws, handles) = MiniAppWorkspace::spawn_demo(None);
+    let mut ws = MiniAppWorkspace::spawn_demo(None);
     let start = ws.fingerprint();
     assert_eq!(ws.fingerprint(), start, "stable without changes");
 
@@ -136,7 +158,132 @@ async fn the_fingerprint_follows_each_app_and_the_focus() {
     assert_ne!(ws.fingerprint(), focused, "beta's AI draft changed");
 
     ws.shutdown().await;
-    for h in handles {
-        h.await.unwrap();
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "runs the tokio store actors")]
+async fn apps_are_launched_and_closed_from_the_screen() {
+    let mut ws = MiniAppWorkspace::spawn_demo(None);
+    assert_eq!(running(&ws), ["alpha", "beta"]);
+
+    // A running app cannot be launched twice: its button is disabled.
+    assert!(!matches!(
+        click(&mut ws, "kernel:launch/alpha").await,
+        WorkspaceOutcome::Launched { .. }
+    ));
+
+    let before = ws.fingerprint();
+    assert_eq!(
+        click(&mut ws, "kernel:launch/gamma").await,
+        WorkspaceOutcome::Launched {
+            app_id: "gamma".to_string()
+        }
+    );
+    assert_eq!(running(&ws), ["alpha", "beta", "gamma"]);
+    assert_eq!(focused(&ws), "gamma");
+    assert_ne!(ws.fingerprint(), before);
+
+    // Closing another app keeps the focus.
+    assert_eq!(
+        click(&mut ws, "kernel:close/alpha").await,
+        WorkspaceOutcome::Closed {
+            app_id: "alpha".to_string()
+        }
+    );
+    assert_eq!(running(&ws), ["beta", "gamma"]);
+    assert_eq!(focused(&ws), "gamma");
+
+    // With every app closed, keys do nothing but quit, and apps start fresh.
+    click(&mut ws, "kernel:close/gamma").await;
+    click(&mut ws, "kernel:close/beta").await;
+    assert!(ws.focused().is_none());
+    assert!(ws.status_line().starts_with("No apps running"));
+    assert_eq!(
+        ws.handle_key(ShellKey::AiDraft).await.unwrap(),
+        WorkspaceOutcome::Nothing
+    );
+    assert_eq!(
+        ws.handle_key(ShellKey::Quit).await.unwrap(),
+        WorkspaceOutcome::Quit
+    );
+    click(&mut ws, "kernel:launch/alpha").await;
+    assert_eq!(running(&ws), ["alpha"]);
+    assert_eq!(revision(&ws, 0), 0);
+
+    ws.shutdown().await;
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "runs the tokio store actors")]
+async fn secure_chrome_blocks_launching_and_closing() {
+    let mut ws = MiniAppWorkspace::spawn_demo(None);
+    // Lay out the screen before the approval is pending, as a stale frame would be.
+    let stale = layout(&ws);
+    ws.handle_key(ShellKey::AiDraft).await.unwrap();
+    ws.handle_key(ShellKey::AiPublish).await.unwrap();
+
+    for engine in [&stale, &layout(&ws)] {
+        for id in ["kernel:launch/gamma", "kernel:close/alpha"] {
+            let (x, y) = centre(engine, id);
+            let out = ws.handle_click(engine, x, y).await.unwrap();
+            assert!(
+                matches!(
+                    &out,
+                    WorkspaceOutcome::Handled {
+                        command: MiniAppCommand::BlockedBySecureChrome { .. },
+                        ..
+                    }
+                ),
+                "{id}: {out:?}"
+            );
+        }
     }
+    assert_eq!(running(&ws), ["alpha", "beta"]);
+
+    ws.shutdown().await;
+}
+
+#[tokio::test]
+#[cfg_attr(miri, ignore = "runs the tokio store actors")]
+async fn a_crashed_app_is_shown_as_stopped_and_can_be_restarted() {
+    let mut ws = MiniAppWorkspace::spawn_demo(None);
+    ws.handle_key(ShellKey::AiDraft).await.unwrap();
+    ws.handle_key(ShellKey::AiPublish).await.unwrap();
+    let stale = layout(&ws);
+    let before = ws.fingerprint();
+
+    crash(&ws, 0).await;
+    assert_ne!(ws.fingerprint(), before, "a crash redraws the screen");
+    let frame = ws.frame();
+    assert!(frame.apps[0].stopped);
+    assert!(
+        !frame.apps[0].awaiting_approval,
+        "a dead app does not hold Secure Chrome"
+    );
+    assert!(ws.status_line().contains("stopped unexpectedly"));
+
+    // The stale Approve button approves nothing.
+    let (x, y) = centre(&stale, "kernel:btn_approve");
+    let out = ws.handle_click(&stale, x, y).await.unwrap();
+    assert!(!matches!(out, WorkspaceOutcome::Handled { .. }), "{out:?}");
+    assert_eq!(
+        ws.handle_key(ShellKey::AiDraft).await.unwrap(),
+        WorkspaceOutcome::Nothing
+    );
+
+    // The other app keeps working.
+    click(&mut ws, "app:beta/btn:workspace.add_task").await;
+    assert_eq!(revision(&ws, 1), 1);
+
+    assert_eq!(
+        click(&mut ws, "kernel:restart/alpha").await,
+        WorkspaceOutcome::Restarted {
+            app_id: "alpha".to_string()
+        }
+    );
+    assert!(!ws.apps()[0].is_stopped());
+    assert_eq!(running(&ws), ["alpha", "beta"]);
+    assert_eq!(revision(&ws, 0), 0, "the restarted app starts fresh");
+
+    ws.shutdown().await;
 }

@@ -5,7 +5,8 @@ use penumbra_demo::{WorkspaceAction, WorkspaceDomain};
 use penumbra_scene::layout_engine::RetainedLayoutEngine;
 use penumbra_scene::scene_ir::SceneIrBuilder;
 use penumbra_scene::workspace::{
-    AppFrame, WorkspaceError, approval_owner, compose_workspace, namespaced_id, split_node_id,
+    AppFrame, LauncherEntry, ShellCommand, WorkspaceError, WorkspaceFrame, approval_owner,
+    compose_workspace, namespaced_id, shell_command, split_node_id,
 };
 
 fn ids(node: &ViewNodeIr, out: &mut Vec<String>) {
@@ -19,6 +20,20 @@ fn all_ids(node: &ViewNodeIr) -> Vec<String> {
     let mut out = Vec::new();
     ids(node, &mut out);
     out
+}
+
+fn compose(apps: &[AppFrame]) -> Result<ViewNodeIr, WorkspaceError> {
+    compose_workspace(&WorkspaceFrame {
+        apps: apps.to_vec(),
+        launcher: Vec::new(),
+    })
+}
+
+fn find<'a>(node: &'a ViewNodeIr, id: &str) -> Option<&'a ViewNodeIr> {
+    if node.id == id {
+        return Some(node);
+    }
+    node.children.iter().find_map(|c| find(c, id))
 }
 
 /// デモのアプリの画面。`draft` なら AI のプレビュー、`awaiting` なら承認待ちを含む。
@@ -41,6 +56,7 @@ fn demo_app(app_id: &str, draft: bool, awaiting: bool) -> AppFrame {
         awaiting_approval: awaiting,
         diff_count: usize::from(draft),
         focused: false,
+        stopped: false,
     }
 }
 
@@ -76,13 +92,17 @@ fn each_app_becomes_a_card_with_namespaced_nodes() {
     let mut alpha = demo_app("alpha", false, false);
     alpha.focused = true;
     let beta = demo_app("beta", true, false);
-    let tree = compose_workspace(&[alpha, beta]).unwrap();
+    let tree = compose(&[alpha, beta]).unwrap();
 
     assert_eq!(tree.kind, "Desktop");
-    let cards: Vec<&ViewNodeIr> = tree.children.iter().collect();
-    assert_eq!(
-        cards.len(),
-        2,
+    let cards: Vec<&ViewNodeIr> = find(&tree, "kernel:cards")
+        .unwrap()
+        .children
+        .iter()
+        .collect();
+    assert_eq!(cards.len(), 2, "one card per app");
+    assert!(
+        find(&tree, "kernel:secure_chrome").is_none(),
         "no Secure Chrome without a pending approval"
     );
     assert_eq!(
@@ -96,7 +116,13 @@ fn each_app_becomes_a_card_with_namespaced_nodes() {
     );
 
     for (card, app) in cards.iter().zip(["alpha", "beta"]) {
-        for id in all_ids(card).iter().skip(1) {
+        // The card itself and the kernel's close button come first.
+        assert_eq!(card.children[0].id, format!("kernel:close/{app}"));
+        for id in all_ids(card)
+            .iter()
+            .skip(1)
+            .filter(|id| !id.starts_with("kernel:"))
+        {
             let (owner, _) = split_node_id(id).unwrap_or_else(|| panic!("{id} is namespaced"));
             assert_eq!(owner, app);
         }
@@ -131,15 +157,20 @@ fn apps_cannot_bring_their_own_secure_chrome() {
     });
     // The app marks itself as not awaiting approval: no gate is drawn at all.
     alpha.awaiting_approval = false;
-    let tree = compose_workspace(std::slice::from_ref(&alpha)).unwrap();
+    let tree = compose(std::slice::from_ref(&alpha)).unwrap();
     let ids = all_ids(&tree);
-    assert!(ids.iter().all(|id| !id.contains("kernel:")), "{ids:?}");
+    assert!(
+        ids.iter().all(|id| !id.contains("kernel:btn")
+            && id != "kernel:secure_chrome"
+            && !id.contains("/kernel:")),
+        "{ids:?}"
+    );
     assert!(ids.iter().all(|id| !id.ends_with("btn:fake")));
 
     // With a pending approval, the composer adds exactly one gate, last.
     alpha.awaiting_approval = true;
     let beta = demo_app("beta", true, true);
-    let tree = compose_workspace(&[alpha, beta]).unwrap();
+    let tree = compose(&[alpha, beta]).unwrap();
     let gate = tree.children.last().unwrap();
     assert_eq!(gate.id, "kernel:secure_chrome");
     assert_eq!(gate.layer_tag, 2);
@@ -165,12 +196,12 @@ fn the_first_app_awaiting_approval_owns_the_gate() {
 fn bad_or_duplicate_app_ids_are_refused() {
     for bad in ["", "Alpha", "a/b", "kernel:x", &"x".repeat(33)] {
         assert_eq!(
-            compose_workspace(&[demo_app(bad, false, false)]),
+            compose(&[demo_app(bad, false, false)]),
             Err(WorkspaceError::InvalidAppId(bad.to_string()))
         );
     }
     assert_eq!(
-        compose_workspace(&[demo_app("a", false, false), demo_app("a", false, false)]),
+        compose(&[demo_app("a", false, false), demo_app("a", false, false)]),
         Err(WorkspaceError::DuplicateAppId("a".to_string()))
     );
 }
@@ -179,7 +210,7 @@ fn bad_or_duplicate_app_ids_are_refused() {
 fn cards_share_the_screen_and_diffs_are_found_per_app() {
     let mut beta = demo_app("beta", true, false);
     beta.focused = true;
-    let tree = compose_workspace(&[demo_app("alpha", false, false), beta]).unwrap();
+    let tree = compose(&[demo_app("alpha", false, false), beta]).unwrap();
     let mut engine = RetainedLayoutEngine::new();
     engine.sync_and_compute(&tree, 1280.0, 720.0).unwrap();
     let a = engine.node_rect("card:alpha").unwrap().rect;
@@ -221,7 +252,7 @@ fn the_gate_names_the_app_it_asks_about() {
         demo_app("alpha", false, false),
         demo_app("beta", true, true),
     ];
-    let tree = compose_workspace(&apps).unwrap();
+    let tree = compose(&apps).unwrap();
     let mut engine = RetainedLayoutEngine::new();
     engine.sync_and_compute(&tree, 1280.0, 720.0).unwrap();
     let gate = engine.node_rect("kernel:secure_chrome").unwrap().rect;
@@ -250,4 +281,94 @@ fn the_gate_names_the_app_it_asks_about() {
     let untouched = plain.clone();
     plain.add_approval_target(gate, &text);
     assert_eq!(plain, untouched);
+}
+
+#[test]
+fn only_kernel_buttons_name_shell_commands() {
+    assert_eq!(
+        shell_command("kernel:launch/alpha"),
+        Some(ShellCommand::Launch("alpha".to_string()))
+    );
+    assert_eq!(
+        shell_command("kernel:close/alpha"),
+        Some(ShellCommand::Close("alpha".to_string()))
+    );
+    assert_eq!(
+        shell_command("kernel:restart/alpha"),
+        Some(ShellCommand::Restart("alpha".to_string()))
+    );
+    for id in [
+        "kernel:close/",
+        "kernel:close/Bad",
+        "kernel:btn_approve",
+        "app:alpha/kernel:close/beta",
+        "btn:x",
+    ] {
+        assert_eq!(shell_command(id), None, "{id}");
+    }
+
+    // An app cannot borrow the kinds of the kernel's buttons either.
+    let mut alpha = demo_app("alpha", false, false);
+    for kind in ["ShellButton", "CardCloseButton", "StoppedNotice"] {
+        alpha.view.children.push(ViewNodeIr {
+            id: format!("btn:fake-{kind}"),
+            kind: kind.to_string(),
+            label: "X".to_string(),
+            enabled: true,
+            layer_tag: 0,
+            diff_badge: None,
+            children: Vec::new(),
+        });
+    }
+    let tree = compose(&[alpha]).unwrap();
+    assert!(all_ids(&tree).iter().all(|id| !id.contains("btn:fake")));
+}
+
+#[test]
+fn the_launcher_disables_running_apps() {
+    let entry = |app_id: &str, running| LauncherEntry {
+        app_id: app_id.to_string(),
+        title: app_id.to_string(),
+        running,
+    };
+    let mut frame = WorkspaceFrame {
+        apps: Vec::new(),
+        launcher: vec![entry("alpha", true), entry("beta", false)],
+    };
+    let tree = compose_workspace(&frame).unwrap();
+    assert!(!find(&tree, "kernel:launch/alpha").unwrap().enabled);
+    assert!(find(&tree, "kernel:launch/beta").unwrap().enabled);
+
+    let mut engine = RetainedLayoutEngine::new();
+    engine.sync_and_compute(&tree, 1280.0, 720.0).unwrap();
+    let r = engine.node_rect("kernel:launch/beta").unwrap().rect;
+    let hit = engine.hit_test_interactive(r.x + 4.0, r.y + 4.0).unwrap();
+    assert_eq!(hit.node_id, "kernel:launch/beta");
+
+    frame.launcher.push(entry("beta", false));
+    assert_eq!(
+        compose_workspace(&frame),
+        Err(WorkspaceError::DuplicateAppId("beta".to_string()))
+    );
+}
+
+#[test]
+fn a_stopped_app_shows_no_view_and_cannot_hold_the_gate() {
+    let mut alpha = demo_app("alpha", true, true);
+    alpha.stopped = true;
+    let apps = [alpha, demo_app("beta", false, false)];
+    assert!(approval_owner(&apps).is_none());
+
+    let tree = compose(&apps).unwrap();
+    assert!(find(&tree, "kernel:secure_chrome").is_none());
+    let card = find(&tree, "card:alpha").unwrap();
+    let ids: Vec<&str> = card.children.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "kernel:close/alpha",
+            "kernel:stopped/alpha",
+            "kernel:restart/alpha"
+        ]
+    );
 }
