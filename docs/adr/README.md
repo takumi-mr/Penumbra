@@ -112,3 +112,4 @@ Rules: ADRs are written in **English**, one decision per file, with the sections
 | [0103](0103-give-the-emulated-guest-the-clock-but-no-entropy.md) | Give the emulated guest the host's clock, but no entropy yet | Accepted |
 | [0104](0104-separate-privileges-into-processes-with-a-brokering-parent.md) | Separate privileges into processes on Linux, with a brokering parent that imposes each worker's lockdown | Proposed |
 | [0105](0105-bind-a-shadow-branch-to-its-token-and-contributors.md) | Bind a ShadowBranch to the token that created it, and refuse approval by anyone who wrote into it | Accepted |
+| [0106](0106-launch-and-close-apps-with-kernel-built-controls.md) | Launch and close apps with kernel-built controls, from a fixed catalog | Accepted |

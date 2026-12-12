@@ -705,7 +705,7 @@ impl ApplicationHandler for MiniAppWindowHost<'_> {
                         None => compositor
                             .present_workspace(
                                 surface,
-                                &workspace.app_frames(),
+                                &workspace.frame(),
                                 workspace.fingerprint(),
                                 size.width,
                                 size.height,
@@ -810,7 +810,7 @@ pub fn run_mini_app_window(
     signer: Option<Arc<dyn ApprovalSigner>>,
 ) -> Result<(), CompositorError> {
     let event_loop = EventLoop::new().map_err(|e| CompositorError::Window(e.to_string()))?;
-    let (workspace, store_handles) = {
+    let workspace = {
         let _guard = rt.enter();
         MiniAppWorkspace::spawn_demo(signer)
     };
@@ -835,12 +835,7 @@ pub fn run_mini_app_window(
         .map_err(|e| CompositorError::Window(e.to_string()));
 
     if let Some(workspace) = host.workspace.take() {
-        rt.block_on(async move {
-            workspace.shutdown().await;
-            for handle in store_handles {
-                let _ = handle.await;
-            }
-        });
+        rt.block_on(workspace.shutdown());
     }
 
     if let Some(err) = host.startup_error {

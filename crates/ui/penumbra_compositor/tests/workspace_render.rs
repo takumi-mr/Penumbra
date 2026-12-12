@@ -3,7 +3,7 @@
 use penumbra_compositor::gpu_compositor::{CompositorError, GpuCompositor};
 use penumbra_core::core_types::StateDomain;
 use penumbra_demo::WorkspaceDomain;
-use penumbra_scene::workspace::AppFrame;
+use penumbra_scene::workspace::{AppFrame, WorkspaceFrame};
 
 fn app(app_id: &str, focused: bool) -> AppFrame {
     let state = WorkspaceDomain::initial_state();
@@ -15,6 +15,14 @@ fn app(app_id: &str, focused: bool) -> AppFrame {
         awaiting_approval: false,
         diff_count: 0,
         focused,
+        stopped: false,
+    }
+}
+
+fn frame_of(apps: &[AppFrame]) -> WorkspaceFrame {
+    WorkspaceFrame {
+        apps: apps.to_vec(),
+        launcher: Vec::new(),
     }
 }
 
@@ -26,7 +34,7 @@ async fn two_app_cards_are_drawn_and_redrawn_only_on_change() {
         Err(CompositorError::NoAdapterAvailable) => return,
         Err(err) => panic!("unexpected wgpu headless initialization error: {err}"),
     };
-    let apps = [app("alpha", true), app("beta", false)];
+    let apps = frame_of(&[app("alpha", true), app("beta", false)]);
     let (w, h) = (1280, 720);
 
     let frame = compositor
@@ -70,7 +78,7 @@ async fn two_app_cards_are_drawn_and_redrawn_only_on_change() {
     );
 
     // Duplicate app ids are refused.
-    let dup = [app("alpha", true), app("alpha", false)];
+    let dup = frame_of(&[app("alpha", true), app("alpha", false)]);
     assert!(matches!(
         compositor.render_workspace(&dup, 3, w, h, true).await,
         Err(CompositorError::Workspace(_))

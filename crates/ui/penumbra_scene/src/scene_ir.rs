@@ -1,4 +1,4 @@
-use crate::layout_engine::{ComputedNodeRect, LayoutRect};
+use crate::layout_engine::{ComputedNodeRect, LayoutRect, is_button_kind};
 use crate::text::{TextStyle, push_text, wrap};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -28,6 +28,8 @@ pub const LABEL_TEXT_SHADOW: [f32; 4] = [0.85, 1.0, 0.90, 0.90];
 pub const CARD_TITLE_FOCUSED: [f32; 4] = [0.98, 0.80, 0.45, 1.0];
 /// アプリのカードの見出しの文字色（選択外）。
 pub const CARD_TITLE: [f32; 4] = [0.62, 0.67, 0.75, 1.0];
+/// 異常終了したアプリのカードに出す文字色。
+pub const STOPPED_TEXT: [f32; 4] = [1.0, 0.55, 0.45, 1.0];
 /// `Secure Chrome`（Layer 2）の文字色。
 pub const SECURE_CHROME_TEXT: [f32; 4] = [1.0, 0.88, 0.84, 1.0];
 
@@ -250,12 +252,12 @@ impl SceneIrBuilder {
             if node.enabled {
                 flags |= QUAD_FLAG_ENABLED;
             }
-            if node.kind == "ActionButton" || node.kind == "KernelButton" {
+            let is_button = is_button_kind(&node.kind);
+            if is_button {
                 flags |= QUAD_FLAG_INTERACTIVE;
             }
 
             let (color, border_width_px, corner_radius_px) = palette_for_node(node);
-            let is_button = node.kind == "ActionButton" || node.kind == "KernelButton";
 
             match node.layer_tag {
                 0 => {
@@ -270,8 +272,10 @@ impl SceneIrBuilder {
                     if node.kind == "AppCard" {
                         push_card_title(&mut buckets.main_layer, node, viewport);
                     }
-                    if is_button {
-                        let text_color = if node.enabled {
+                    if is_button || node.kind == "StoppedNotice" {
+                        let text_color = if node.kind == "StoppedNotice" {
+                            STOPPED_TEXT
+                        } else if node.enabled {
                             LABEL_TEXT
                         } else {
                             LABEL_TEXT_DISABLED
@@ -426,9 +430,11 @@ impl SceneIrBuilder {
 /// アプリのカードの見出しを左上に描く。選択中のカードは色を変える。
 fn push_card_title(out: &mut Vec<QuadInstance>, node: &ComputedNodeRect, viewport: (f32, f32)) {
     const INSET: f32 = 12.0;
+    // 右上の終了ボタンの分を空ける
+    const CLOSE_BUTTON: f32 = 32.0;
     let style = TextStyle::UI;
     let rect = node.rect;
-    let line = crate::text::fit(&node.label, style, rect.width - 2.0 * INSET);
+    let line = crate::text::fit(&node.label, style, rect.width - 2.0 * INSET - CLOSE_BUTTON);
     let color = if node.enabled {
         CARD_TITLE_FOCUSED
     } else {
@@ -486,6 +492,14 @@ fn palette_for_node(node: &ComputedNodeRect) -> ([f32; 4], f32, f32) {
         // 選択中のカード（`enabled`）は明るくする
         "AppCard" if node.enabled => ([0.12_f32, 0.15_f32, 0.21_f32, 1.0_f32], 1.5_f32, 10.0_f32),
         "AppCard" => ([0.09_f32, 0.11_f32, 0.15_f32, 1.0_f32], 1.0_f32, 10.0_f32),
+        // 並べるためだけの入れ物は描かない
+        "LauncherBar" | "CardRow" => ([0.0_f32; 4], 0.0_f32, 0.0_f32),
+        "ShellButton" if node.enabled => {
+            ([0.20_f32, 0.30_f32, 0.46_f32, 1.0_f32], 1.0_f32, 6.0_f32)
+        }
+        "ShellButton" => ([0.14_f32, 0.17_f32, 0.23_f32, 1.0_f32], 1.0_f32, 6.0_f32),
+        "CardCloseButton" => ([0.30_f32, 0.18_f32, 0.20_f32, 1.0_f32], 1.0_f32, 4.0_f32),
+        "StoppedNotice" => ([0.20_f32, 0.10_f32, 0.12_f32, 1.0_f32], 1.0_f32, 6.0_f32),
         "ActionBar" => ([0.13_f32, 0.16_f32, 0.22_f32, 1.0_f32], 1.0_f32, 8.0_f32),
         "ActionButton" if node.layer_tag == 1 => {
             if node.enabled {

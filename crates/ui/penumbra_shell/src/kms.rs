@@ -119,18 +119,13 @@ pub fn run_mini_app_kms(
         "KMS mode started: Q quits, A drafts, P publishes, Y approves, N rejects"
     );
 
-    let (workspace, store_handles) = {
+    let workspace = {
         let _guard = rt.enter();
         MiniAppWorkspace::spawn_demo(signer)
     };
     let (workspace, loop_result) = event_loop(rt, &devices, compositor, workspace);
     // 描画ループの結果にかかわらずストアを止める
-    rt.block_on(async move {
-        workspace.shutdown().await;
-        for handle in store_handles {
-            let _ = handle.await;
-        }
-    });
+    rt.block_on(workspace.shutdown());
     // デバイスを手放す（表示は起動前のコンソールへ戻る）
     drop(devices);
     loop_result
@@ -200,7 +195,7 @@ fn event_loop(
         let force = base_frame.is_none();
         if force || compositor.workspace_needs_render(fingerprint, width, height) {
             match rt.block_on(compositor.render_workspace(
-                &workspace.app_frames(),
+                &workspace.frame(),
                 fingerprint,
                 width,
                 height,
